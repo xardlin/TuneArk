@@ -25,15 +25,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.savewave.app.network.AppUpdater
+import com.savewave.app.network.ReleaseUpdateInfo
 import com.savewave.app.station.StationConnStatus
 import com.savewave.app.ui.CarModeScreen
 import com.savewave.app.ui.CrossSearchTab
@@ -72,6 +81,7 @@ import com.savewave.app.ui.LiquidGlassTheme
 import com.savewave.app.ui.LocalLiquidPalette
 import com.savewave.app.ui.PlayerTab
 import com.savewave.app.ui.PlaylistsTab
+import com.savewave.app.ui.installOrRequestAppUpdate
 import com.savewave.app.ui.SaveWaveViewModel
 import com.savewave.app.ui.VkWebViewImportDialog
 import com.savewave.app.ui.YmWebViewImportDialog
@@ -80,6 +90,7 @@ import com.savewave.app.widget.SaveWaveWidgetProvider
 class MainActivity : ComponentActivity() {
     private var incomingShareUrl by androidx.compose.runtime.mutableStateOf<String?>(null)
     private var openPlayerSignal by androidx.compose.runtime.mutableIntStateOf(0)
+    private var openUpdateSignal by androidx.compose.runtime.mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,20 +99,23 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER, false) == true) {
             openPlayerSignal++
         }
+        if (intent?.getBooleanExtra(AppUpdater.EXTRA_OPEN_UPDATES, false) == true) {
+            openUpdateSignal++
+        }
         setContent {
             val vm: SaveWaveViewModel = viewModel()
             val db by vm.dbState.collectAsState()
             val themeId = db.effectiveTheme
-            LaunchedEffect(themeId) {
-                val isLight = themeId == com.savewave.app.model.AppThemeId.DAYLIGHT
-                val style = if (isLight) {
-                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            LiquidGlassTheme(themeId = themeId, customTheme = db.customTheme) {
+                val isLight = LocalLiquidPalette.current.isLight
+                LaunchedEffect(isLight) {
+                    val style = if (isLight) {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 }
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
-            LiquidGlassTheme(themeId = themeId) {
                 val shareUrl = incomingShareUrl
                 LaunchedEffect(shareUrl) {
                     if (!shareUrl.isNullOrBlank()) {
@@ -110,7 +124,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 LiquidGlassBackdrop {
-                    SaveWaveRoot(vm, openPlayerSignal = openPlayerSignal)
+                    SaveWaveRoot(vm, openPlayerSignal = openPlayerSignal, openUpdateSignal = openUpdateSignal)
                 }
             }
         }
@@ -122,6 +136,9 @@ class MainActivity : ComponentActivity() {
         extractSharedUrl(intent)?.let { incomingShareUrl = it }
         if (intent.getBooleanExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER, false)) {
             openPlayerSignal++
+        }
+        if (intent.getBooleanExtra(AppUpdater.EXTRA_OPEN_UPDATES, false)) {
+            openUpdateSignal++
         }
     }
 
@@ -146,7 +163,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: Int = 0) {
+private fun SaveWaveRoot(
+    vm: SaveWaveViewModel = viewModel(),
+    openPlayerSignal: Int = 0,
+    openUpdateSignal: Int = 0
+) {
     val ctx = LocalContext.current
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
@@ -164,7 +185,13 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
     val busy by vm.busyMessage.collectAsState()
     val player by vm.playerState.collectAsState()
     val showCarMode by vm.showCarMode.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
+    val dismissedUpdate by vm.dismissedUpdateVersion.collectAsState()
+    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(openUpdateSignal) {
+        if (openUpdateSignal > 0) showUpdateDialog = true
+    }
 
     LaunchedEffect(openPlayerSignal) {
         if (openPlayerSignal > 0) tabIndex = 3
@@ -302,6 +329,17 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                 .padding(innerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                val availUpdate = updateInfo?.takeIf {
+                    it.isNewer && !it.apkUrl.isNullOrBlank() && dismissedUpdate != it.version
+                }
+                if (availUpdate != null) {
+                    UpdateAvailableStrip(
+                        info = availUpdate,
+                        onDetails = { showUpdateDialog = true },
+                        onInstall = { installOrRequestAppUpdate(ctx, vm) },
+                        onDismiss = { vm.dismissUpdateBanner(availUpdate.version) }
+                    )
+                }
                 if (busy != null) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
@@ -352,5 +390,144 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
             onDismiss = { vm.setCarModeVisible(false) }
         )
     }
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            info = updateInfo,
+            onDismiss = { showUpdateDialog = false },
+            onInstall = {
+                showUpdateDialog = false
+                installOrRequestAppUpdate(ctx, vm)
+            },
+            onRecheck = { vm.checkAppUpdate() }
+        )
     }
+    }
+}
+
+@Composable
+private fun UpdateAvailableStrip(
+    info: ReleaseUpdateInfo,
+    onDetails: () -> Unit,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalLiquidPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(shape)
+            .background(Brush.horizontalGradient(p.cardHighlightFill))
+            .border(1.dp, p.accent.copy(alpha = 0.55f), shape)
+            .clickable(onClick = onDetails)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            Icons.Default.SystemUpdate,
+            contentDescription = null,
+            tint = p.accent,
+            modifier = Modifier.size(18.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Доступен TuneArk v${info.version}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = p.scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Нажмите для списка изменений",
+                style = MaterialTheme.typography.labelSmall,
+                color = p.scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Button(
+            onClick = onInstall,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.scheme.onPrimary)
+        ) {
+            Text("Обновить", maxLines = 1)
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Скрыть",
+                tint = p.scheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppUpdateDialog(
+    info: ReleaseUpdateInfo?,
+    onDismiss: () -> Unit,
+    onInstall: () -> Unit,
+    onRecheck: () -> Unit
+) {
+    val p = LocalLiquidPalette.current
+    val hasUpdate = info != null && info.isNewer && !info.apkUrl.isNullOrBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.scheme.surface,
+        titleContentColor = p.scheme.onSurface,
+        textContentColor = p.scheme.onSurfaceVariant,
+        title = {
+            Text(
+                if (hasUpdate) "Вышел TuneArk v${info!!.version}" else "Обновление TuneArk",
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            if (hasUpdate) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Текущая версия: v${com.savewave.app.BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = p.scheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = info!!.releaseNotes.ifBlank { "Исправления ошибок и новые улучшения." }.take(1200),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.scheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Text(
+                    "Установлена версия v${com.savewave.app.BuildConfig.VERSION_NAME}. Вы можете проверить наличие нового релиза на GitHub.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            if (hasUpdate) {
+                Button(
+                    onClick = onInstall,
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.scheme.onPrimary)
+                ) {
+                    Text("Скачать и установить")
+                }
+            } else {
+                Button(
+                    onClick = onRecheck,
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.scheme.onPrimary)
+                ) {
+                    Text("Проверить снова")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (hasUpdate) "Позже" else "Закрыть", color = p.scheme.onSurfaceVariant)
+            }
+        }
+    )
 }

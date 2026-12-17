@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.savewave.app.BuildConfig
 import com.savewave.app.SaveWaveApp
 import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
@@ -34,6 +35,7 @@ import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.media.LyricLine
+import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.*
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.DiagnosticsLog
@@ -203,10 +205,19 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val _showCarMode = MutableStateFlow(false)
     val showCarMode: StateFlow<Boolean> = _showCarMode.asStateFlow()
 
+    private val _isGeneratingMix = MutableStateFlow(false)
+    val isGeneratingMix: StateFlow<Boolean> = _isGeneratingMix.asStateFlow()
+
+    private val _dismissedUpdateVersion = MutableStateFlow<String?>(null)
+    val dismissedUpdateVersion: StateFlow<String?> = _dismissedUpdateVersion.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var lastLoadedTrackId: String? = null
+    private var lastTelemetryPlayedId: String? = null
+    private var lastTelemetryCompletedId: String? = null
     private var mediaLoadJob: Job? = null
+    private var mixJob: Job? = null
     private var queueDirty = true
 
     init {
@@ -214,6 +225,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         connectPlayer()
         startProgressTicker()
         reconcileDownloads()
+        ensureDailyMix(force = false)
+        checkAppUpdateSilently()
     }
 
     fun setCarModeVisible(visible: Boolean) {
@@ -289,6 +302,24 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         } else {
             0L
         }
+        val posMs = mc.currentPosition.coerceAtLeast(0L)
+        val durMs = mc.duration.coerceAtLeast(0L)
+        if (tid != null && mc.isPlaying) {
+            val curArtist = meta?.artist?.toString().orEmpty()
+            val curTitle = meta?.title?.toString().orEmpty()
+            if (tid != lastTelemetryPlayedId && curArtist.isNotBlank()) {
+                lastTelemetryPlayedId = tid
+                viewModelScope.launch(Dispatchers.IO) {
+                    store.recordFeedbackEvent(tid, curArtist, curTitle, TrackFeedbackEventType.PLAY)
+                }
+            }
+            if (durMs > 20_000L && posMs >= (durMs * 0.75).toLong() && tid != lastTelemetryCompletedId && curArtist.isNotBlank()) {
+                lastTelemetryCompletedId = tid
+                viewModelScope.launch(Dispatchers.IO) {
+                    store.recordFeedbackEvent(tid, curArtist, curTitle, TrackFeedbackEventType.COMPLETE)
+                }
+            }
+        }
         _playerState.value = PlayerUiState(
             isPlaying = mc.isPlaying,
             currentTrackId = tid,
@@ -296,8 +327,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "SaveWave",
             coverUrl = coverUrl,
             sourceLabel = track?.healedSource?.takeIf { it.isNotBlank() } ?: track?.sourcePlatform?.name,
-            positionMs = mc.currentPosition.coerceAtLeast(0L),
-            durationMs = mc.duration.coerceAtLeast(0L),
+            positionMs = posMs,
+            durationMs = durMs,
             shuffleEnabled = mc.shuffleModeEnabled,
             repeatAll = mc.repeatMode != Player.REPEAT_MODE_OFF,
             playbackSpeed = mc.playbackParameters.speed,
@@ -325,10 +356,14 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             val title = track?.title ?: _playerState.value.title
             val artist = track?.artist ?: _playerState.value.artist
             val primaryCover = explicitCoverUrl ?: track?.coverUrl
-            val bmp = app.artworkLyricsRepo.loadCoverBitmap(primaryCover, maxPx = 512)
-                ?: app.artworkLyricsRepo.findCoverFallbackUrl(artist, title)?.let { fallbackUrl ->
-                    app.artworkLyricsRepo.loadCoverBitmap(fallbackUrl, maxPx = 512)
-                }
+            val bmp = app.artworkLyricsRepo.loadTrackArtwork(
+                localPath = track?.localPath,
+                coverUrl = primaryCover,
+                artist = artist,
+                title = title,
+                maxPx = 512,
+                allowFallbackLookup = true
+            )
             if (lastLoadedTrackId == trackId) {
                 _coverBitmap.value = bmp
             }
@@ -1203,6 +1238,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun skipNext() {
+        val cur = _playerState.value
+        if (cur.currentTrackId != null && cur.durationMs > 30_000L && cur.positionMs < (cur.durationMs * 0.30).toLong()) {
+            val tid = cur.currentTrackId
+            val art = cur.artist
+            val tit = cur.title
+            viewModelScope.launch(Dispatchers.IO) {
+                store.recordFeedbackEvent(tid, art, tit, TrackFeedbackEventType.SKIP)
+            }
+        }
         if (stationCastState.value.status == StationConnStatus.CONNECTED) {
             app.stationCastManager.sendNext()
             return
@@ -1294,6 +1338,292 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun updateAmoledTheme(amoled: Boolean) = store.updateSettings(amoledTheme = amoled)
 
     fun updateTheme(themeId: AppThemeId) = store.updateSettings(themeId = themeId)
+
+    fun saveCustomTheme(config: CustomThemeConfig, activate: Boolean = true) =
+        store.updateCustomTheme(config, activate)
+
+    suspend fun loadArtworkBitmapForUi(
+        localPath: String?,
+        coverUrl: String?,
+        artist: String? = null,
+        title: String? = null,
+        maxPx: Int = 256
+    ): Bitmap? = app.artworkLyricsRepo.loadTrackArtwork(
+        localPath = localPath,
+        coverUrl = coverUrl,
+        artist = artist,
+        title = title,
+        maxPx = maxPx,
+        allowFallbackLookup = false
+    )
+
+    fun isTrackLiked(artist: String, title: String): Boolean {
+        val k = DailyMixEngine.trackKey(artist, title)
+        return k.isNotBlank() && k in store.state.value.likedTrackKeys
+    }
+
+    fun ensureDailyMix(force: Boolean = false) {
+        val state = store.state.value
+        val today = DailyMixEngine.todayDateKey()
+        if (!force && state.dailyMix.dateKey == today && state.dailyMix.items.isNotEmpty()) return
+        if (!force && state.tracks.isEmpty()) return
+        if (_isGeneratingMix.value && !force) return
+        mixJob?.cancel()
+        mixJob = viewModelScope.launch {
+            _isGeneratingMix.value = true
+            try {
+                val allowNet = app.isNetworkAllowed()
+                val nextMix = DailyMixEngine.buildDailyMix(
+                    client = app.httpClient,
+                    state = store.state.value,
+                    dateKey = today,
+                    allowNetwork = allowNet
+                )
+                withContext(Dispatchers.IO) { store.saveDailyMix(nextMix) }
+                if (force) {
+                    _bannerMessage.value = if (nextMix.items.isNotEmpty()) {
+                        "Плейлист дня обновлён: ${nextMix.items.size} треков"
+                    } else {
+                        "Добавьте или скачайте несколько треков для персонального микса"
+                    }
+                }
+            } finally {
+                _isGeneratingMix.value = false
+            }
+        }
+    }
+
+    fun dislikeDailyMixItem(item: DailyMixItem) {
+        viewModelScope.launch(Dispatchers.IO) { store.dislikeDailyMixItem(item) }
+        _bannerMessage.value = "Убрано из рекомендаций: ${item.artist}"
+    }
+
+    private fun findMixCachedFile(itemId: String): File? =
+        store.mixCacheDir.listFiles()?.firstOrNull { f ->
+            f.isFile && f.length() >= 4096L && f.nameWithoutExtension == itemId
+        }
+
+    private fun mixItemAsEphemeralTrack(item: DailyMixItem, localFile: File): TrackItem = TrackItem(
+        id = item.id,
+        playlistId = "daily_mix_ephemeral",
+        artist = item.artist,
+        title = item.title,
+        albumName = item.albumName,
+        ymTrackId = item.ymTrackId,
+        durationSec = item.durationSec,
+        sourcePlatform = item.sourcePlatform,
+        originalAvailable = true,
+        coverUrl = item.coverUrl,
+        status = TrackStatus.READY_OFFLINE,
+        healedSource = "Плейлист дня",
+        localPath = localFile.absolutePath,
+        localExt = localFile.extension.lowercase()
+    )
+
+    fun playAllDailyMix() {
+        val state = store.state.value
+        val items = state.dailyMix.items
+        if (items.isEmpty()) {
+            ensureDailyMix(force = true)
+            return
+        }
+        val byKey = state.tracks.filter { it.isPlayableOffline }
+            .associateBy { DailyMixEngine.trackKey(it.artist, it.title) }
+        val ready = items.mapNotNull { item ->
+            val lib = item.libraryTrackId?.let { id -> state.tracks.firstOrNull { it.id == id && it.isPlayableOffline } }
+                ?: byKey[DailyMixEngine.trackKey(item.artist, item.title)]
+            if (lib != null) lib else findMixCachedFile(item.id)?.let { mixItemAsEphemeralTrack(item, it) }
+        }
+        if (ready.isNotEmpty()) {
+            playTracks(ready)
+        } else {
+            playDailyMixItem(items.first())
+        }
+    }
+
+    fun playDailyMixItem(item: DailyMixItem) {
+        val state = store.state.value
+        val key = DailyMixEngine.trackKey(item.artist, item.title)
+        val libMatch = item.libraryTrackId?.let { id -> state.tracks.firstOrNull { it.id == id && it.isPlayableOffline } }
+            ?: state.tracks.firstOrNull { it.isPlayableOffline && DailyMixEngine.trackKey(it.artist, it.title) == key }
+        if (libMatch != null) {
+            playTracks(listOf(libMatch), libMatch.id)
+            return
+        }
+        findMixCachedFile(item.id)?.let { cached ->
+            val ep = mixItemAsEphemeralTrack(item, cached)
+            playTracks(listOf(ep), ep.id)
+            return
+        }
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим, чтобы загрузить рекомендацию"
+            return
+        }
+        activeTransferJob?.cancel()
+        activeTransferJob = viewModelScope.launch {
+            _activeTransfer.value = ActiveTransferUi(item.id, "${item.artist} — ${item.title}", "Готовим трек из плейлиста дня…")
+            try {
+                val stub = TrackItem(
+                    id = item.id,
+                    playlistId = "daily_mix_ephemeral",
+                    artist = item.artist,
+                    title = item.title,
+                    albumName = item.albumName,
+                    ymTrackId = item.ymTrackId,
+                    durationSec = item.durationSec,
+                    sourcePlatform = item.sourcePlatform,
+                    originalAvailable = true,
+                    coverUrl = item.coverUrl
+                )
+                val qualityMode = store.state.value.qualityMode
+                val downloaded = resolveAndDownloadToDir(stub, item.sourceUrl, store.mixCacheDir, qualityMode)
+                if (downloaded != null) {
+                    val (file, ext) = downloaded
+                    withContext(Dispatchers.IO) {
+                        AudioTagWriter.writeTagsAndArtIfSupported(app, file, ext, stub, "TuneArk", app.artworkLyricsRepo)
+                    }
+                    val ep = mixItemAsEphemeralTrack(item, file)
+                    playTracks(listOf(ep), ep.id)
+                } else {
+                    _bannerMessage.value = "Не удалось подобрать источник для «${item.title}»"
+                }
+            } finally {
+                _activeTransfer.value = null
+            }
+        }
+    }
+
+    private suspend fun resolveAndDownloadToDir(
+        track: TrackItem,
+        hintUrl: String?,
+        destDir: File,
+        qualityMode: AudioQualityMode
+    ): Pair<File, String>? {
+        if (!track.ymTrackId.isNullOrBlank()) {
+            val ymToken = store.getYmToken()
+            val ymCookie = store.getYmCookieHeader()
+            if (ymToken.isNotBlank() || ymCookie.isNotBlank()) {
+                val s = ymImporter.resolveDirectStream(track.ymTrackId, ymToken, ymCookie, qualityMode)
+                if (s != null) {
+                    searchHealer.downloadGenericDirectAudio(s.url, destDir, track.id, s.ext).getOrNull()?.let { return it }
+                }
+            }
+        }
+        val candRes = searchHealer.findReplacements(track, preferSoundCloud = true)
+        val candidates = when (candRes) {
+            is HealResolution.AutoMatched -> listOf(candRes.candidate) + candRes.alternatives
+            is HealResolution.NeedsConfirmation -> candRes.candidates
+            is HealResolution.Unresolved -> emptyList()
+        }.distinctBy { it.url }.take(3)
+        for (cand in candidates) {
+            searchHealer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode).getOrNull()?.let { return it }
+        }
+        if (store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO && !app.vpnManager.isRunning() && app.vpnManager.ensureConnectedForAutoFallback()) {
+            for (cand in candidates) {
+                searchHealer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode).getOrNull()?.let { return it }
+            }
+        }
+        val preview = hintUrl?.takeIf { it.contains("dzcdn.net") || it.contains("cdns-preview") }
+        if (!preview.isNullOrBlank()) {
+            return searchHealer.downloadGenericDirectAudio(preview, destDir, track.id, "mp3").getOrNull()
+        }
+        return null
+    }
+
+    fun toggleLikeDailyMixItem(item: DailyMixItem) {
+        viewModelScope.launch {
+            val currentlyLiked = isTrackLiked(item.artist, item.title)
+            if (currentlyLiked) {
+                withContext(Dispatchers.IO) { store.unlikeTrack(item.artist, item.title) }
+                _bannerMessage.value = "Убрано из «Мне нравится»"
+                return@launch
+            }
+            val cachedFile = findMixCachedFile(item.id)
+            val outcome = withContext(Dispatchers.IO) {
+                store.likeTrackToLibrary(
+                    artist = item.artist,
+                    title = item.title,
+                    albumName = item.albumName,
+                    durationSec = item.durationSec,
+                    coverUrl = item.coverUrl,
+                    sourcePlatform = item.sourcePlatform,
+                    ymTrackId = item.ymTrackId,
+                    sourceUrl = item.sourceUrl,
+                    cachedAudioFile = cachedFile
+                )
+            }
+            if (outcome.needsDownload) {
+                HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
+                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (аудиотека) и поставлено в загрузку"
+            } else {
+                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (доступно оффлайн)"
+            }
+        }
+    }
+
+    fun toggleLikeTrack(track: TrackItem) {
+        viewModelScope.launch {
+            if (isTrackLiked(track.artist, track.title)) {
+                withContext(Dispatchers.IO) { store.unlikeTrack(track.artist, track.title) }
+                _bannerMessage.value = "Убрано из «Мне нравится»"
+            } else {
+                val cached = track.localPath?.let { File(it) }?.takeIf { it.isFile }
+                val outcome = withContext(Dispatchers.IO) {
+                    store.likeTrackToLibrary(
+                        artist = track.artist,
+                        title = track.title,
+                        albumName = track.albumName,
+                        durationSec = track.durationSec,
+                        coverUrl = track.coverUrl,
+                        sourcePlatform = track.sourcePlatform,
+                        ymTrackId = track.ymTrackId,
+                        sourceUrl = track.healedUrl ?: track.directStreamUrl,
+                        cachedAudioFile = cached
+                    )
+                }
+                _bannerMessage.value = if (outcome.needsDownload) {
+                    HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
+                    "♥ Добавлено в «Мне нравится» и поставлено в загрузку"
+                } else {
+                    "♥ Добавлено в «Мне нравится»"
+                }
+            }
+        }
+    }
+
+    fun toggleLikeCurrentTrack() {
+        val cur = _playerState.value
+        if (cur.currentTrackId == null || cur.artist.isBlank()) return
+        val fromStore = store.state.value.tracks.firstOrNull { it.id == cur.currentTrackId }
+        if (fromStore != null) {
+            toggleLikeTrack(fromStore)
+            return
+        }
+        val mixItem = store.state.value.dailyMix.items.firstOrNull { it.id == cur.currentTrackId }
+        if (mixItem != null) {
+            toggleLikeDailyMixItem(mixItem)
+            return
+        }
+        viewModelScope.launch {
+            if (isTrackLiked(cur.artist, cur.title)) {
+                withContext(Dispatchers.IO) { store.unlikeTrack(cur.artist, cur.title) }
+                _bannerMessage.value = "Убрано из «Мне нравится»"
+            } else {
+                val cached = findMixCachedFile(cur.currentTrackId)
+                val outcome = withContext(Dispatchers.IO) {
+                    store.likeTrackToLibrary(
+                        artist = cur.artist,
+                        title = cur.title,
+                        durationSec = cur.durationMs / 1000L,
+                        coverUrl = cur.coverUrl,
+                        cachedAudioFile = cached
+                    )
+                }
+                if (outcome.needsDownload) HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
+                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (аудиотека)"
+            }
+        }
+    }
 
     fun updateProxyConfig(proxy: ProxyConfig) {
         store.updateProxyConfig(proxy)
@@ -1655,18 +1985,38 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun clearDiagnosticsLogs() = DiagnosticsLog.clear()
 
+    fun dismissUpdateBanner(version: String) {
+        _dismissedUpdateVersion.value = version
+    }
+
+    private fun checkAppUpdateSilently() {
+        if (!app.isNetworkAllowed()) return
+        viewModelScope.launch {
+            AppUpdater.checkLatestRelease(app.httpClient).onSuccess { info ->
+                _updateInfo.value = info
+                if (info.isNewer && !info.apkUrl.isNullOrBlank()) {
+                    AppUpdater.postUpdateNotification(app, info)
+                }
+            }
+        }
+    }
+
     fun checkAppUpdate() {
         if (!app.isNetworkAllowed()) {
             _bannerMessage.value = "Отключите оффлайн-режим для проверки обновлений"
             return
         }
+        _dismissedUpdateVersion.value = null
         viewModelScope.launch {
             _busyMessage.value = "Проверяем релизы TuneArk на GitHub…"
             val res = AppUpdater.checkLatestRelease(app.httpClient)
             _busyMessage.value = null
             res.onSuccess { info ->
                 _updateInfo.value = info
-                _bannerMessage.value = if (info.isNewer) "Доступно обновление v${info.version}" else "У вас актуальная версия"
+                if (info.isNewer && !info.apkUrl.isNullOrBlank()) {
+                    AppUpdater.postUpdateNotification(app, info)
+                }
+                _bannerMessage.value = if (info.isNewer) "Доступно обновление v${info.version}" else "У вас актуальная версия (v${BuildConfig.VERSION_NAME})"
             }.onFailure { err ->
                 _bannerMessage.value = "Не удалось проверить обновления: ${err.message}"
             }

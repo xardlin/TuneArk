@@ -7,10 +7,15 @@ import androidx.security.crypto.MasterKey
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.LocalScanResult
+import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.CustomThemeBase
+import com.savewave.app.model.CustomThemeConfig
+import com.savewave.app.model.DailyMixItem
+import com.savewave.app.model.DailyMixState
 import com.savewave.app.model.DedupeResult
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.LibrarySort
@@ -21,6 +26,8 @@ import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.SyncResult
+import com.savewave.app.model.TrackFeedbackEvent
+import com.savewave.app.model.TrackFeedbackEventType
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
@@ -44,6 +51,7 @@ class TrackStore(private val context: Context) {
 
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         prettyPrint = false
         encodeDefaults = true
     }
@@ -51,6 +59,7 @@ class TrackStore(private val context: Context) {
     private val stateFile = File(context.filesDir, "savewave_state.json")
     private val backupFile = File(context.filesDir, "savewave_state.json.bak")
     val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
+    val mixCacheDir: File = File(context.cacheDir, "mix_cache").apply { mkdirs() }
 
     private val lock = Any()
     @Volatile
@@ -527,6 +536,211 @@ class TrackStore(private val context: Context) {
         }
     }
 
+    fun updateCustomTheme(config: CustomThemeConfig, activate: Boolean = true) {
+        val clean = config.sanitized()
+        synchronized(lock) {
+            val cur = _state.value
+            val nextTheme = if (activate) AppThemeId.CUSTOM else cur.effectiveTheme
+            val nextAmoled = if (nextTheme == AppThemeId.CUSTOM) {
+                clean.base == CustomThemeBase.AMOLED
+            } else {
+                nextTheme == AppThemeId.AMOLED
+            }
+            persistLocked(
+                cur.copy(
+                    customTheme = clean,
+                    themeId = nextTheme,
+                    amoledTheme = nextAmoled
+                )
+            )
+        }
+    }
+
+    fun recordFeedbackEvent(
+        trackId: String,
+        artist: String,
+        title: String,
+        type: TrackFeedbackEventType
+    ) {
+        val cleanArtist = artist.trim()
+        if (cleanArtist.isBlank()) return
+        val now = System.currentTimeMillis()
+        val cutoff = now - 30L * 86_400_000L
+        synchronized(lock) {
+            val cur = _state.value
+            val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
+                TrackFeedbackEvent(trackId, cleanArtist, title.trim(), type, now)).takeLast(2000)
+            persistLocked(cur.copy(feedbackEvents = nextEvents), withBackup = false)
+        }
+    }
+
+    fun saveDailyMix(mix: DailyMixState) {
+        synchronized(lock) {
+            val cur = _state.value
+            val mergedDisliked = (cur.dailyMix.dislikedArtists + mix.dislikedArtists)
+                .map { DailyMixEngine.primaryArtist(it) }
+                .filter { it.isNotBlank() }
+                .distinctBy { TrackMatcher.normalize(it) }
+                .takeLast(80)
+            val dislikedNorm = mergedDisliked.map { TrackMatcher.normalize(it) }.toSet()
+            val safeItems = mix.items.filter { item ->
+                TrackMatcher.normalize(DailyMixEngine.primaryArtist(item.artist)) !in dislikedNorm
+            }
+            persistLocked(
+                cur.copy(dailyMix = mix.copy(items = safeItems, dislikedArtists = mergedDisliked)),
+                withBackup = false
+            )
+        }
+    }
+
+    fun dislikeDailyMixItem(item: DailyMixItem) {
+        val now = System.currentTimeMillis()
+        val cutoff = now - 30L * 86_400_000L
+        val normArtist = DailyMixEngine.primaryArtist(item.artist)
+        synchronized(lock) {
+            val cur = _state.value
+            val nextItems = cur.dailyMix.items.filterNot { it.id == item.id }
+            val nextDisliked = (cur.dailyMix.dislikedArtists + normArtist).distinct().takeLast(80)
+            val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
+                TrackFeedbackEvent(item.id, item.artist, item.title, TrackFeedbackEventType.DISLIKE, now)).takeLast(2000)
+            persistLocked(
+                cur.copy(
+                    dailyMix = cur.dailyMix.copy(items = nextItems, dislikedArtists = nextDisliked),
+                    feedbackEvents = nextEvents
+                ),
+                withBackup = false
+            )
+        }
+    }
+
+    data class LikeLibraryOutcome(
+        val alreadyLiked: Boolean,
+        val savedTrack: TrackItem,
+        val needsDownload: Boolean,
+        val addedNewEntry: Boolean
+    )
+
+    fun likeTrackToLibrary(
+        artist: String,
+        title: String,
+        albumName: String? = null,
+        durationSec: Long = 0L,
+        coverUrl: String? = null,
+        sourcePlatform: SourcePlatform = SourcePlatform.DEEZER,
+        ymTrackId: String? = null,
+        sourceUrl: String? = null,
+        cachedAudioFile: File? = null
+    ): LikeLibraryOutcome {
+        val cleanArtist = artist.trim().ifBlank { "Неизвестный" }
+        val cleanTitle = title.trim().ifBlank { "Без названия" }
+        val key = DailyMixEngine.trackKey(cleanArtist, cleanTitle)
+            .ifBlank { "${cleanArtist.lowercase()}|${cleanTitle.lowercase()}" }
+        val now = System.currentTimeMillis()
+        val cutoff = now - 30L * 86_400_000L
+
+        val destFilePreCopied: Pair<String, File>? = if (cachedAudioFile != null && cachedAudioFile.isFile && cachedAudioFile.length() >= 4096L) {
+            val ext = cachedAudioFile.extension.lowercase().ifBlank { "m4a" }
+            val safeId = "fav_" + key.hashCode().toUInt().toString(16)
+            val targetFile = File(audioDir, "$safeId.$ext")
+            if (targetFile.isFile && targetFile.length() >= 4096L) {
+                ext to targetFile
+            } else {
+                val partFile = File(audioDir, "$safeId.$ext.part.${Thread.currentThread().id}")
+                val ok = runCatching {
+                    cachedAudioFile.copyTo(partFile, overwrite = true)
+                    if (partFile.isFile && partFile.length() >= 4096L) {
+                        java.nio.file.Files.move(
+                            partFile.toPath(),
+                            targetFile.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                        true
+                    } else false
+                }.getOrDefault(false)
+                runCatching { partFile.delete() }
+                if (ok && targetFile.isFile && targetFile.length() >= 4096L) ext to targetFile else null
+            }
+        } else null
+
+        return synchronized(lock) {
+            val cur = _state.value
+            val targetPid = cur.likedPlaylistId ?: DailyMixEngine.LIKED_PLAYLIST_ID
+            val playlists = if (cur.playlists.any { it.id == targetPid }) {
+                cur.playlists
+            } else {
+                listOf(PlaylistEntry(id = targetPid, name = DailyMixEngine.LIKED_PLAYLIST_NAME, sourcePlatform = SourcePlatform.MANUAL)) + cur.playlists
+            }
+
+            val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
+            val alreadyLiked = key.isNotBlank() && key in cur.likedTrackKeys
+            val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
+                TrackFeedbackEvent(existing?.id ?: key, cleanArtist, cleanTitle, TrackFeedbackEventType.LIKE, now)).takeLast(2000)
+            val nextLikedKeys = if (key.isNotBlank()) cur.likedTrackKeys + key else cur.likedTrackKeys
+
+            val (nextTracks, resultTrack, addedNew) = if (existing != null) {
+                val upgraded = if (!existing.isPlayableOffline && destFilePreCopied != null) {
+                    existing.copy(
+                        status = TrackStatus.READY_OFFLINE,
+                        localPath = destFilePreCopied.second.absolutePath,
+                        localExt = destFilePreCopied.first,
+                        healedSource = "Плейлист дня",
+                        lastError = null
+                    )
+                } else existing
+                val mapped = if (upgraded != existing) cur.tracks.map { if (it.id == existing.id) upgraded else it } else cur.tracks
+                Triple(mapped, upgraded, false)
+            } else {
+                val tid = "fav_${System.currentTimeMillis().toString(36)}_${key.hashCode().toUInt().toString(16)}"
+                val created = TrackItem(
+                    id = tid,
+                    playlistId = targetPid,
+                    artist = cleanArtist,
+                    title = cleanTitle,
+                    albumName = albumName,
+                    ymTrackId = ymTrackId,
+                    durationSec = durationSec,
+                    sourcePlatform = sourcePlatform,
+                    originalAvailable = true,
+                    coverUrl = coverUrl,
+                    status = if (destFilePreCopied != null) TrackStatus.READY_OFFLINE else TrackStatus.AVAILABLE_ORIGINAL,
+                    healedSource = if (destFilePreCopied != null) "Плейлист дня" else null,
+                    healedUrl = sourceUrl.takeIf { sourcePlatform == SourcePlatform.YOUTUBE || sourcePlatform == SourcePlatform.SOUNDCLOUD },
+                    localPath = destFilePreCopied?.second?.absolutePath,
+                    localExt = destFilePreCopied?.first,
+                    addedAtEpochMs = now
+                )
+                Triple(cur.tracks + created, created, true)
+            }
+
+            persistLocked(
+                cur.copy(
+                    playlists = playlists,
+                    tracks = nextTracks,
+                    likedPlaylistId = targetPid,
+                    likedTrackKeys = nextLikedKeys,
+                    feedbackEvents = nextEvents
+                ),
+                withBackup = true
+            )
+            LikeLibraryOutcome(
+                alreadyLiked = alreadyLiked,
+                savedTrack = resultTrack,
+                needsDownload = !resultTrack.isPlayableOffline,
+                addedNewEntry = addedNew
+            )
+        }
+    }
+
+    fun unlikeTrack(artist: String, title: String) {
+        val key = DailyMixEngine.trackKey(artist, title)
+        if (key.isBlank()) return
+        synchronized(lock) {
+            val cur = _state.value
+            if (key !in cur.likedTrackKeys) return@synchronized
+            persistLocked(cur.copy(likedTrackKeys = cur.likedTrackKeys - key), withBackup = true)
+        }
+    }
+
     fun updateAudioDspSettings(
         skipSilence: Boolean? = null,
         crossfadeSec: Int? = null,
@@ -817,11 +1031,13 @@ class TrackStore(private val context: Context) {
             exportTemplate = cur.exportTemplate,
             amoledTheme = cur.amoledTheme,
             themeId = cur.effectiveTheme,
+            customTheme = cur.customTheme,
             skipSilence = cur.skipSilence,
             crossfadeSec = cur.crossfadeSec,
             replayGainEnabled = cur.replayGainEnabled,
             autoResumeBluetooth = cur.autoResumeBluetooth,
             wifiOnlyDownloads = cur.wifiOnlyDownloads,
+            likedTrackKeys = cur.likedTrackKeys,
             playlists = cur.playlists,
             tracks = cur.tracks.map { t ->
                 BackupTrackDto(
@@ -895,11 +1111,13 @@ class TrackStore(private val context: Context) {
                     exportTemplate = dto.exportTemplate,
                     amoledTheme = dto.amoledTheme,
                     themeId = dto.themeId ?: if (dto.amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA,
+                    customTheme = dto.customTheme.sanitized(),
                     skipSilence = dto.skipSilence,
                     crossfadeSec = dto.crossfadeSec,
                     replayGainEnabled = dto.replayGainEnabled,
                     autoResumeBluetooth = dto.autoResumeBluetooth,
-                    wifiOnlyDownloads = dto.wifiOnlyDownloads
+                    wifiOnlyDownloads = dto.wifiOnlyDownloads,
+                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys
                 )
             )
             persistLocked(nextState, withBackup = true)

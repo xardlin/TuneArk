@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lyrics
@@ -94,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.station.DiscoveredStation
 import com.savewave.app.station.StationCastUiState
@@ -116,6 +119,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     val eqState by viewModel.eqState.collectAsState()
     val stopAfterCurrent by viewModel.stopAfterCurrent.collectAsState()
     val stationCast by viewModel.stationCastState.collectAsState()
+    val db by viewModel.dbState.collectAsState()
     val isStationConnected = stationCast.status == StationConnStatus.CONNECTED
 
     var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
@@ -233,8 +237,17 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 .weight(1f),
             contentAlignment = Alignment.Center
         ) {
+            val isLiked = remember(effectivePlayer.artist, effectivePlayer.title, db.likedTrackKeys) {
+                val k = DailyMixEngine.trackKey(effectivePlayer.artist, effectivePlayer.title)
+                k.isNotBlank() && k in db.likedTrackKeys
+            }
             when (viewMode) {
-                PlayerViewMode.COVER -> CoverArtworkPane(effectivePlayer, coverBitmap)
+                PlayerViewMode.COVER -> CoverArtworkPane(
+                    player = effectivePlayer,
+                    coverBitmap = coverBitmap,
+                    isLiked = isLiked,
+                    onToggleLike = { viewModel.toggleLikeCurrentTrack() }
+                )
                 PlayerViewMode.LYRICS -> LyricsPane(
                     lyricsState = lyricsState,
                     positionMs = displayPosMs,
@@ -443,7 +456,12 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
 }
 
 @Composable
-private fun CoverArtworkPane(player: PlayerUiState, coverBitmap: Bitmap?) {
+private fun CoverArtworkPane(
+    player: PlayerUiState,
+    coverBitmap: Bitmap?,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {}
+) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -503,17 +521,30 @@ private fun CoverArtworkPane(player: PlayerUiState, coverBitmap: Bitmap?) {
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
-        if (!player.sourceLabel.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer
-            ) {
-                Text(
-                    text = player.sourceLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!player.sourceLabel.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = player.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (player.currentTrackId != null) {
+                CompactGlassChip(
+                    label = if (isLiked) "В аудиотеке" else "В «Мне нравится»",
+                    selected = isLiked,
+                    leadingIcon = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    onClick = onToggleLike
                 )
             }
         }
@@ -861,10 +892,11 @@ fun CarModeScreen(
     onToggleStopAfterCurrent: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val pal = LocalLiquidPalette.current
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF060911))
+            .background(Brush.verticalGradient(pal.backdrop))
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
@@ -884,7 +916,7 @@ fun CarModeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Режим авто", style = MaterialTheme.typography.titleMedium, color = Color(0xFF67E8F9))
+                    Text("Режим авто", style = MaterialTheme.typography.titleMedium, color = pal.accent)
                     OutlinedButton(onClick = onDismiss) { Text("Закрыть") }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -892,7 +924,7 @@ fun CarModeScreen(
                         player.title,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -900,7 +932,7 @@ fun CarModeScreen(
                     Text(
                         player.artist,
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFFB7C4DC),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

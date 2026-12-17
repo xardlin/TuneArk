@@ -12,14 +12,20 @@ import com.savewave.app.importer.ResolvedLink
 import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
+import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.CustomThemeBase
+import com.savewave.app.model.CustomThemeConfig
+import com.savewave.app.model.DailyMixState
 import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.ui.LiquidGlassPalettes
 import com.savewave.app.model.SourcePlatform
+import com.savewave.app.model.TrackFeedbackEvent
+import com.savewave.app.model.TrackFeedbackEventType
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
@@ -611,9 +617,19 @@ class SaveWaveCoreTest {
         assertEquals(AppThemeId.EMERALD, explicit.effectiveTheme)
 
         val palettes = AppThemeId.entries.map { LiquidGlassPalettes.of(it) }
-        assertEquals(6, palettes.size)
+        assertEquals(7, palettes.size)
         assertTrue(palettes.single { it.id == AppThemeId.DAYLIGHT }.isLight)
-        assertEquals(5, palettes.count { !it.isLight })
+        assertEquals(6, palettes.count { !it.isLight })
+
+        val badCustom = CustomThemeConfig(
+            base = CustomThemeBase.LIGHT,
+            cardOpacity = Float.NaN,
+            glowIntensity = 99f
+        ).sanitized()
+        assertEquals(0.54f, badCustom.cardOpacity, 0.001f)
+        assertEquals(1.5f, badCustom.glowIntensity, 0.001f)
+        assertTrue(LiquidGlassPalettes.of(AppThemeId.CUSTOM, badCustom).isLight)
+        assertTrue(LiquidGlassPalettes.ColorMath.contrast(0xFF777777.toInt(), LiquidGlassPalettes.ColorMath.readableOn(0xFF777777.toInt())) >= 4.5f)
 
         val (preservedTheme, preservedAmoled) = TrackStore.resolveThemeSettings(legacyAmoled, null, null)
         assertEquals(AppThemeId.AMOLED, preservedTheme)
@@ -622,5 +638,65 @@ class SaveWaveCoreTest {
         val (switchedTheme, switchedAmoled) = TrackStore.resolveThemeSettings(legacyAmoled, null, AppThemeId.SUNSET)
         assertEquals(AppThemeId.SUNSET, switchedTheme)
         assertFalse(switchedAmoled)
+    }
+
+    @Test
+    fun `daily mix ranks liked and offline seeds excludes disliked and parses deezer tracks safely`() {
+        val now = 1_797_520_000_000L
+        val state = AppDatabaseState(
+            tracks = listOf(
+                TrackItem("t1", "p1", "Wildways, Ghost", "Мрак", status = TrackStatus.READY_OFFLINE, localPath = "/tmp/1.mp3", sourcePlatform = SourcePlatform.VK),
+                TrackItem("t2", "p1", "Aimer", "Kataomoi", status = TrackStatus.READY_OFFLINE, localPath = "/tmp/2.mp3", sourcePlatform = SourcePlatform.LOCAL_FILE),
+                TrackItem("t3", "p1", "BadBand", "Noise", status = TrackStatus.READY_OFFLINE, localPath = "/tmp/3.mp3", sourcePlatform = SourcePlatform.LOCAL_FILE)
+            ),
+            feedbackEvents = listOf(
+                TrackFeedbackEvent("t1", "Wildways", "Мрак", TrackFeedbackEventType.LIKE, now - 1000L),
+                TrackFeedbackEvent("t2", "Aimer", "Kataomoi", TrackFeedbackEventType.COMPLETE, now - 2000L),
+                TrackFeedbackEvent("t3", "BadBand", "Noise", TrackFeedbackEventType.DISLIKE, now - 1000L)
+            ),
+            likedTrackKeys = setOf(DailyMixEngine.trackKey("Wildways", "Мрак")),
+            dailyMix = DailyMixState(dislikedArtists = listOf("BadBand"))
+        )
+        val analysis = DailyMixEngine.rankSeedArtists(state, now)
+        assertEquals("Wildways", analysis.seedArtists.first())
+        assertTrue("Aimer" in analysis.seedArtists)
+        assertFalse("BadBand" in analysis.seedArtists)
+
+        val deezerPayload = """
+            {
+              "data": [
+                {
+                  "title": "Hana",
+                  "duration": 215,
+                  "link": "https://www.deezer.com/track/123",
+                  "preview": "http://insecure.example/prev.mp3",
+                  "artist": {"name": "Fujii Kaze"},
+                  "album": {"title": "Love All", "cover_big": "https://cdn.example/cover.jpg"}
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = DailyMixEngine.parseDeezerTrackListJson(deezerPayload, "Похоже на Aimer")
+        assertEquals(1, parsed.size)
+        assertEquals("Fujii Kaze", parsed[0].artist)
+        assertEquals("https://www.deezer.com/track/123", parsed[0].sourceUrl)
+        assertNull(parsed[0].previewUrl)
+
+        assertEquals("Daft Punk", DailyMixEngine.primaryArtist("Daft Punk feat. Pharrell Williams"))
+        assertEquals("Leftfield", DailyMixEngine.primaryArtist("Leftfield"))
+        assertEquals("AC/DC", DailyMixEngine.primaryArtist("AC/DC"))
+
+        val largeLibrary = (1..40).map { i ->
+            TrackItem("big_$i", "p1", "Artist$i", "Song$i", status = TrackStatus.READY_OFFLINE, localPath = "/tmp/$i.mp3", sourcePlatform = SourcePlatform.LOCAL_FILE)
+        }
+        val builtOffline = kotlinx.coroutines.runBlocking {
+            DailyMixEngine.buildDailyMix(
+                client = OkHttpClient(),
+                state = AppDatabaseState(tracks = largeLibrary),
+                dateKey = "2026-12-17",
+                allowNetwork = false
+            )
+        }
+        assertEquals(20, builtOffline.items.size)
     }
 }

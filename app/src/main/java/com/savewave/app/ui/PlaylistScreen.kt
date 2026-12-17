@@ -2,10 +2,12 @@ package com.savewave.app.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,9 +35,12 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
@@ -62,14 +67,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.LibraryGrouping
 import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.TrackFilter
@@ -94,9 +105,12 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
     val batchStatus by viewModel.batchStatus.collectAsState()
+    val activeCoverBitmap by viewModel.coverBitmap.collectAsState()
+    val isGeneratingMix by viewModel.isGeneratingMix.collectAsState()
 
     val playlistTracks = remember(db.tracks, selectedId, grouping, selectedFolder, selectedArtist) {
         when (grouping) {
+            LibraryGrouping.DAILY_MIX -> emptyList()
             LibraryGrouping.ALL_TRACKS -> db.tracks
             LibraryGrouping.PLAYLISTS -> db.tracks.filter { selectedId == null || it.playlistId == selectedId }
             LibraryGrouping.FOLDERS -> db.tracks.filter {
@@ -141,6 +155,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     var showClearDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showCustomThemeDialog by remember { mutableStateOf(false) }
     var showGroupingMenu by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -251,6 +266,47 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         )
     }
 
+    val fallbackArtTrack = remember(filteredTracks, db.dailyMix.items) {
+        val libWithArt = filteredTracks.firstOrNull { !it.localPath.isNullOrBlank() || !it.coverUrl.isNullOrBlank() }
+        val mixCover = db.dailyMix.items.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+        (libWithArt?.localPath to (libWithArt?.coverUrl ?: mixCover))
+    }
+    val fallbackBitmap by produceState<Bitmap?>(initialValue = null, key1 = fallbackArtTrack) {
+        val (lp, cu) = fallbackArtTrack
+        value = if (!lp.isNullOrBlank() || !cu.isNullOrBlank()) {
+            viewModel.loadArtworkBitmapForUi(lp, cu, maxPx = 256)
+        } else null
+    }
+    val backdropBitmap = activeCoverBitmap?.takeIf { !it.isRecycled } ?: fallbackBitmap?.takeIf { !it.isRecycled }
+    val pal = LocalLiquidPalette.current
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (backdropBitmap != null) {
+            val artMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.fillMaxSize().blur(26.dp).alpha(if (pal.isLight) 0.16f else 0.28f)
+            } else {
+                Modifier.fillMaxSize().alpha(if (pal.isLight) 0.12f else 0.20f)
+            }
+            Image(
+                bitmap = backdropBitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = artMod
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                pal.backdrop.first().copy(alpha = 0.42f),
+                                pal.backdrop[1].copy(alpha = 0.72f),
+                                pal.backdrop.last().copy(alpha = 0.90f)
+                            )
+                        )
+                    )
+            )
+        }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         if (db.playlists.isEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 20.dp)) {
@@ -276,8 +332,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     onCreate = { name -> showCreatePlaylistDialog = false; viewModel.createUserPlaylist(name) }
                 )
             }
-            return
-        }
+        } else {
 
         Row(
             modifier = Modifier.fillMaxWidth().height(36.dp),
@@ -286,6 +341,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         ) {
             Box(modifier = Modifier.weight(1f, fill = false)) {
                 val grpIcon = when (grouping) {
+                    LibraryGrouping.DAILY_MIX -> Icons.Default.AutoAwesome
                     LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                     LibraryGrouping.FOLDERS -> Icons.Default.Folder
                     LibraryGrouping.ARTISTS -> Icons.Default.Person
@@ -301,6 +357,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 DropdownMenu(expanded = showGroupingMenu, onDismissRequest = { showGroupingMenu = false }) {
                     LibraryGrouping.entries.forEach { g ->
                         val gIcon = when (g) {
+                            LibraryGrouping.DAILY_MIX -> Icons.Default.AutoAwesome
                             LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                             LibraryGrouping.FOLDERS -> Icons.Default.Folder
                             LibraryGrouping.ARTISTS -> Icons.Default.Person
@@ -405,6 +462,12 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CompactGlassChip(
+                    label = "Плейлист дня",
+                    selected = false,
+                    leadingIcon = Icons.Default.AutoAwesome,
+                    onClick = { viewModel.setLibraryGrouping(LibraryGrouping.DAILY_MIX) }
+                )
+                CompactGlassChip(
                     label = "Все (${db.tracks.size})",
                     selected = selectedId == null,
                     onClick = { viewModel.selectPlaylist(null) }
@@ -468,7 +531,16 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
 
         val showBucketOverview = (grouping == LibraryGrouping.FOLDERS && selectedFolder == null) ||
             (grouping == LibraryGrouping.ARTISTS && selectedArtist == null)
-        if (showBucketOverview) {
+        if (grouping == LibraryGrouping.DAILY_MIX) {
+            LaunchedEffect(Unit) { viewModel.ensureDailyMix(force = false) }
+            DailyMixPane(
+                mix = db.dailyMix,
+                likedTrackKeys = db.likedTrackKeys,
+                isGenerating = isGeneratingMix,
+                viewModel = viewModel,
+                modifier = Modifier.weight(1f)
+            )
+        } else if (showBucketOverview) {
             val qLower = searchQuery.trim().lowercase()
             val buckets = remember(db.tracks, grouping, qLower, db.librarySort, db.librarySortAscending) {
                 val grouped = if (grouping == LibraryGrouping.FOLDERS) {
@@ -646,10 +718,17 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items(filteredTracks, key = { it.id }) { track ->
+                val isLiked = remember(track.artist, track.title, db.likedTrackKeys) {
+                    val k = DailyMixEngine.trackKey(track.artist, track.title)
+                    k.isNotBlank() && k in db.likedTrackKeys
+                }
                 TrackRowCard(
                     track = track,
                     isSelected = track.id in selectedTrackIds,
+                    isLiked = isLiked,
+                    viewModel = viewModel,
                     onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
+                    onToggleLike = { viewModel.toggleLikeTrack(track) },
                     onPlay = { viewModel.playTracks(filteredTracks, track.id) },
                     onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
                     onEdit = { editingTrack = track },
@@ -663,13 +742,31 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         }
         }
+        }
+    }
     }
 
     if (showThemeDialog) {
         ThemePickerDialog(
             selectedTheme = db.effectiveTheme,
+            customTheme = db.customTheme,
             onSelect = { viewModel.updateTheme(it) },
+            onOpenCustomEditor = {
+                showThemeDialog = false
+                showCustomThemeDialog = true
+            },
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showCustomThemeDialog) {
+        CustomThemeEditorDialog(
+            initial = db.customTheme,
+            onDismiss = { showCustomThemeDialog = false },
+            onApply = { cfg ->
+                showCustomThemeDialog = false
+                viewModel.saveCustomTheme(cfg, activate = true)
+            }
         )
     }
 
@@ -713,7 +810,10 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
 private fun TrackRowCard(
     track: TrackItem,
     isSelected: Boolean,
+    isLiked: Boolean,
+    viewModel: SaveWaveViewModel,
     onToggleSelect: () -> Unit,
+    onToggleLike: () -> Unit,
     onPlay: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEdit: () -> Unit,
@@ -751,6 +851,13 @@ private fun TrackRowCard(
                     checked = isSelected,
                     onCheckedChange = { onToggleSelect() }
                 )
+                TrackArtworkThumbnail(
+                    localPath = track.localPath,
+                    coverUrl = track.coverUrl,
+                    size = 40.dp,
+                    viewModel = viewModel
+                )
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "${track.artist} — ${track.title}",
@@ -781,9 +888,17 @@ private fun TrackRowCard(
                         Icon(Icons.Default.Close, contentDescription = "Остановить", tint = MaterialTheme.colorScheme.error)
                     }
                 } else if (track.isPlayableOffline) {
-                    IconButton(onClick = onPlay) {
+                    IconButton(onClick = onPlay, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.PlayArrow, contentDescription = "Слушать")
                     }
+                }
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (isLiked) "Убрать из «Мне нравится»" else "Добавить в «Мне нравится»",
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Box {
                     IconButton(onClick = { showRowMenu = true }) {

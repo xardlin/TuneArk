@@ -1,11 +1,20 @@
 package com.savewave.app.network
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.savewave.app.BuildConfig
+import com.savewave.app.MainActivity
+import com.savewave.app.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +40,9 @@ data class ReleaseUpdateInfo(
 )
 
 object AppUpdater {
+    const val EXTRA_OPEN_UPDATES = "extra_open_updates"
+    private const val UPDATE_CHANNEL_ID = "tuneark_updates"
+    private const val UPDATE_NOTIFICATION_ID = 4401
     private val json = Json { ignoreUnknownKeys = true }
     private const val LATEST_URL = "https://api.github.com/repos/xardlin/TuneArk/releases/latest"
     private val ALLOWED_HOSTS = setOf("api.github.com", "github.com")
@@ -223,5 +235,48 @@ object AppUpdater {
             if (a != b) return a > b
         }
         return false
+    }
+
+    fun postUpdateNotification(context: Context, info: ReleaseUpdateInfo) {
+        if (!info.isNewer || info.apkUrl.isNullOrBlank()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val prefs = context.getSharedPreferences("tuneark_updater_prefs", Context.MODE_PRIVATE)
+        if (prefs.getString("last_notified_ver", null) == info.version) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = context.getSystemService(NotificationManager::class.java)
+            if (mgr != null && mgr.getNotificationChannel(UPDATE_CHANNEL_ID) == null) {
+                mgr.createNotificationChannel(
+                    NotificationChannel(UPDATE_CHANNEL_ID, "Обновления TuneArk", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_UPDATES, true)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val preview = info.releaseNotes.lineSequence().firstOrNull { it.isNotBlank() }?.take(120)
+            ?: "Нажмите, чтобы скачать и установить обновление"
+        val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_tuneark)
+            .setContentTitle("Вышел новый TuneArk v${info.version}")
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(info.releaseNotes.ifBlank { preview }.take(400)))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notif) }
+            .onSuccess { prefs.edit().putString("last_notified_ver", info.version).apply() }
     }
 }

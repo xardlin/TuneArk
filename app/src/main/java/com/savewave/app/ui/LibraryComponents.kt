@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.savewave.app.model.AppThemeId
+import com.savewave.app.model.CustomThemeConfig
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.TrackItem
 
@@ -325,7 +326,9 @@ fun CompactGlassIcon(
 @Composable
 fun ThemePickerDialog(
     selectedTheme: AppThemeId,
+    customTheme: CustomThemeConfig = CustomThemeConfig(),
     onSelect: (AppThemeId) -> Unit,
+    onOpenCustomEditor: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -334,12 +337,20 @@ fun ThemePickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Выберите палитру для всего приложения:",
+                    "Выберите готовую палитру или настройте свои цвета:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                ThemeSwatchRow(selected = selectedTheme, onSelect = onSelect)
+                ThemeSwatchRow(
+                    selected = selectedTheme,
+                    customTheme = customTheme,
+                    onSelect = onSelect,
+                    onOpenCustomEditor = onOpenCustomEditor
+                )
             }
+        },
+        dismissButton = {
+            TextButton(onClick = onOpenCustomEditor) { Text("Свои цвета") }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Готово") }

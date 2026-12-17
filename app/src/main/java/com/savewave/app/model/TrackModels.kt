@@ -148,6 +148,7 @@ data class AppDatabaseState(
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
     val amoledTheme: Boolean = false,
     val themeId: AppThemeId? = null,
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val proxy: ProxyConfig = ProxyConfig(),
     val vpnAutoDefaultMigrated: Boolean = false,
     val skipSilence: Boolean = false,
@@ -157,11 +158,91 @@ data class AppDatabaseState(
     val wifiOnlyDownloads: Boolean = false,
     val offlineOnly: Boolean = false,
     val librarySort: LibrarySort = LibrarySort.RECENT,
-    val librarySortAscending: Boolean = false
+    val librarySortAscending: Boolean = false,
+    val feedbackEvents: List<TrackFeedbackEvent> = emptyList(),
+    val dailyMix: DailyMixState = DailyMixState(),
+    val likedPlaylistId: String? = null,
+    val likedTrackKeys: Set<String> = emptySet()
 ) {
     val effectiveTheme: AppThemeId
         get() = themeId ?: if (amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA
 }
+
+@Serializable
+enum class CustomThemeBase(val label: String) {
+    DARK("Тёмная"),
+    AMOLED("AMOLED"),
+    LIGHT("Светлая")
+}
+
+@Serializable
+data class CustomThemeConfig(
+    val base: CustomThemeBase = CustomThemeBase.DARK,
+    val backgroundArgb: Int = 0xFF0A1024.toInt(),
+    val primaryArgb: Int = 0xFF67E8F9.toInt(),
+    val secondaryArgb: Int = 0xFFA78BFA.toInt(),
+    val glowArgb: Int = 0xFF7C3AED.toInt(),
+    val cardOpacity: Float = 0.54f,
+    val glowIntensity: Float = 1.0f
+) {
+    fun sanitized(): CustomThemeConfig {
+        val op = if (cardOpacity.isFinite()) cardOpacity.coerceIn(0.15f, 0.92f) else 0.54f
+        val gl = if (glowIntensity.isFinite()) glowIntensity.coerceIn(0f, 1.5f) else 1.0f
+        return copy(
+            backgroundArgb = backgroundArgb or 0xFF000000.toInt(),
+            primaryArgb = primaryArgb or 0xFF000000.toInt(),
+            secondaryArgb = secondaryArgb or 0xFF000000.toInt(),
+            glowArgb = glowArgb or 0xFF000000.toInt(),
+            cardOpacity = op,
+            glowIntensity = gl
+        )
+    }
+}
+
+@Serializable
+enum class TrackFeedbackEventType {
+    PLAY,
+    COMPLETE,
+    LIKE,
+    DISLIKE,
+    SKIP
+}
+
+@Serializable
+data class TrackFeedbackEvent(
+    val trackId: String,
+    val artist: String,
+    val title: String = "",
+    val type: TrackFeedbackEventType,
+    val atEpochMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class DailyMixItem(
+    val id: String,
+    val artist: String,
+    val title: String,
+    val albumName: String? = null,
+    val durationSec: Long = 0L,
+    val coverUrl: String? = null,
+    val reason: String = "",
+    val fromLibrary: Boolean = false,
+    val libraryTrackId: String? = null,
+    val sourcePlatform: SourcePlatform = SourcePlatform.DEEZER,
+    val sourceUrl: String? = null,
+    val ymTrackId: String? = null,
+    val previewUrl: String? = null
+)
+
+@Serializable
+data class DailyMixState(
+    val dateKey: String = "",
+    val generatedAtEpochMs: Long = 0L,
+    val seedArtists: List<String> = emptyList(),
+    val items: List<DailyMixItem> = emptyList(),
+    val dislikedArtists: List<String> = emptyList(),
+    val recentHistoryKeys: Map<String, List<String>> = emptyMap()
+)
 
 @Serializable
 enum class AppThemeId(val label: String) {
@@ -170,7 +251,8 @@ enum class AppThemeId(val label: String) {
     MIDNIGHT("Синий неон"),
     EMERALD("Изумруд"),
     SUNSET("Закат"),
-    DAYLIGHT("Светлая")
+    DAYLIGHT("Светлая"),
+    CUSTOM("Своя")
 }
 
 enum class LibrarySort(val label: String) {
@@ -183,6 +265,7 @@ enum class LibrarySort(val label: String) {
 }
 
 enum class LibraryGrouping(val label: String) {
+    DAILY_MIX("Плейлист дня"),
     PLAYLISTS("Плейлисты"),
     FOLDERS("Папки"),
     ARTISTS("Артисты"),
@@ -247,11 +330,13 @@ data class TuneArkBackupDto(
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
     val amoledTheme: Boolean = false,
     val themeId: AppThemeId? = null,
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val skipSilence: Boolean = false,
     val crossfadeSec: Int = 0,
     val replayGainEnabled: Boolean = true,
     val autoResumeBluetooth: Boolean = false,
     val wifiOnlyDownloads: Boolean = false,
+    val likedTrackKeys: Set<String> = emptySet(),
     val playlists: List<PlaylistEntry> = emptyList(),
     val tracks: List<BackupTrackDto> = emptyList()
 )

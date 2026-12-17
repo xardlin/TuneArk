@@ -3,6 +3,7 @@ package com.savewave.app.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
@@ -79,6 +80,55 @@ class ArtworkAndLyricsRepository(
             runCatching { cacheFile.delete() }
         }
         bmp
+    }
+
+    suspend fun loadTrackArtwork(
+        localPath: String?,
+        coverUrl: String?,
+        artist: String? = null,
+        title: String? = null,
+        maxPx: Int = 256,
+        allowFallbackLookup: Boolean = false
+    ): Bitmap? {
+        if (!localPath.isNullOrBlank()) {
+            val cacheKey = "emb|$localPath|$maxPx"
+            memCache.get(cacheKey)?.let { return it }
+            val emb = withContext(Dispatchers.IO) { decodeEmbeddedPicture(localPath, maxPx) }
+            if (emb != null) {
+                memCache.put(cacheKey, emb)
+                return emb
+            }
+        }
+        loadCoverBitmap(coverUrl, maxPx = maxPx, preferRgb565 = maxPx <= 256)?.let { return it }
+        if (allowFallbackLookup && !artist.isNullOrBlank() && !title.isNullOrBlank()) {
+            val fallbackUrl = findCoverFallbackUrl(artist, title) ?: return null
+            return loadCoverBitmap(fallbackUrl, maxPx = maxPx, preferRgb565 = maxPx <= 256)
+        }
+        return null
+    }
+
+    private fun decodeEmbeddedPicture(localPath: String, maxPx: Int): Bitmap? {
+        val file = File(localPath)
+        if (!file.isFile) return null
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(localPath)
+            val bytes = mmr.embeddedPicture ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxDim / sample > maxPx * 2) sample *= 2
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { mmr.release() }
+        }
     }
 
     private fun downloadCoverBytes(initialUrl: String, destFile: File) {

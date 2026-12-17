@@ -27,11 +27,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -257,11 +259,44 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         label = { Text(mode.label) }
                     )
                 }
-                Text("Тема оформления", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Тема оформления", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    var showCustomEditor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    TextButton(onClick = { showCustomEditor = true }) {
+                        Text("Настроить цвета")
+                    }
+                    if (showCustomEditor) {
+                        CustomThemeEditorDialog(
+                            initial = db.customTheme,
+                            onDismiss = { showCustomEditor = false },
+                            onApply = { cfg ->
+                                showCustomEditor = false
+                                viewModel.saveCustomTheme(cfg, activate = true)
+                            }
+                        )
+                    }
+                }
+                var showCustomDialogFromRow by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
                 ThemeSwatchRow(
                     selected = db.effectiveTheme,
-                    onSelect = { viewModel.updateTheme(it) }
+                    customTheme = db.customTheme,
+                    onSelect = { viewModel.updateTheme(it) },
+                    onOpenCustomEditor = { showCustomDialogFromRow = true }
                 )
+                if (showCustomDialogFromRow) {
+                    CustomThemeEditorDialog(
+                        initial = db.customTheme,
+                        onDismiss = { showCustomDialogFromRow = false },
+                        onApply = { cfg ->
+                            showCustomDialogFromRow = false
+                            viewModel.saveCustomTheme(cfg, activate = true)
+                        }
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -457,12 +492,17 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    text = "Текущая версия: v${com.savewave.app.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { viewModel.checkAppUpdate() },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
-                    ) { Text("Обновление GitHub") }
+                    ) { Text("Проверить обновление") }
                     OutlinedButton(
                         onClick = {
                             val pm = ctx.getSystemService(PowerManager::class.java)
@@ -480,18 +520,17 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 }
                 updateInfo?.takeIf { it.isNewer && !it.apkUrl.isNullOrBlank() }?.let { rel ->
                     Button(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
-                                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
-                            } else {
-                                viewModel.downloadAndInstallUpdate { apkFile ->
-                                    ctx.startActivity(AppUpdater.buildInstallIntent(ctx, apkFile))
-                                }
-                            }
-                        },
+                        onClick = { installOrRequestAppUpdate(ctx, viewModel) },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Установить TuneArk v${rel.version}") }
+                    rel.releaseNotes.takeIf { it.isNotBlank() }?.let { notes ->
+                        Text(
+                            text = notes.take(500),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
@@ -527,5 +566,21 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 }
             }
         }
+    }
+}
+
+internal fun installOrRequestAppUpdate(ctx: android.content.Context, viewModel: SaveWaveViewModel) {
+    val appCtx = ctx.applicationContext
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appCtx.packageManager.canRequestPackageInstalls()) {
+        appCtx.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${appCtx.packageName}")
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        )
+        return
+    }
+    viewModel.downloadAndInstallUpdate { apkFile ->
+        appCtx.startActivity(AppUpdater.buildInstallIntent(appCtx, apkFile))
     }
 }
