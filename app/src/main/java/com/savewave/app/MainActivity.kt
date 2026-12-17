@@ -79,6 +79,7 @@ import com.savewave.app.ui.ImportTab
 import com.savewave.app.ui.LiquidGlassBackdrop
 import com.savewave.app.ui.LiquidGlassTheme
 import com.savewave.app.ui.LocalLiquidPalette
+import com.savewave.app.ui.livingIridescentSheen
 import com.savewave.app.ui.PlayerTab
 import com.savewave.app.ui.PlaylistsTab
 import com.savewave.app.ui.installOrRequestAppUpdate
@@ -106,7 +107,13 @@ class MainActivity : ComponentActivity() {
             val vm: SaveWaveViewModel = viewModel()
             val db by vm.dbState.collectAsState()
             val themeId = db.effectiveTheme
-            LiquidGlassTheme(themeId = themeId, customTheme = db.customTheme) {
+            LiquidGlassTheme(
+                themeId = themeId,
+                customTheme = db.customTheme,
+                fogSpeed = db.effectiveFogSpeed,
+                fogIntensity = db.effectiveFogIntensity,
+                subtleAnimations = db.subtleAnimations
+            ) {
                 val isLight = LocalLiquidPalette.current.isLight
                 LaunchedEffect(isLight) {
                     val style = if (isLight) {
@@ -123,7 +130,12 @@ class MainActivity : ComponentActivity() {
                         incomingShareUrl = null
                     }
                 }
-                LiquidGlassBackdrop {
+                LiquidGlassBackdrop(
+                    customBgPath = db.customBgPath,
+                    customBgDim = db.effectiveCustomBgDim,
+                    customBgBlurDp = db.effectiveCustomBgBlurDp,
+                    customBgFogOverlay = db.customBgFogOverlay
+                ) {
                     SaveWaveRoot(vm, openPlayerSignal = openPlayerSignal, openUpdateSignal = openUpdateSignal)
                 }
             }
@@ -243,6 +255,7 @@ private fun SaveWaveRoot(
                             .fillMaxWidth()
                             .clip(miniShape)
                             .background(Brush.horizontalGradient(pal.navFill))
+                            .livingIridescentSheen(strength = 0.85f)
                             .border(0.7.dp, Brush.linearGradient(pal.navBorder), miniShape)
                             .clickable { tabIndex = 3 }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -280,6 +293,7 @@ private fun SaveWaveRoot(
                         .fillMaxWidth()
                         .clip(navShape)
                         .background(Brush.verticalGradient(pal.navFill))
+                        .livingIridescentSheen(strength = 0.55f)
                         .border(0.7.dp, Brush.linearGradient(pal.navBorder), navShape)
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -292,6 +306,7 @@ private fun SaveWaveRoot(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(Brush.horizontalGradient(pal.pillSelectedFill))
+                                .livingIridescentSheen(strength = 1.0f)
                         } else {
                             Modifier
                                 .weight(1f)

@@ -284,6 +284,7 @@ class SaveWaveMediaService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    @OptIn(UnstableApi::class)
     private fun attachAudioEffects(sessionId: Int) {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
@@ -444,6 +445,7 @@ class SaveWaveMediaService : MediaLibraryService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private inner class LibraryCallback(private val app: SaveWaveApp) : MediaLibrarySession.Callback {
 
         @OptIn(UnstableApi::class)

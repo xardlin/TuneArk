@@ -19,27 +19,20 @@ import com.savewave.app.SaveWaveApp
 import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.CrossSearchResult
-import com.savewave.app.healer.DownloadedYoutubeMedia
-import com.savewave.app.healer.HealResolution
 import com.savewave.app.healer.HealWorker
 import com.savewave.app.healer.YoutubeFormatOption
 import com.savewave.app.healer.YoutubeMediaDownloader
 import com.savewave.app.healer.YoutubeMediaOptions
-import com.savewave.app.importer.LinkResolver
 import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.MultiPlatformImporter
 import com.savewave.app.importer.PlaylistParsers
-import com.savewave.app.importer.ResolvedLink
 import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.media.AudioTagWriter
+import com.savewave.app.media.CustomBackgroundStorage
 import com.savewave.app.media.LyricLine
-import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.*
-import com.savewave.app.network.AppUpdater
-import com.savewave.app.network.DiagnosticsLog
-import com.savewave.app.network.NetworkDiagnostics
 import com.savewave.app.network.NetworkDiagnosticsReport
 import com.savewave.app.network.ReleaseUpdateInfo
 import com.savewave.app.player.SaveWaveMediaService
@@ -49,22 +42,26 @@ import com.savewave.app.station.StationConnStatus
 import java.io.File
 import com.savewave.app.recognize.ShazamMatchResult
 import com.savewave.app.recognize.ShazamRecognizer
+import com.savewave.app.ui.coordinators.BackupExportCoordinator
+import com.savewave.app.ui.coordinators.DailyMixLibraryCoordinator
+import com.savewave.app.ui.coordinators.ImportAndSearchCoordinator
+import com.savewave.app.ui.coordinators.NetworkAndUpdateCoordinator
+import com.savewave.app.ui.coordinators.ShazamYoutubeCoordinator
+import com.savewave.app.ui.coordinators.StationCastCoordinator
 import com.savewave.app.vpn.BuiltInVpnManager
 import com.savewave.app.vpn.VpnRuntimeState
-import android.webkit.CookieManager
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 data class QueueTrackUi(
     val index: Int,
@@ -127,41 +124,94 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val ytDownloader = YoutubeMediaDownloader(app.httpClient)
     private val shazamRecognizer = ShazamRecognizer(app.httpClient)
     private val exporter = ExportManager(app, app.httpClient)
+    private val customBgStorage = CustomBackgroundStorage(app.filesDir)
+
+    private val stationCast = StationCastCoordinator(
+        app = app,
+        scope = viewModelScope,
+        onBanner = { _bannerMessage.value = it }
+    )
+    private val networkUpdate = NetworkAndUpdateCoordinator(
+        app = app,
+        store = store,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it }
+    )
+    private val backupExport = BackupExportCoordinator(
+        app = app,
+        store = store,
+        exporter = exporter,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it },
+        onPlaylistSelectedAfterRestore = { _selectedPlaylistId.value = it }
+    )
+    private val shazamYoutube = ShazamYoutubeCoordinator(
+        app = app,
+        store = store,
+        ytDownloader = ytDownloader,
+        shazamRecognizer = shazamRecognizer,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it },
+        onActiveTransfer = { _activeTransfer.value = it },
+        onReplaceTransferJob = { block -> replaceTransferJob(block) },
+        onSearchAcrossPlatforms = { q -> searchAcrossPlatforms(q) },
+        onPlayTracks = { list, id -> playTracks(list, id) }
+    )
+    private val dailyMixLib = DailyMixLibraryCoordinator(
+        app = app,
+        store = store,
+        ymImporter = ymImporter,
+        searchHealer = searchHealer,
+        scope = viewModelScope,
+        onBanner = { _bannerMessage.value = it },
+        onActiveTransfer = { _activeTransfer.value = it },
+        onReplaceTransferJob = { block -> replaceTransferJob(block) },
+        onPlayTracks = { list, startId -> playTracks(list, startId) }
+    )
+    private val importSearch = ImportAndSearchCoordinator(
+        app = app,
+        store = store,
+        ymImporter = ymImporter,
+        vkImporter = vkImporter,
+        multiImporter = multiImporter,
+        searchHealer = searchHealer,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it },
+        onActiveTransfer = { _activeTransfer.value = it },
+        onSelectedPlaylist = { _selectedPlaylistId.value = it },
+        onReplaceTransferJob = { block -> replaceTransferJob(block) },
+        onInspectYoutubeLink = { url -> inspectYoutubeLink(url) },
+        onScanLocalAudioLibrary = { scanLocalAudioLibrary() },
+        onPlayTracks = { list, startId -> playTracks(list, startId) }
+    )
 
     val dbState: StateFlow<AppDatabaseState> = store.state
-    val vpnState: StateFlow<VpnRuntimeState> = app.vpnManager.state
+    val vpnState: StateFlow<VpnRuntimeState> = networkUpdate.vpnState
     val batchStatus: StateFlow<HealWorker.BatchDownloadStatus?> = HealWorker.batchStatus
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
     val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
-    val stationCastState: StateFlow<StationCastUiState> = app.stationCastManager.state
-    val diagnosticsLogs: StateFlow<List<String>> = DiagnosticsLog.logs
-
-    private val _diagnosticsReport = MutableStateFlow<NetworkDiagnosticsReport?>(null)
-    val diagnosticsReport: StateFlow<NetworkDiagnosticsReport?> = _diagnosticsReport.asStateFlow()
-
-    private val _updateInfo = MutableStateFlow<ReleaseUpdateInfo?>(null)
-    val updateInfo: StateFlow<ReleaseUpdateInfo?> = _updateInfo.asStateFlow()
+    val stationCastState: StateFlow<StationCastUiState> = stationCast.state
+    val diagnosticsLogs: StateFlow<List<String>> = networkUpdate.diagnosticsLogs
+    val diagnosticsReport: StateFlow<NetworkDiagnosticsReport?> = networkUpdate.diagnosticsReport
+    val updateInfo: StateFlow<ReleaseUpdateInfo?> = networkUpdate.updateInfo
 
     private val _activeTransfer = MutableStateFlow<ActiveTransferUi?>(null)
     val activeTransfer: StateFlow<ActiveTransferUi?> = _activeTransfer.asStateFlow()
 
-    private val _shazamState = MutableStateFlow(ShazamUiState())
-    val shazamState: StateFlow<ShazamUiState> = _shazamState.asStateFlow()
-
-    private val _youtubeOptions = MutableStateFlow<YoutubeMediaOptions?>(null)
-    val youtubeOptions: StateFlow<YoutubeMediaOptions?> = _youtubeOptions.asStateFlow()
-
-    private val _lastSavedVideo = MutableStateFlow<Pair<Uri, String>?>(null)
-    val lastSavedVideo: StateFlow<Pair<Uri, String>?> = _lastSavedVideo.asStateFlow()
+    val shazamState: StateFlow<ShazamUiState> = shazamYoutube.shazamState
+    val youtubeOptions: StateFlow<YoutubeMediaOptions?> = shazamYoutube.youtubeOptions
+    val lastSavedVideo: StateFlow<Pair<Uri, String>?> = shazamYoutube.lastSavedVideo
 
     private var activeTransferJob: Job? = null
-    private var shazamJob: Job? = null
+    private var customBgJob: Job? = null
+    private val customBgGen = AtomicInteger(0)
 
-    private val _crossSearchResults = MutableStateFlow<List<CrossSearchResult>>(emptyList())
-    val crossSearchResults: StateFlow<List<CrossSearchResult>> = _crossSearchResults.asStateFlow()
-
-    private val _isSearchingCross = MutableStateFlow(false)
-    val isSearchingCross: StateFlow<Boolean> = _isSearchingCross.asStateFlow()
+    val crossSearchResults: StateFlow<List<CrossSearchResult>> = importSearch.crossSearchResults
+    val isSearchingCross: StateFlow<Boolean> = importSearch.isSearchingCross
 
     private val _sharedUrl = MutableStateFlow<String?>(null)
     val sharedUrl: StateFlow<String?> = _sharedUrl.asStateFlow()
@@ -205,11 +255,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val _showCarMode = MutableStateFlow(false)
     val showCarMode: StateFlow<Boolean> = _showCarMode.asStateFlow()
 
-    private val _isGeneratingMix = MutableStateFlow(false)
-    val isGeneratingMix: StateFlow<Boolean> = _isGeneratingMix.asStateFlow()
+    val isGeneratingMix: StateFlow<Boolean> = dailyMixLib.isGeneratingMix
 
-    private val _dismissedUpdateVersion = MutableStateFlow<String?>(null)
-    val dismissedUpdateVersion: StateFlow<String?> = _dismissedUpdateVersion.asStateFlow()
+    val dismissedUpdateVersion: StateFlow<String?> = networkUpdate.dismissedUpdateVersion
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -217,8 +265,23 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private var lastTelemetryPlayedId: String? = null
     private var lastTelemetryCompletedId: String? = null
     private var mediaLoadJob: Job? = null
-    private var mixJob: Job? = null
     private var queueDirty = true
+
+    private fun replaceTransferJob(block: suspend () -> Unit) {
+        activeTransferJob?.cancel()
+        lateinit var launched: Job
+        launched = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
+            } finally {
+                if (activeTransferJob === launched) {
+                    _activeTransfer.value = null
+                }
+            }
+        }
+        activeTransferJob = launched
+        launched.start()
+    }
 
     init {
         _selectedPlaylistId.value = store.state.value.playlists.firstOrNull()?.id
@@ -226,7 +289,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         startProgressTicker()
         reconcileDownloads()
         ensureDailyMix(force = false)
-        checkAppUpdateSilently()
+        networkUpdate.checkAppUpdateSilently()
     }
 
     fun setCarModeVisible(visible: Boolean) {
@@ -509,211 +572,23 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         _sharedUrl.value = null
     }
 
-    fun importAnyLink(rawUrl: String, ymToken: String = "") {
-        viewModelScope.launch {
-            if (ymToken.isNotBlank()) store.saveYmToken(ymToken)
-            _busyMessage.value = "Определяем площадку и загружаем треки…"
-            val unwrapped = multiImporter.unwrapShortLinkIfNeeded(rawUrl)
-            val resolvedRes = LinkResolver.resolve(unwrapped)
-            if (resolvedRes.isFailure) {
-                _busyMessage.value = null
-                _bannerMessage.value = resolvedRes.exceptionOrNull()?.message ?: "Не удалось распознать ссылку"
-                return@launch
-            }
-            val link = resolvedRes.getOrThrow()
-            var res = runResolvedImport(link, ymToken)
-            if (res.isFailure && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
-                !app.vpnManager.isRunning() && BuiltInVpnManager.isNetworkOrBlockError(res.exceptionOrNull())
-            ) {
-                _busyMessage.value = "Площадка недоступна — подключаем встроенный VPN…"
-                if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                    _busyMessage.value = "Повторяем импорт через VPN…"
-                    res = runResolvedImport(link, ymToken)
-                }
-            }
-            _busyMessage.value = null
-            res.onSuccess { (playlist, tracks) ->
-                val alreadyExists = store.state.value.playlists.any { it.id == playlist.id }
-                if (alreadyExists) {
-                    val syncRes = store.syncPlaylistIncremental(playlist, tracks)
-                    _selectedPlaylistId.value = playlist.id
-                    _bannerMessage.value = "Обновлён «${playlist.name}»: новых +${syncRes.added}, сохранено ${syncRes.kept}"
-                } else {
-                    store.upsertPlaylistAndTracks(playlist, tracks)
-                    _selectedPlaylistId.value = playlist.id
-                    val blocked = tracks.count { !it.originalAvailable }
-                    val spotifyNote = if (link is ResolvedLink.Spotify && tracks.size >= 100) {
-                        " (Spotify embed отдаёт первые ~100 треков)"
-                    } else ""
-                    val blockedNote = if (blocked > 0) ", из них заблокировано на источнике: $blocked" else ""
-                    _bannerMessage.value = "Импортировано ${tracks.size} треков («${playlist.name}»)$blockedNote$spotifyNote"
-                }
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка импорта: ${err.message}"
-            }
-        }
-    }
+    fun importAnyLink(rawUrl: String, ymToken: String = "") =
+        importSearch.importAnyLink(rawUrl, ymToken)
 
-    private suspend fun runResolvedImport(link: ResolvedLink, ymToken: String) = when (link) {
-        is ResolvedLink.VkPlaylist -> vkImporter.importPublicUrl(link.canonicalUrl)
-        is ResolvedLink.YandexMusic -> ymImporter.importFromUrlOrLikes(link.canonicalUrl, ymToken.ifBlank { store.getYmToken() })
-        is ResolvedLink.Spotify -> multiImporter.importSpotify(link)
-        is ResolvedLink.Deezer -> multiImporter.importDeezer(link)
-        is ResolvedLink.YouTubePlaylist -> multiImporter.importNewPipePlaylist(link.canonicalUrl, SourcePlatform.YOUTUBE)
-        is ResolvedLink.YouTubeTrack -> multiImporter.importNewPipeSingleTrack(link.canonicalUrl, SourcePlatform.YOUTUBE)
-        is ResolvedLink.SoundCloudSet -> multiImporter.importNewPipePlaylist(link.canonicalUrl, SourcePlatform.SOUNDCLOUD)
-        is ResolvedLink.SoundCloudTrack -> multiImporter.importNewPipeSingleTrack(link.canonicalUrl, SourcePlatform.SOUNDCLOUD)
-        is ResolvedLink.AppleMusic -> multiImporter.importAppleMusic(link)
-        is ResolvedLink.Bandcamp -> multiImporter.importBandcamp(link)
-    }
+    fun importYandexPlaylist(urlOrLikes: String, token: String) =
+        importSearch.importYandexPlaylist(urlOrLikes, token)
 
-    fun importYandexPlaylist(urlOrLikes: String, token: String) {
-        viewModelScope.launch {
-            if (token.isNotBlank()) store.saveYmToken(token)
-            _busyMessage.value = "Загружаем плейлист Яндекс Музыки…"
-            val res = ymImporter.importFromUrlOrLikes(urlOrLikes, token.ifBlank { store.getYmToken() })
-            _busyMessage.value = null
-            res.onSuccess { (playlist, tracks) ->
-                store.upsertPlaylistAndTracks(playlist, tracks)
-                _selectedPlaylistId.value = playlist.id
-                val blocked = tracks.count { !it.originalAvailable }
-                _bannerMessage.value = "Импортировано ${tracks.size} треков («${playlist.name}»), из них заблокировано/удалено: $blocked"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка ЯМ: ${err.message}"
-            }
-        }
-    }
+    fun importVkPublicPlaylist(url: String) =
+        importSearch.importVkPublicPlaylist(url)
 
-    fun importVkPublicPlaylist(url: String) {
-        viewModelScope.launch {
-            _busyMessage.value = "Читаем публичный плейлист ВК…"
-            val res = vkImporter.importPublicUrl(url)
-            _busyMessage.value = null
-            res.onSuccess { (playlist, tracks) ->
-                store.upsertPlaylistAndTracks(playlist, tracks)
-                _selectedPlaylistId.value = playlist.id
-                val blocked = tracks.count { !it.originalAvailable }
-                _bannerMessage.value = "ВК: загружено ${tracks.size} треков («${playlist.name}»), недоступных: $blocked"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка ВК: ${err.message}"
-            }
-        }
-    }
+    fun importVkFromWebViewJson(rawJson: String, cookieHeader: String = "") =
+        importSearch.importVkFromWebViewJson(rawJson, cookieHeader)
 
-    fun importVkFromWebViewJson(rawJson: String, cookieHeader: String = "") {
-        viewModelScope.launch {
-            runCatching {
-                val (entry, tracks) = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val root = org.json.JSONObject(rawJson)
-                        val tok = root.optString("vkAccessToken", "")
-                        val cid = root.optString("vkClientId", "")
-                        val ck = cookieHeader.ifBlank {
-                            runCatching { CookieManager.getInstance().getCookie("https://m.vk.ru").orEmpty() }.getOrDefault("")
-                        }
-                        store.saveVkWebAuth(tok, cid, ck)
-                    }
-                    val playlistId = "vk_" + UUID.randomUUID().toString().take(8)
-                    val (name, parsedTracks) = PlaylistParsers.parseVkScrapedJson(playlistId, rawJson)
-                    require(parsedTracks.isNotEmpty()) { "На открытой странице не найдены аудиозаписи. Прокрутите список треков и попробуйте снова." }
-                    val playlistEntry = PlaylistEntry(id = playlistId, name = name, sourcePlatform = SourcePlatform.VK, sourceUrl = "webview")
-                    store.upsertPlaylistAndTracks(playlistEntry, parsedTracks)
-                    playlistEntry to parsedTracks
-                }
-                _selectedPlaylistId.value = entry.id
-                val blocked = tracks.count { !it.originalAvailable }
-                _bannerMessage.value = "ВК («${entry.name}»): загружено ${tracks.size} треков, недоступно на ВК: $blocked"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка разбора ВК: ${err.message}"
-            }
-        }
-    }
+    fun importYmFromWebViewJson(rawJson: String, cookieHeader: String = "") =
+        importSearch.importYmFromWebViewJson(rawJson, cookieHeader)
 
-    fun importYmFromWebViewJson(rawJson: String, cookieHeader: String = "") {
-        viewModelScope.launch {
-            _busyMessage.value = "Загружаем треки Яндекс Музыки…"
-            try {
-                val (entry, allTracks) = withContext(Dispatchers.IO) {
-                    if (cookieHeader.isNotBlank()) store.saveYmCookieHeader(cookieHeader)
-                    val playlistId = "ym_" + UUID.randomUUID().toString().take(8)
-                    val (name, parsedTracks) = PlaylistParsers.parseYmWebViewJson(playlistId, rawJson)
-                    val pendingIds = runCatching {
-                        val arr = org.json.JSONObject(rawJson).optJSONArray("pendingTrackIds")
-                        if (arr == null) emptyList()
-                        else (0 until arr.length()).mapNotNull { idx -> arr.optString(idx).takeIf { it.isNotBlank() } }
-                    }.getOrDefault(emptyList())
-                    val existingYmIds = parsedTracks.mapNotNull { it.ymTrackId }.toSet()
-                    val missingIds = pendingIds.filterNot { it in existingYmIds }
-                    val hydrated = if (missingIds.isNotEmpty()) {
-                        ymImporter.hydrateTrackIds(playlistId, missingIds, name)
-                    } else {
-                        emptyList()
-                    }
-                    val merged = (parsedTracks + hydrated).distinctBy { it.ymTrackId ?: it.id }
-                    require(merged.isNotEmpty()) { "Треки Яндекс Музыки не найдены. Откройте «Мне нравится» или плейлист." }
-                    val playlistEntry = PlaylistEntry(
-                        id = playlistId,
-                        name = name,
-                        sourcePlatform = SourcePlatform.YANDEX_MUSIC,
-                        sourceUrl = "webview"
-                    )
-                    store.upsertPlaylistAndTracks(playlistEntry, merged)
-                    playlistEntry to merged
-                }
-                _selectedPlaylistId.value = entry.id
-                _bannerMessage.value = "ЯМ («${entry.name}»): загружено ${allTracks.size} треков"
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                _bannerMessage.value = "Ошибка разбора ЯМ: ${err.message}"
-            } finally {
-                _busyMessage.value = null
-            }
-        }
-    }
-
-    fun searchAcrossPlatforms(query: String) {
-        val clean = query.trim()
-        if (clean.isBlank()) return
-        if (YoutubeMediaDownloader.isYoutubeVideoUrl(clean)) {
-            inspectYoutubeLink(clean)
-            return
-        }
-        viewModelScope.launch {
-            _isSearchingCross.value = true
-            val vkToken = store.getVkWebToken()
-            val vkClientId = store.getVkClientId()
-            val vkCookie = store.getVkCookieHeader().ifBlank {
-                runCatching { CookieManager.getInstance().getCookie("https://m.vk.ru").orEmpty() }.getOrDefault("")
-            }
-            val ymHasAuth = store.getYmToken().isNotBlank() || store.getYmCookieHeader().isNotBlank()
-            val (vkRes, initialOtherRes) = coroutineScope {
-                val vkDeferred = async {
-                    if (vkToken.isNotBlank() || vkCookie.isNotBlank()) {
-                        vkImporter.searchVkAudio(clean, vkToken, vkClientId, vkCookie)
-                    } else {
-                        emptyList()
-                    }
-                }
-                val otherDeferred = async { searchHealer.searchAcrossServices(clean, ymHasAuth) }
-                vkDeferred.await() to otherDeferred.await()
-            }
-            var otherRes = initialOtherRes
-            if (otherRes.isEmpty() && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO && !app.vpnManager.isRunning()) {
-                _busyMessage.value = "Подключаем встроенный VPN для поиска…"
-                if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                    otherRes = searchHealer.searchAcrossServices(clean, ymHasAuth)
-                }
-                _busyMessage.value = null
-            }
-            val combined = (vkRes + otherRes).distinctBy { "${it.source}|${it.url}|${it.directStreamUrl.orEmpty()}" }
-            _crossSearchResults.value = combined
-            _isSearchingCross.value = false
-            if (combined.isEmpty()) {
-                _bannerMessage.value = "Ничего не найдено по запросу «$clean»"
-            }
-        }
-    }
+    fun searchAcrossPlatforms(query: String) =
+        importSearch.searchAcrossPlatforms(query)
 
     fun cancelActiveTransfer() {
         activeTransferJob?.cancel()
@@ -722,338 +597,27 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         _busyMessage.value = null
     }
 
-    fun downloadOrPlayCrossResult(item: CrossSearchResult, playImmediately: Boolean) {
-        activeTransferJob?.cancel()
-        activeTransferJob = viewModelScope.launch {
-            val playlistId = "search_tuneark"
-            val srcPlatform = when (item.source) {
-                "ВК" -> SourcePlatform.VK
-                "SoundCloud" -> SourcePlatform.SOUNDCLOUD
-                "YouTube" -> SourcePlatform.YOUTUBE
-                "Deezer" -> SourcePlatform.DEEZER
-                "Яндекс" -> SourcePlatform.YANDEX_MUSIC
-                else -> SourcePlatform.MANUAL
-            }
-            val directCandUrl = item.url.takeIf { item.source == "SoundCloud" || item.source == "YouTube" }
-            val trackId = PlaylistParsers.stableTrackId(playlistId, item.artist, item.title, item.url.hashCode())
-            val incoming = TrackItem(
-                id = trackId,
-                playlistId = playlistId,
-                artist = item.artist,
-                title = item.title,
-                albumName = item.albumName,
-                ymTrackId = item.ymTrackId,
-                durationSec = item.durationSec,
-                sourcePlatform = srcPlatform,
-                originalAvailable = true,
-                directStreamUrl = item.directStreamUrl,
-                coverUrl = item.coverUrl,
-                status = TrackStatus.AVAILABLE_ORIGINAL,
-                healedSource = item.source.takeIf { directCandUrl != null || item.directStreamUrl != null },
-                healedUrl = directCandUrl,
-                matchConfidence = if (directCandUrl != null || item.directStreamUrl != null) 1.0 else 0.0
-            )
-            val saved = withContext(Dispatchers.IO) {
-                store.upsertSingleTrack(
-                    PlaylistEntry(playlistId, "Найденное (TuneArk)", SourcePlatform.MANUAL, "search"),
-                    incoming
-                )
-            }
-            if (saved.isPlayableOffline && playImmediately) {
-                playTracks(listOf(saved), saved.id)
-                return@launch
-            }
-            if (!playImmediately) {
-                withContext(Dispatchers.IO) { store.setHealQueue(listOf(saved.id)) }
-                HealWorker.enqueueQueue(app, playlistId)
-                _bannerMessage.value = "Трек «${saved.title}» поставлен в загрузку"
-                return@launch
-            }
-            withContext(Dispatchers.IO) {
-                store.updateTrackIfPresent(saved.id) { it.copy(status = TrackStatus.HEALING, lastError = null) }
-            }
-            _activeTransfer.value = ActiveTransferUi(saved.id, "${saved.artist} — ${saved.title}", "Получаем поток (${item.source})…")
-            try {
-                val qualityMode = store.state.value.qualityMode
-                var attempt = attemptCrossDownload(saved, item, qualityMode)
-                if (attempt.filePair == null && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO && !app.vpnManager.isRunning()) {
-                    _activeTransfer.value = ActiveTransferUi(saved.id, "${saved.artist} — ${saved.title}", "Подключаем встроенный VPN…")
-                    if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                        _activeTransfer.value = ActiveTransferUi(saved.id, "${saved.artist} — ${saved.title}", "Повторяем загрузку через VPN…")
-                        attempt = attemptCrossDownload(saved, item, qualityMode)
-                    }
-                }
-                val readyPair = attempt.filePair
-                if (readyPair != null) {
-                    val (file, ext) = readyPair
-                    _activeTransfer.value = ActiveTransferUi(saved.id, "${saved.artist} — ${saved.title}", "Записываем теги и обложку…")
-                    withContext(Dispatchers.IO) {
-                        AudioTagWriter.writeTagsAndArtIfSupported(app, file, ext, saved, "TuneArk", app.artworkLyricsRepo)
-                    }
-                    val finalTrack = saved.copy(
-                        status = TrackStatus.READY_OFFLINE,
-                        healedSource = attempt.usedSource,
-                        healedUrl = attempt.usedUrl.ifBlank { null },
-                        localPath = file.absolutePath,
-                        localExt = ext,
-                        lastError = null
-                    )
-                    withContext(Dispatchers.IO) {
-                        store.updateTrackIfPresent(saved.id) { finalTrack }
-                        store.flushNow(withBackup = false)
-                    }
-                    playTracks(listOf(finalTrack), finalTrack.id)
-                } else {
-                    withContext(Dispatchers.IO) {
-                        store.updateTrackIfPresent(saved.id) { it.copy(status = TrackStatus.UNRESOLVED, lastError = attempt.lastErr) }
-                    }
-                    _bannerMessage.value = "Не удалось воспроизвести: ${attempt.lastErr}"
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                withContext(Dispatchers.IO) {
-                    store.updateTrackIfPresent(saved.id) { it.copy(status = TrackStatus.AVAILABLE_ORIGINAL) }
-                }
-                throw ce
-            } finally {
-                _activeTransfer.value = null
-            }
-        }
-    }
+    fun downloadOrPlayCrossResult(item: CrossSearchResult, playImmediately: Boolean) =
+        importSearch.downloadOrPlayCrossResult(item, playImmediately)
 
-    fun startShazamRecognition(onRecognizedQuery: (String) -> Unit) {
-        shazamJob?.cancel()
-        shazamJob = viewModelScope.launch {
-            try {
-                _shazamState.value = ShazamUiState(stage = ShazamUiStage.LISTENING, micProgress = 0f)
-                val sig = shazamRecognizer.captureSignatureFromMic(app, durationSec = 8) { p ->
-                    _shazamState.value = ShazamUiState(stage = ShazamUiStage.LISTENING, micProgress = p)
-                }
-                _shazamState.value = ShazamUiState(stage = ShazamUiStage.RECOGNIZING, micProgress = 1f)
-                var res = shazamRecognizer.recognizeSignature(sig)
-                if (res.isFailure && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
-                    !app.vpnManager.isRunning() && BuiltInVpnManager.isNetworkOrBlockError(res.exceptionOrNull())
-                ) {
-                    _busyMessage.value = "Подключаем встроенный VPN для распознавания…"
-                    if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                        res = shazamRecognizer.recognizeSignature(sig)
-                    }
-                    _busyMessage.value = null
-                }
-                res.onSuccess { match ->
-                    if (match != null) {
-                        _shazamState.value = ShazamUiState(stage = ShazamUiStage.MATCHED, match = match)
-                        val q = "${match.artist} - ${match.title}"
-                        onRecognizedQuery(q)
-                        searchAcrossPlatforms(q)
-                    } else {
-                        _shazamState.value = ShazamUiState()
-                        _bannerMessage.value = "Трек не распознан — поднесите телефон ближе к звуку"
-                    }
-                }.onFailure { err ->
-                    _shazamState.value = ShazamUiState()
-                    _bannerMessage.value = "Ошибка распознавания: ${err.message}"
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                _shazamState.value = ShazamUiState()
-                throw ce
-            } catch (t: Throwable) {
-                _shazamState.value = ShazamUiState()
-                _bannerMessage.value = t.message ?: "Ошибка записи микрофона"
-            }
-        }
-    }
+    fun startShazamRecognition(onRecognizedQuery: (String) -> Unit) =
+        shazamYoutube.startShazamRecognition(onRecognizedQuery)
 
-    fun cancelShazamRecognition() {
-        shazamJob?.cancel()
-        shazamJob = null
-        _shazamState.value = ShazamUiState()
-    }
+    fun cancelShazamRecognition() = shazamYoutube.cancelShazamRecognition()
 
-    fun clearShazamMatch() {
-        _shazamState.value = ShazamUiState()
-    }
+    fun clearShazamMatch() = shazamYoutube.clearShazamMatch()
 
-    fun inspectYoutubeLink(rawUrl: String) {
-        viewModelScope.launch {
-            _busyMessage.value = "Читаем доступные форматы YouTube…"
-            var res = ytDownloader.inspectYoutubeUrl(rawUrl)
-            if (res.isFailure && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
-                !app.vpnManager.isRunning() && BuiltInVpnManager.isNetworkOrBlockError(res.exceptionOrNull())
-            ) {
-                _busyMessage.value = "Подключаем встроенный VPN для YouTube…"
-                if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                    res = ytDownloader.inspectYoutubeUrl(rawUrl)
-                }
-            }
-            _busyMessage.value = null
-            res.onSuccess { opts ->
-                _youtubeOptions.value = opts
-            }.onFailure { err ->
-                _bannerMessage.value = "YouTube: ${err.message ?: "не удалось получить форматы"}"
-            }
-        }
-    }
+    fun inspectYoutubeLink(rawUrl: String): Unit = shazamYoutube.inspectYoutubeLink(rawUrl)
 
-    fun dismissYoutubeOptions() {
-        _youtubeOptions.value = null
-    }
+    fun dismissYoutubeOptions() = shazamYoutube.dismissYoutubeOptions()
 
-    fun clearLastSavedVideo() {
-        _lastSavedVideo.value = null
-    }
+    fun clearLastSavedVideo() = shazamYoutube.clearLastSavedVideo()
 
-    fun downloadYoutubeOption(media: YoutubeMediaOptions, option: YoutubeFormatOption) {
-        _youtubeOptions.value = null
-        activeTransferJob?.cancel()
-        activeTransferJob = viewModelScope.launch {
-            val playlistId = "search_tuneark"
-            val trackId = PlaylistParsers.stableTrackId(playlistId, media.author, media.title, media.pageUrl.hashCode())
-            val transferKey = if (option.isVideo) "yt_vid_${media.pageUrl.hashCode()}" else trackId
-            _activeTransfer.value = ActiveTransferUi(transferKey, media.title, "Подготовка (${option.title})…")
-            try {
-                var res = ytDownloader.downloadOption(app, media, option, store.audioDir, trackId) { stage, r, tot ->
-                    _activeTransfer.value = ActiveTransferUi(transferKey, media.title, stage, r, tot)
-                }
-                if (res.isFailure && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
-                    !app.vpnManager.isRunning() && BuiltInVpnManager.isNetworkOrBlockError(res.exceptionOrNull())
-                ) {
-                    _activeTransfer.value = ActiveTransferUi(transferKey, media.title, "Подключаем встроенный VPN…")
-                    if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                        res = ytDownloader.downloadOption(app, media, option, store.audioDir, trackId) { stage, r, tot ->
-                            _activeTransfer.value = ActiveTransferUi(transferKey, media.title, stage, r, tot)
-                        }
-                    }
-                }
-                res.onSuccess { downloaded ->
-                    when (downloaded) {
-                        is DownloadedYoutubeMedia.Audio -> {
-                            val item = TrackItem(
-                                id = trackId,
-                                playlistId = playlistId,
-                                artist = media.author,
-                                title = media.title,
-                                durationSec = media.durationSec,
-                                sourcePlatform = SourcePlatform.YOUTUBE,
-                                originalAvailable = true,
-                                coverUrl = media.coverUrl,
-                                status = TrackStatus.READY_OFFLINE,
-                                healedSource = "YouTube (${option.containerExt.uppercase()})",
-                                healedUrl = media.pageUrl,
-                                matchConfidence = 1.0,
-                                localPath = downloaded.file.absolutePath,
-                                localExt = downloaded.ext
-                            )
-                            withContext(Dispatchers.IO) {
-                                AudioTagWriter.writeTagsAndArtIfSupported(app, downloaded.file, downloaded.ext, item, "TuneArk", app.artworkLyricsRepo)
-                                store.upsertSingleTrack(
-                                    PlaylistEntry(playlistId, "Найденное (TuneArk)", SourcePlatform.MANUAL, "search"),
-                                    item
-                                )
-                            }
-                            playTracks(listOf(item), item.id)
-                            _bannerMessage.value = "Аудио скачано (${option.title}) и добавлено в плеер"
-                        }
-                        is DownloadedYoutubeMedia.Video -> {
-                            _lastSavedVideo.value = downloaded.contentUri to downloaded.displayName
-                            _bannerMessage.value = "Видео сохранено в Фильмы/TuneArk: ${downloaded.displayName}"
-                        }
-                    }
-                }.onFailure { err ->
-                    _bannerMessage.value = "Ошибка YouTube: ${err.message ?: "сбой загрузки"}"
-                }
-            } finally {
-                _activeTransfer.value = null
-            }
-        }
-    }
+    fun downloadYoutubeOption(media: YoutubeMediaOptions, option: YoutubeFormatOption) =
+        shazamYoutube.downloadYoutubeOption(media, option)
 
-    private data class CrossDownloadAttempt(
-        val filePair: Pair<java.io.File, String>?,
-        val usedUrl: String,
-        val usedSource: String,
-        val lastErr: String
-    )
-
-    private suspend fun attemptCrossDownload(
-        saved: TrackItem,
-        item: CrossSearchResult,
-        qualityMode: AudioQualityMode
-    ): CrossDownloadAttempt {
-        var downloadedPair: Pair<java.io.File, String>? = null
-        var usedUrl = saved.healedUrl ?: ""
-        var usedSource = saved.healedSource ?: item.source
-        var lastErr = "Не удалось получить аудио-поток"
-
-        if (!saved.directStreamUrl.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(saved.directStreamUrl)) {
-            searchHealer.downloadDirectAudioFile(saved.directStreamUrl, store.audioDir, saved.id)
-                .onSuccess {
-                    downloadedPair = it
-                    usedUrl = saved.directStreamUrl
-                    usedSource = "VK"
-                }
-                .onFailure { lastErr = "ВК: ${it.message ?: "ошибка"}" }
-        }
-        if (downloadedPair == null && !saved.ymTrackId.isNullOrBlank()) {
-            val ymToken = store.getYmToken()
-            val ymCookie = store.getYmCookieHeader()
-            if (ymToken.isNotBlank() || ymCookie.isNotBlank()) {
-                val ymStream = ymImporter.resolveDirectStream(saved.ymTrackId, ymToken, ymCookie, qualityMode)
-                if (ymStream != null) {
-                    searchHealer.downloadGenericDirectAudio(ymStream.url, store.audioDir, saved.id, ymStream.ext)
-                        .onSuccess {
-                            downloadedPair = it
-                            usedUrl = ymStream.url
-                            usedSource = if (it.second == "flac") "YM FLAC" else "YM ${ymStream.bitrateKbps}k"
-                        }
-                        .onFailure { lastErr = it.message ?: lastErr }
-                }
-            }
-        }
-        if (downloadedPair == null && !saved.healedUrl.isNullOrBlank()) {
-            searchHealer.downloadAudioToFile(saved.healedUrl, store.audioDir, saved.id, qualityMode)
-                .onSuccess { downloadedPair = it }
-                .onFailure { lastErr = "${item.source}: ${it.message ?: "ошибка"}" }
-        }
-        if (downloadedPair == null) {
-            val candidates = when (val res = searchHealer.findReplacements(saved, preferSoundCloud = true)) {
-                is HealResolution.AutoMatched -> listOf(res.candidate) + res.alternatives
-                is HealResolution.NeedsConfirmation -> res.candidates
-                is HealResolution.Unresolved -> emptyList()
-            }.filter { it.url != saved.healedUrl }.distinctBy { it.url }.take(4)
-            for (cand in candidates) {
-                val resDl = searchHealer.downloadAudioToFile(cand.url, store.audioDir, saved.id, qualityMode)
-                if (resDl.isSuccess) {
-                    downloadedPair = resDl.getOrNull()
-                    usedUrl = cand.url
-                    usedSource = cand.source
-                    break
-                } else {
-                    lastErr = "${cand.source}: ${resDl.exceptionOrNull()?.message ?: "ошибка"}"
-                }
-            }
-        }
-        return CrossDownloadAttempt(downloadedPair, usedUrl, usedSource, lastErr)
-    }
-
-    fun importM3uOrText(playlistName: String, rawText: String) {
-        viewModelScope.launch {
-            runCatching {
-                val playlistId = "txt_" + UUID.randomUUID().toString().take(8)
-                val tracks = PlaylistParsers.parseM3uOrText(playlistId, rawText, SourcePlatform.MANUAL)
-                require(tracks.isNotEmpty()) { "Не найдено строк вида «Исполнитель - Название»." }
-                val entry = PlaylistEntry(
-                    id = playlistId,
-                    name = playlistName.trim().ifBlank { "Мой список" },
-                    sourcePlatform = SourcePlatform.MANUAL
-                )
-                store.upsertPlaylistAndTracks(entry, tracks)
-                _selectedPlaylistId.value = playlistId
-                _bannerMessage.value = "Добавлено ${tracks.size} треков в «${entry.name}»"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка импорта: ${err.message}"
-            }
-        }
-    }
+    fun importM3uOrText(playlistName: String, rawText: String) =
+        importSearch.importM3uOrText(playlistName, rawText)
 
     fun startHealAndDownload(playlistId: String?, includeAvailable: Boolean) {
         if (!app.isNetworkAllowed()) {
@@ -1342,8 +906,73 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun updateTheme(themeId: AppThemeId) = store.updateSettings(themeId = themeId)
 
+    fun updateAtmosphere(
+        fogSpeed: Float? = null,
+        fogIntensity: Float? = null,
+        subtleAnimations: Boolean? = null
+    ) = store.updateAtmosphere(fogSpeed, fogIntensity, subtleAnimations)
+
     fun saveCustomTheme(config: CustomThemeConfig, activate: Boolean = true) =
         store.updateCustomTheme(config, activate)
+
+    fun setCustomBackground(uri: Uri) {
+        val gen = customBgGen.incrementAndGet()
+        customBgJob?.cancel()
+        customBgJob = viewModelScope.launch {
+            _busyMessage.value = "Готовим фоновое изображение…"
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    synchronized(customBgGen) {
+                        if (gen != customBgGen.get() || !isActive) {
+                            return@synchronized null
+                        }
+                        val saved = customBgStorage.saveFromUri(app, uri)
+                        if (gen != customBgGen.get() || !isActive) {
+                            customBgStorage.pruneUnused(store.state.value.customBgPath)
+                            return@synchronized null
+                        }
+                        saved.onSuccess { newPath ->
+                            store.updateCustomBackground(path = newPath)
+                            customBgStorage.pruneUnused(store.state.value.customBgPath)
+                        }
+                        saved
+                    }
+                } ?: return@launch
+                ensureActive()
+                if (gen != customBgGen.get()) return@launch
+                res.onSuccess {
+                    _bannerMessage.value = "Собственный фон установлен"
+                }.onFailure { err ->
+                    _bannerMessage.value = "Не удалось установить фон: ${err.message}"
+                }
+            } finally {
+                if (gen == customBgGen.get()) {
+                    _busyMessage.value = null
+                }
+            }
+        }
+    }
+
+    fun clearCustomBackground() {
+        val gen = customBgGen.incrementAndGet()
+        customBgJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(customBgGen) {
+                if (gen == customBgGen.get()) {
+                    store.updateCustomBackground(clearPath = true)
+                    customBgStorage.pruneUnused(null)
+                }
+            }
+        }
+        _busyMessage.value = null
+        _bannerMessage.value = "Фон сброшен на стандартный"
+    }
+
+    fun updateCustomBackgroundParams(
+        dim: Float? = null,
+        blurDp: Float? = null,
+        fogOverlay: Boolean? = null
+    ) = store.updateCustomBackground(dim = dim, blurDp = blurDp, fogOverlay = fogOverlay)
 
     suspend fun loadArtworkBitmapForUi(
         localPath: String?,
@@ -1360,398 +989,40 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         allowFallbackLookup = false
     )
 
-    fun isTrackLiked(artist: String, title: String): Boolean {
-        val k = DailyMixEngine.trackKey(artist, title)
-        return k.isNotBlank() && k in store.state.value.likedTrackKeys
-    }
+    fun isTrackLiked(artist: String, title: String): Boolean = dailyMixLib.isTrackLiked(artist, title)
 
-    fun ensureDailyMix(force: Boolean = false) {
-        val state = store.state.value
-        val today = DailyMixEngine.todayDateKey()
-        if (!force && state.dailyMix.dateKey == today && state.dailyMix.items.isNotEmpty()) return
-        if (!force && state.tracks.isEmpty()) return
-        if (_isGeneratingMix.value && !force) return
-        mixJob?.cancel()
-        mixJob = viewModelScope.launch {
-            _isGeneratingMix.value = true
-            try {
-                val allowNet = app.isNetworkAllowed()
-                val nextMix = DailyMixEngine.buildDailyMix(
-                    client = app.httpClient,
-                    state = store.state.value,
-                    dateKey = today,
-                    allowNetwork = allowNet
-                )
-                withContext(Dispatchers.IO) { store.saveDailyMix(nextMix) }
-                if (force) {
-                    _bannerMessage.value = if (nextMix.items.isNotEmpty()) {
-                        "Плейлист дня обновлён: ${nextMix.items.size} треков"
-                    } else {
-                        "Добавьте или скачайте несколько треков для персонального микса"
-                    }
-                }
-            } finally {
-                _isGeneratingMix.value = false
-            }
-        }
-    }
+    fun ensureDailyMix(force: Boolean = false) = dailyMixLib.ensureDailyMix(force)
 
-    fun dislikeDailyMixItem(item: DailyMixItem) {
-        viewModelScope.launch(Dispatchers.IO) { store.dislikeDailyMixItem(item) }
-        _bannerMessage.value = "Убрано из рекомендаций: ${item.artist}"
-    }
+    fun dislikeDailyMixItem(item: DailyMixItem) = dailyMixLib.dislikeDailyMixItem(item)
 
-    private fun findMixCachedFile(itemId: String): File? =
-        store.mixCacheDir.listFiles()?.firstOrNull { f ->
-            f.isFile && f.length() >= 4096L && f.nameWithoutExtension == itemId
-        }
+    fun playAllDailyMix() = dailyMixLib.playAllDailyMix()
 
-    private fun mixItemAsEphemeralTrack(item: DailyMixItem, localFile: File): TrackItem = TrackItem(
-        id = item.id,
-        playlistId = "daily_mix_ephemeral",
-        artist = item.artist,
-        title = item.title,
-        albumName = item.albumName,
-        ymTrackId = item.ymTrackId,
-        durationSec = item.durationSec,
-        sourcePlatform = item.sourcePlatform,
-        originalAvailable = true,
-        coverUrl = item.coverUrl,
-        status = TrackStatus.READY_OFFLINE,
-        healedSource = "Плейлист дня",
-        localPath = localFile.absolutePath,
-        localExt = localFile.extension.lowercase()
-    )
+    fun playDailyMixItem(item: DailyMixItem) = dailyMixLib.playDailyMixItem(item)
 
-    fun playAllDailyMix() {
-        val state = store.state.value
-        val items = state.dailyMix.items
-        if (items.isEmpty()) {
-            ensureDailyMix(force = true)
-            return
-        }
-        val byKey = state.tracks.filter { it.isPlayableOffline }
-            .associateBy { DailyMixEngine.trackKey(it.artist, it.title) }
-        val ready = items.mapNotNull { item ->
-            val lib = item.libraryTrackId?.let { id -> state.tracks.firstOrNull { it.id == id && it.isPlayableOffline } }
-                ?: byKey[DailyMixEngine.trackKey(item.artist, item.title)]
-            if (lib != null) lib else findMixCachedFile(item.id)?.let { mixItemAsEphemeralTrack(item, it) }
-        }
-        if (ready.isNotEmpty()) {
-            playTracks(ready)
-        } else {
-            playDailyMixItem(items.first())
-        }
-    }
+    fun toggleLikeDailyMixItem(item: DailyMixItem) = dailyMixLib.toggleLikeDailyMixItem(item)
 
-    fun playDailyMixItem(item: DailyMixItem) {
-        val state = store.state.value
-        val key = DailyMixEngine.trackKey(item.artist, item.title)
-        val libMatch = item.libraryTrackId?.let { id -> state.tracks.firstOrNull { it.id == id && it.isPlayableOffline } }
-            ?: state.tracks.firstOrNull { it.isPlayableOffline && DailyMixEngine.trackKey(it.artist, it.title) == key }
-        if (libMatch != null) {
-            playTracks(listOf(libMatch), libMatch.id)
-            return
-        }
-        findMixCachedFile(item.id)?.let { cached ->
-            val ep = mixItemAsEphemeralTrack(item, cached)
-            playTracks(listOf(ep), ep.id)
-            return
-        }
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим, чтобы загрузить рекомендацию"
-            return
-        }
-        activeTransferJob?.cancel()
-        activeTransferJob = viewModelScope.launch {
-            _activeTransfer.value = ActiveTransferUi(item.id, "${item.artist} — ${item.title}", "Готовим трек из плейлиста дня…")
-            try {
-                val stub = TrackItem(
-                    id = item.id,
-                    playlistId = "daily_mix_ephemeral",
-                    artist = item.artist,
-                    title = item.title,
-                    albumName = item.albumName,
-                    ymTrackId = item.ymTrackId,
-                    durationSec = item.durationSec,
-                    sourcePlatform = item.sourcePlatform,
-                    originalAvailable = true,
-                    coverUrl = item.coverUrl
-                )
-                val qualityMode = store.state.value.qualityMode
-                val downloaded = resolveAndDownloadToDir(stub, item.sourceUrl, store.mixCacheDir, qualityMode)
-                if (downloaded != null) {
-                    val (file, ext) = downloaded
-                    withContext(Dispatchers.IO) {
-                        AudioTagWriter.writeTagsAndArtIfSupported(app, file, ext, stub, "TuneArk", app.artworkLyricsRepo)
-                    }
-                    val ep = mixItemAsEphemeralTrack(item, file)
-                    playTracks(listOf(ep), ep.id)
-                } else {
-                    _bannerMessage.value = "Не удалось подобрать источник для «${item.title}»"
-                }
-            } finally {
-                _activeTransfer.value = null
-            }
-        }
-    }
+    fun toggleLikeTrack(track: TrackItem) = dailyMixLib.toggleLikeTrack(track)
 
-    private suspend fun resolveAndDownloadToDir(
-        track: TrackItem,
-        hintUrl: String?,
-        destDir: File,
-        qualityMode: AudioQualityMode
-    ): Pair<File, String>? {
-        if (!track.ymTrackId.isNullOrBlank()) {
-            val ymToken = store.getYmToken()
-            val ymCookie = store.getYmCookieHeader()
-            if (ymToken.isNotBlank() || ymCookie.isNotBlank()) {
-                val s = ymImporter.resolveDirectStream(track.ymTrackId, ymToken, ymCookie, qualityMode)
-                if (s != null) {
-                    searchHealer.downloadGenericDirectAudio(s.url, destDir, track.id, s.ext).getOrNull()?.let { return it }
-                }
-            }
-        }
-        val candRes = searchHealer.findReplacements(track, preferSoundCloud = true)
-        val candidates = when (candRes) {
-            is HealResolution.AutoMatched -> listOf(candRes.candidate) + candRes.alternatives
-            is HealResolution.NeedsConfirmation -> candRes.candidates
-            is HealResolution.Unresolved -> emptyList()
-        }.distinctBy { it.url }.take(3)
-        for (cand in candidates) {
-            searchHealer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode).getOrNull()?.let { return it }
-        }
-        if (store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO && !app.vpnManager.isRunning() && app.vpnManager.ensureConnectedForAutoFallback()) {
-            for (cand in candidates) {
-                searchHealer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode).getOrNull()?.let { return it }
-            }
-        }
-        val preview = hintUrl?.takeIf { it.contains("dzcdn.net") || it.contains("cdns-preview") }
-        if (!preview.isNullOrBlank()) {
-            return searchHealer.downloadGenericDirectAudio(preview, destDir, track.id, "mp3").getOrNull()
-        }
-        return null
-    }
+    fun toggleLikeCurrentTrack() = dailyMixLib.toggleLikeCurrentTrack(_playerState.value)
 
-    fun toggleLikeDailyMixItem(item: DailyMixItem) {
-        viewModelScope.launch {
-            val currentlyLiked = isTrackLiked(item.artist, item.title)
-            if (currentlyLiked) {
-                withContext(Dispatchers.IO) { store.unlikeTrack(item.artist, item.title) }
-                _bannerMessage.value = "Убрано из «Мне нравится»"
-                return@launch
-            }
-            val cachedFile = findMixCachedFile(item.id)
-            val outcome = withContext(Dispatchers.IO) {
-                store.likeTrackToLibrary(
-                    artist = item.artist,
-                    title = item.title,
-                    albumName = item.albumName,
-                    durationSec = item.durationSec,
-                    coverUrl = item.coverUrl,
-                    sourcePlatform = item.sourcePlatform,
-                    ymTrackId = item.ymTrackId,
-                    sourceUrl = item.sourceUrl,
-                    cachedAudioFile = cachedFile
-                )
-            }
-            if (outcome.needsDownload) {
-                HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
-                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (аудиотека) и поставлено в загрузку"
-            } else {
-                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (доступно оффлайн)"
-            }
-        }
-    }
+    fun updateProxyConfig(proxy: ProxyConfig) = networkUpdate.updateProxyConfig(proxy)
 
-    fun toggleLikeTrack(track: TrackItem) {
-        viewModelScope.launch {
-            if (isTrackLiked(track.artist, track.title)) {
-                withContext(Dispatchers.IO) { store.unlikeTrack(track.artist, track.title) }
-                _bannerMessage.value = "Убрано из «Мне нравится»"
-            } else {
-                val cached = track.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }?.takeIf { it.isFile }
-                val outcome = withContext(Dispatchers.IO) {
-                    store.likeTrackToLibrary(
-                        artist = track.artist,
-                        title = track.title,
-                        albumName = track.albumName,
-                        durationSec = track.durationSec,
-                        coverUrl = track.coverUrl,
-                        sourcePlatform = track.sourcePlatform,
-                        ymTrackId = track.ymTrackId,
-                        sourceUrl = track.healedUrl ?: track.directStreamUrl,
-                        cachedAudioFile = cached
-                    )
-                }
-                _bannerMessage.value = if (outcome.needsDownload) {
-                    HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
-                    "♥ Добавлено в «Мне нравится» и поставлено в загрузку"
-                } else {
-                    "♥ Добавлено в «Мне нравится»"
-                }
-            }
-        }
-    }
+    fun connectBuiltInVpn() = networkUpdate.connectBuiltInVpn()
 
-    fun toggleLikeCurrentTrack() {
-        val cur = _playerState.value
-        if (cur.currentTrackId == null || cur.artist.isBlank()) return
-        val fromStore = store.state.value.tracks.firstOrNull { it.id == cur.currentTrackId }
-        if (fromStore != null) {
-            toggleLikeTrack(fromStore)
-            return
-        }
-        val mixItem = store.state.value.dailyMix.items.firstOrNull { it.id == cur.currentTrackId }
-        if (mixItem != null) {
-            toggleLikeDailyMixItem(mixItem)
-            return
-        }
-        viewModelScope.launch {
-            if (isTrackLiked(cur.artist, cur.title)) {
-                withContext(Dispatchers.IO) { store.unlikeTrack(cur.artist, cur.title) }
-                _bannerMessage.value = "Убрано из «Мне нравится»"
-            } else {
-                val cached = findMixCachedFile(cur.currentTrackId)
-                val outcome = withContext(Dispatchers.IO) {
-                    store.likeTrackToLibrary(
-                        artist = cur.artist,
-                        title = cur.title,
-                        durationSec = cur.durationMs / 1000L,
-                        coverUrl = cur.coverUrl,
-                        cachedAudioFile = cached
-                    )
-                }
-                if (outcome.needsDownload) HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
-                _bannerMessage.value = "♥ Добавлено в «Мне нравится» (аудиотека)"
-            }
-        }
-    }
+    fun disconnectBuiltInVpn() = networkUpdate.disconnectBuiltInVpn()
 
-    fun updateProxyConfig(proxy: ProxyConfig) {
-        store.updateProxyConfig(proxy)
-        viewModelScope.launch {
-            when (proxy.mode) {
-                ProxyMode.BUILTIN_ALWAYS -> app.vpnManager.connect(proxy.selectedNodeIndex)
-                ProxyMode.BUILTIN_AUTO -> Unit
-                else -> app.vpnManager.stop()
-            }
-        }
-    }
+    fun selectVpnNode(index: Int) = networkUpdate.selectVpnNode(index)
 
-    fun connectBuiltInVpn() {
-        viewModelScope.launch {
-            val ok = app.vpnManager.connect()
-            _bannerMessage.value = if (ok) {
-                "Встроенный VPN подключён: ${app.vpnManager.state.value.activeNodeName}"
-            } else {
-                app.vpnManager.state.value.lastError ?: "Не удалось подключить встроенный VPN"
-            }
-        }
-    }
+    fun refreshVpnSubscription() = networkUpdate.refreshVpnSubscription()
 
-    fun disconnectBuiltInVpn() {
-        viewModelScope.launch {
-            app.vpnManager.stop()
-            _bannerMessage.value = "Встроенный VPN отключён"
-        }
-    }
+    fun testProxyConnection(host: String, port: Int) = networkUpdate.testProxyConnection(host, port)
 
-    fun selectVpnNode(index: Int) {
-        viewModelScope.launch {
-            val always = store.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS
-            val ok = app.vpnManager.switchNode(index, reconnectIfActive = always)
-            if (ok && app.vpnManager.isRunning()) {
-                _bannerMessage.value = "Сервер: ${app.vpnManager.state.value.activeNodeName}"
-            }
-        }
-    }
+    fun exportToPhone(playlistId: String?) = backupExport.exportToPhone(playlistId)
 
-    fun refreshVpnSubscription() {
-        viewModelScope.launch {
-            _busyMessage.value = "Обновляем подписку VPN…"
-            val res = app.vpnManager.refreshSubscription(app.httpClient)
-            _busyMessage.value = null
-            res.onSuccess { cnt ->
-                _bannerMessage.value = "Подписка обновлена: $cnt серверов"
-            }.onFailure { err ->
-                _bannerMessage.value = "Не удалось обновить подписку: ${err.message}"
-            }
-        }
-    }
+    fun exportM3u8(playlistId: String?) = backupExport.exportM3u8(playlistId)
 
-    fun testProxyConnection(host: String, port: Int) {
-        viewModelScope.launch {
-            val cleanHost = host.trim()
-            if (cleanHost.isBlank() || port !in 1..65535) {
-                _bannerMessage.value = "Укажите корректный хост и порт (1..65535)"
-                return@launch
-            }
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    Socket().use { s ->
-                        s.connect(InetSocketAddress(cleanHost, port), 2500)
-                    }
-                    true
-                }.getOrDefault(false)
-            }
-            _bannerMessage.value = if (ok) {
-                "Прокси $cleanHost:$port доступен и отвечает!"
-            } else {
-                "Не удалось подключиться к $cleanHost:$port (запустите Happ / Hiddify / ByeByeDPI)"
-            }
-        }
-    }
-
-    fun exportToPhone(playlistId: String?) {
-        viewModelScope.launch {
-            val state = store.state.value
-            val plName = state.playlists.firstOrNull { it.id == playlistId }?.name ?: "All"
-            val tracks = state.tracks.filter { playlistId == null || it.playlistId == playlistId }
-            _busyMessage.value = "Экспортируем в Музыку телефона…"
-            val res = exporter.exportToPhoneMusic(tracks, plName, state.exportTemplate)
-            _busyMessage.value = null
-            res.onSuccess { count ->
-                _bannerMessage.value = "Сохранено в Music/TuneArk ($plName): $count треков"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка экспорта: ${err.message}"
-            }
-        }
-    }
-
-    fun exportM3u8(playlistId: String?) {
-        viewModelScope.launch {
-            val state = store.state.value
-            val plName = state.playlists.firstOrNull { it.id == playlistId }?.name ?: "TuneArk_All"
-            val tracks = state.tracks.filter { playlistId == null || it.playlistId == playlistId }
-            val res = exporter.exportM3u8Playlist(tracks, plName, state.exportTemplate)
-            res.onSuccess { path ->
-                _bannerMessage.value = "Плейлист сохранён: $path"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка M3U8: ${err.message}"
-            }
-        }
-    }
-
-    fun saveAndUploadWebDav(config: WebDavConfig, password: String, playlistId: String?) {
-        viewModelScope.launch {
-            store.updateWebDavConfig(config, password.takeIf { it.isNotBlank() })
-            val state = store.state.value
-            val plName = state.playlists.firstOrNull { it.id == playlistId }?.name ?: "All"
-            val tracks = state.tracks.filter { playlistId == null || it.playlistId == playlistId }
-            val effectivePass = password.ifBlank { store.getWebDavPassword() }
-            _busyMessage.value = "Загружаем в облако WebDAV…"
-            val res = exporter.uploadToWebDav(tracks, config, effectivePass, plName) { tr, remotePath ->
-                store.updateTrack(tr.id) { it.copy(cloudUploadedPath = remotePath) }
-            }
-            _busyMessage.value = null
-            res.onSuccess { count ->
-                _bannerMessage.value = "Загружено в облако ($plName): $count треков"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка WebDAV: ${err.message}"
-            }
-        }
-    }
+    fun saveAndUploadWebDav(config: WebDavConfig, password: String, playlistId: String?) =
+        backupExport.saveAndUploadWebDav(config, password, playlistId)
 
     private fun restoreSavedPlaybackIfEmpty(mc: MediaController) {
         if (mc.mediaItemCount > 0) return
@@ -1807,22 +1078,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         store.updateBehaviorSettings(autoResumeBluetooth, wifiOnlyDownloads, offlineOnly)
     }
 
-    fun syncPlaylistByUrl(playlistId: String) {
-        val pl = store.state.value.playlists.firstOrNull { it.id == playlistId } ?: return
-        if (pl.id == LocalAudioImporter.LOCAL_PLAYLIST_ID || pl.sourcePlatform == SourcePlatform.LOCAL_FILE) {
-            scanLocalAudioLibrary()
-            return
-        }
-        if (pl.sourceUrl.isBlank()) {
-            _bannerMessage.value = "У этого плейлиста нет ссылки источника для обновления"
-            return
-        }
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим для синхронизации"
-            return
-        }
-        importAnyLink(pl.sourceUrl)
-    }
+    fun syncPlaylistByUrl(playlistId: String) = importSearch.syncPlaylistByUrl(playlistId)
 
     fun dedupeLibrary(playlistId: String?) {
         viewModelScope.launch {
@@ -1927,118 +1183,23 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun buildBackupJson(): String = store.exportBackupJson()
+    fun buildBackupJson(): String = backupExport.buildBackupJson()
 
-    fun restoreBackupJson(rawJson: String) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { store.importBackupJson(rawJson) }
-            res.onSuccess { s ->
-                _selectedPlaylistId.value = store.state.value.playlists.firstOrNull()?.id
-                _bannerMessage.value = "Восстановлено из бэкапа: новых треков ${s.added}, уже в базе ${s.kept}"
-            }.onFailure { err ->
-                _bannerMessage.value = "Ошибка чтения бэкапа: ${err.message}"
-            }
-        }
-    }
+    fun restoreBackupJson(rawJson: String) = backupExport.restoreBackupJson(rawJson)
 
-    fun uploadBackupToWebDav() {
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим"
-            return
-        }
-        viewModelScope.launch {
-            val state = store.state.value
-            val pass = store.getWebDavPassword()
-            _busyMessage.value = "Отправляем бэкап библиотеки в WebDAV…"
-            val jsonText = withContext(Dispatchers.IO) { store.exportBackupJson() }
-            val res = exporter.uploadBackupJsonToWebDav(jsonText, state.webDav, pass)
-            _busyMessage.value = null
-            res.onSuccess { path -> _bannerMessage.value = "Бэкап сохранён: $path" }
-                .onFailure { err -> _bannerMessage.value = "Ошибка WebDAV бэкапа: ${err.message}" }
-        }
-    }
+    fun uploadBackupToWebDav() = backupExport.uploadBackupToWebDav()
 
-    fun restoreBackupFromWebDav() {
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим"
-            return
-        }
-        viewModelScope.launch {
-            val state = store.state.value
-            val pass = store.getWebDavPassword()
-            _busyMessage.value = "Загружаем бэкап из WebDAV…"
-            val res = exporter.downloadBackupJsonFromWebDav(state.webDav, pass)
-            _busyMessage.value = null
-            res.onSuccess { restoreBackupJson(it) }
-                .onFailure { err -> _bannerMessage.value = "Ошибка восстановления WebDAV: ${err.message}" }
-        }
-    }
+    fun restoreBackupFromWebDav() = backupExport.restoreBackupFromWebDav()
 
-    fun runNetworkDiagnostics() {
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Включён оффлайн-режим — диагностика сети отключена"
-            return
-        }
-        viewModelScope.launch {
-            _busyMessage.value = "Проверяем сеть и доступность площадок…"
-            _diagnosticsReport.value = NetworkDiagnostics.runDiagnostics(app.httpClient)
-            _busyMessage.value = null
-        }
-    }
+    fun runNetworkDiagnostics() = networkUpdate.runNetworkDiagnostics()
 
-    fun clearDiagnosticsLogs() = DiagnosticsLog.clear()
+    fun clearDiagnosticsLogs() = networkUpdate.clearDiagnosticsLogs()
 
-    fun dismissUpdateBanner(version: String) {
-        _dismissedUpdateVersion.value = version
-    }
+    fun dismissUpdateBanner(version: String) = networkUpdate.dismissUpdateBanner(version)
 
-    private fun checkAppUpdateSilently() {
-        if (!app.isNetworkAllowed()) return
-        viewModelScope.launch {
-            AppUpdater.checkLatestRelease(app.httpClient).onSuccess { info ->
-                _updateInfo.value = info
-                if (info.isNewer && !info.apkUrl.isNullOrBlank()) {
-                    AppUpdater.postUpdateNotification(app, info)
-                }
-            }
-        }
-    }
+    fun checkAppUpdate() = networkUpdate.checkAppUpdate()
 
-    fun checkAppUpdate() {
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим для проверки обновлений"
-            return
-        }
-        _dismissedUpdateVersion.value = null
-        viewModelScope.launch {
-            _busyMessage.value = "Проверяем релизы TuneArk на GitHub…"
-            val res = AppUpdater.checkLatestRelease(app.httpClient)
-            _busyMessage.value = null
-            res.onSuccess { info ->
-                _updateInfo.value = info
-                if (info.isNewer && !info.apkUrl.isNullOrBlank()) {
-                    AppUpdater.postUpdateNotification(app, info)
-                }
-                _bannerMessage.value = if (info.isNewer) "Доступно обновление v${info.version}" else "У вас актуальная версия (v${BuildConfig.VERSION_NAME})"
-            }.onFailure { err ->
-                _bannerMessage.value = "Не удалось проверить обновления: ${err.message}"
-            }
-        }
-    }
-
-    fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) {
-        val info = _updateInfo.value ?: return
-        val apkUrl = info.apkUrl ?: return
-        if (!app.isNetworkAllowed()) return
-        viewModelScope.launch {
-            HealWorker.cancelAll(app)
-            _busyMessage.value = "Скачиваем APK v${info.version}…"
-            val res = AppUpdater.downloadAndVerifyApk(app, app.httpClient, apkUrl, info.expectedSha256)
-            _busyMessage.value = null
-            res.onSuccess(onApkReady)
-                .onFailure { err -> _bannerMessage.value = "Ошибка обновления: ${err.message}" }
-        }
-    }
+    fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) = networkUpdate.downloadAndInstallUpdate(onApkReady)
 
     fun saveYmOAuthToken(token: String) {
         store.saveYmToken(token)
@@ -2046,47 +1207,30 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         discoverStations()
     }
 
-    fun discoverStations() {
-        if (!app.isNetworkAllowed()) {
-            _bannerMessage.value = "Отключите оффлайн-режим для поиска Станций"
-            return
-        }
-        viewModelScope.launch {
-            val res = app.stationCastManager.discoverStations()
-            res.onFailure { err -> _bannerMessage.value = err.message ?: "Станции не найдены" }
-        }
-    }
+    fun discoverStations() = stationCast.discover()
 
-    fun connectStation(station: DiscoveredStation) {
-        controller?.pause()
-        val stateTracks = store.state.value.tracks
-        val curId = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId
-        val curTrack = curId?.let { id -> stateTracks.firstOrNull { it.id == id && it.isPlayableOffline } }
-        val pid = curTrack?.playlistId ?: _selectedPlaylistId.value
-        val queue = stateTracks.filter { (pid == null || it.playlistId == pid) && it.isPlayableOffline }
-        if (queue.isNotEmpty()) {
-            val idx = curTrack?.let { ct -> queue.indexOfFirst { it.id == ct.id }.coerceAtLeast(0) } ?: 0
-            app.stationCastManager.playQueue(queue, idx)
-        }
-        app.stationCastManager.connect(station)
-    }
+    fun connectStation(station: DiscoveredStation) = stationCast.connect(
+        station = station,
+        tracks = store.state.value.tracks,
+        currentTrackId = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId,
+        selectedPlaylistId = _selectedPlaylistId.value,
+        onPauseLocalPlayer = { controller?.pause() }
+    )
 
-    fun resetStationPinAndConnect(station: DiscoveredStation) {
-        controller?.pause()
-        app.stationCastManager.resetPinAndConnect(station)
-    }
+    fun resetStationPinAndConnect(station: DiscoveredStation) =
+        stationCast.resetPinAndConnect(station) { controller?.pause() }
 
-    fun disconnectStation() = app.stationCastManager.disconnect()
+    fun disconnectStation() = stationCast.disconnect()
 
-    fun setStationVolume(volume01: Double) = app.stationCastManager.sendVolume(volume01)
+    fun setStationVolume(volume01: Double) = stationCast.setVolume(volume01)
 
-    fun switchStationToBluetooth() {
-        app.stationCastManager.enableStationBluetooth()
-        _bannerMessage.value = "Отправлена команда Bluetooth на Станцию. Выберите Станцию в Bluetooth телефона"
-    }
+    fun switchStationToBluetooth() = stationCast.switchToBluetooth()
 
     override fun onCleared() {
-        shazamJob?.cancel()
+        shazamYoutube.close()
+        dailyMixLib.close()
+        importSearch.close()
+        customBgJob?.cancel()
         activeTransferJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

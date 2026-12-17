@@ -31,8 +31,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,9 +119,9 @@ fun TrackArtworkThumbnail(
     tintSeed: String = "",
     cornerRadius: Dp = 11.dp
 ) {
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = localPath, key2 = coverUrl) {
-        value = null
-        value = if (!localPath.isNullOrBlank() || !coverUrl.isNullOrBlank()) {
+    var bmp by remember(localPath, coverUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(localPath, coverUrl) {
+        bmp = if (!localPath.isNullOrBlank() || !coverUrl.isNullOrBlank()) {
             viewModel.loadArtworkBitmapForUi(localPath, coverUrl, maxPx = 160)
         } else null
     }

@@ -398,7 +398,11 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
             info.offset = 0
             info.size = size
             info.presentationTimeUs = normPts
-            info.flags = ex.sampleFlags
+            val sf = ex.sampleFlags
+            var codecFlags = 0
+            if ((sf and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+            if ((sf and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+            info.flags = codecFlags
             muxer.writeSampleData(outTrack, buf, info)
             ex.advance()
             count++

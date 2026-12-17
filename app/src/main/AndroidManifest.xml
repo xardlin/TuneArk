@@ -31,7 +31,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SaveWave"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="false"
+        tools:ignore="MissingIntentFilterForMediaSearch">
 
         <meta-data
             android:name="com.google.android.gms.car.application"

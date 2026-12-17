@@ -2,6 +2,7 @@ package com.savewave.app
 
 import com.savewave.app.data.AtomicFiles
 import com.savewave.app.data.TrackStore
+import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.healer.YoutubeMediaDownloader
@@ -13,6 +14,7 @@ import com.savewave.app.importer.ResolvedLink
 import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
+import com.savewave.app.media.CustomBackgroundStorage
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AppThemeId
@@ -21,9 +23,11 @@ import com.savewave.app.model.BackupTrackDto
 import com.savewave.app.model.CustomThemeBase
 import com.savewave.app.model.CustomThemeConfig
 import com.savewave.app.model.DailyMixState
+import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.ui.LiquidGlassPalettes
+import com.savewave.app.ui.trackAlphabetBucket
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackFeedbackEvent
 import com.savewave.app.model.TrackFeedbackEventType
@@ -755,5 +759,176 @@ class SaveWaveCoreTest {
         assertFalse(directClient.followRedirects)
         assertFalse(directClient.followSslRedirects)
         assertEquals(java.net.Proxy.NO_PROXY, directClient.proxy)
+    }
+
+    @Test
+    fun `track store handles likes mergeDuplicates across playlists backup roundtrip and fast index buckets`() {
+        val root = java.nio.file.Files.createTempDirectory("tuneark_store_test").toFile()
+        try {
+            val filesDir = java.io.File(root, "files").apply { mkdirs() }
+            val cacheDir = java.io.File(root, "cache").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+
+            val tinyFile = java.io.File(cacheDir, "tiny.m4a").apply { writeBytes(ByteArray(512)) }
+            val goodCache = java.io.File(cacheDir, "good.m4a").apply { writeBytes(ByteArray(8192) { 7 }) }
+
+            val firstTiny = store.likeTrackToLibrary(
+                artist = "Aimer",
+                title = "Ref:rain",
+                durationSec = 285L,
+                cachedAudioFile = tinyFile
+            )
+            assertFalse(firstTiny.alreadyLiked)
+            assertTrue(firstTiny.addedNewEntry)
+            assertTrue(firstTiny.needsDownload)
+            assertEquals(TrackStatus.AVAILABLE_ORIGINAL, firstTiny.savedTrack.status)
+
+            val upgraded = store.likeTrackToLibrary(
+                artist = "Aimer",
+                title = "Ref:rain",
+                durationSec = 285L,
+                cachedAudioFile = goodCache
+            )
+            assertTrue(upgraded.alreadyLiked)
+            assertFalse(upgraded.addedNewEntry)
+            assertFalse(upgraded.needsDownload)
+            assertEquals(TrackStatus.READY_OFFLINE, upgraded.savedTrack.status)
+            val savedAudio = java.io.File(upgraded.savedTrack.localPath!!)
+            assertTrue(savedAudio.isFile && savedAudio.length() >= 4096L)
+
+            val barrier = java.util.concurrent.CyclicBarrier(2)
+            val cachedConcurrent = java.io.File(cacheDir, "conc.mp3").apply { writeBytes(ByteArray(6000) { 9 }) }
+            val threads = (0 until 2).map {
+                Thread {
+                    barrier.await()
+                    store.likeTrackToLibrary("Порнофильмы", "Прости", durationSec = 210L, cachedAudioFile = cachedConcurrent)
+                }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            val pornoRows = store.state.value.tracks.filter { it.artist == "Порнофильмы" && it.title == "Прости" }
+            assertEquals(1, pornoRows.size)
+            assertTrue(java.io.File(pornoRows.first().localPath!!).isFile)
+
+            val sharedFile = java.io.File(store.audioDir, "shared_winner.m4a").apply { writeBytes(ByteArray(5000) { 1 }) }
+            val loserFile = java.io.File(store.audioDir, "loser_only.m4a").apply { writeBytes(ByteArray(5000) { 2 }) }
+            store.upsertPlaylistAndTracks(
+                playlist = PlaylistEntry("p_main", "Main", SourcePlatform.MANUAL),
+                incomingTracks = listOf(
+                    TrackItem("t_loser", "p_main", "Band", "Song", durationSec = 180L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.AVAILABLE_ORIGINAL, localPath = loserFile.absolutePath),
+                    TrackItem("t_win", "p_main", "Band", "Song", durationSec = 181L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.READY_OFFLINE, originalAvailable = true, localPath = sharedFile.absolutePath)
+                )
+            )
+            store.upsertPlaylistAndTracks(
+                playlist = PlaylistEntry("p_other", "Other", SourcePlatform.MANUAL),
+                incomingTracks = listOf(
+                    TrackItem("t_other", "p_other", "Other", "Keep", durationSec = 150L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.READY_OFFLINE, localPath = sharedFile.absolutePath)
+                )
+            )
+            store.setHealQueue(listOf("t_loser", "t_other"))
+            store.updatePlayback { it.copy(currentTrackId = "t_loser") }
+            store.recordFeedbackEvent("t_loser", "Band", "Song", TrackFeedbackEventType.PLAY)
+
+            val dedupe = store.mergeDuplicates("p_main")
+            assertEquals(1, dedupe.removedCount)
+            assertFalse(loserFile.exists())
+            assertTrue(sharedFile.exists())
+            assertEquals("t_win", store.state.value.playback.currentTrackId)
+            assertTrue("t_win" in store.state.value.healQueueIds)
+            assertFalse("t_loser" in store.state.value.healQueueIds)
+            assertTrue(store.state.value.feedbackEvents.any { it.trackId == "t_win" })
+
+            val crossShared = java.io.File(store.audioDir, "cross_shared.m4a").apply { writeBytes(ByteArray(5000) { 3 }) }
+            store.upsertPlaylistAndTracks(
+                playlist = PlaylistEntry("p_a", "A", SourcePlatform.MANUAL),
+                incomingTracks = listOf(
+                    TrackItem("ca_low", "p_a", "Duo", "Track", durationSec = 200L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.AVAILABLE_ORIGINAL, localPath = crossShared.absolutePath),
+                    TrackItem("ca_high", "p_a", "Duo", "Track", durationSec = 200L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.READY_OFFLINE, originalAvailable = true, localPath = savedAudio.absolutePath)
+                )
+            )
+            store.upsertPlaylistAndTracks(
+                playlist = PlaylistEntry("p_b", "B", SourcePlatform.MANUAL),
+                incomingTracks = listOf(
+                    TrackItem("cb_ref", "p_b", "Duo", "Track", durationSec = 200L, sourcePlatform = SourcePlatform.MANUAL, status = TrackStatus.READY_OFFLINE, localPath = crossShared.absolutePath)
+                )
+            )
+            store.mergeDuplicates("p_a")
+            assertTrue("File referenced by p_b must not be deleted", crossShared.exists())
+
+            val snapshotTracks = store.state.value.tracks.size
+            assertTrue(store.importBackupJson("{not valid json").isFailure)
+            assertEquals(snapshotTracks, store.state.value.tracks.size)
+            val exported = store.exportBackupJson()
+            val freshStore = TrackStore(java.io.File(root, "fresh_files").apply { mkdirs() }, java.io.File(root, "fresh_cache").apply { mkdirs() })
+            val restored = freshStore.importBackupJson(exported).getOrThrow()
+            assertTrue(restored.added > 0)
+            assertEquals(store.state.value.playlists.size, freshStore.state.value.playlists.size)
+
+            assertEquals("etc", ExportManager.sanitizeSegment("../etc"))
+            assertEquals("", ExportManager.sanitizeSegment(".."))
+            assertEquals("", ExportManager.sanitizeSegment("..."))
+            assertEquals("a b c", ExportManager.sanitizeSegment("a/b\\c"))
+            assertEquals(80, ExportManager.sanitizeSegment("x".repeat(120)).length)
+            val seen = mutableSetOf<String>()
+            val dupTrack = TrackItem("e1", "p", "AC/DC", "Thunder", sourcePlatform = SourcePlatform.MANUAL)
+            val firstTarget = ExportManager.resolveExportTarget(dupTrack, "mp3", "Rock", ExportFolderTemplate.BY_PLAYLIST, seen)
+            val secondTarget = ExportManager.resolveExportTarget(dupTrack, "mp3", "Rock", ExportFolderTemplate.BY_PLAYLIST, seen)
+            assertEquals("Music/TuneArk/Rock", firstTarget.first)
+            assertEquals("AC DC - Thunder.mp3", firstTarget.second)
+            assertEquals("AC DC - Thunder (2).mp3", secondTarget.second)
+
+            assertEquals("Е", trackAlphabetBucket(TrackItem("b1", "p", "Ёлка", "Прованс", sourcePlatform = SourcePlatform.MANUAL), LibrarySort.ARTIST))
+            assertEquals("К", trackAlphabetBucket(TrackItem("b2", "p", "Кукрыниксы", "Шторм", sourcePlatform = SourcePlatform.MANUAL), LibrarySort.ARTIST))
+            assertEquals("P", trackAlphabetBucket(TrackItem("b3", "p", "Papa Roach", "Help", sourcePlatform = SourcePlatform.MANUAL), LibrarySort.ARTIST))
+            assertEquals("#", trackAlphabetBucket(TrackItem("b4", "p", "A", "«2026»", sourcePlatform = SourcePlatform.MANUAL), LibrarySort.TITLE))
+
+            // 6. Atmosphere settings clamp & legacy backup JSON without atmosphere fields
+            store.updateAtmosphere(fogSpeed = Float.NaN, fogIntensity = 9.0f, subtleAnimations = false)
+            assertEquals(0.35f, store.state.value.effectiveFogSpeed, 0.001f)
+            assertEquals(1.4f, store.state.value.effectiveFogIntensity, 0.001f)
+            assertFalse(store.state.value.subtleAnimations)
+            store.updateAtmosphere(fogSpeed = 0.85f, fogIntensity = 0.55f, subtleAnimations = true)
+            assertEquals(0.85f, store.state.value.effectiveFogSpeed, 0.001f)
+            assertEquals(0.55f, store.state.value.effectiveFogIntensity, 0.001f)
+            assertTrue(store.state.value.subtleAnimations)
+
+            val legacyBackupJson = """{"schemaVersion":1,"playlists":[],"tracks":[]}"""
+            val testJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+            val legacyDecoded = testJson.decodeFromString<TuneArkBackupDto>(legacyBackupJson)
+            assertEquals(0.35f, legacyDecoded.fogSpeed, 0.001f)
+            assertEquals(0.70f, legacyDecoded.fogIntensity, 0.001f)
+            assertTrue(legacyDecoded.subtleAnimations)
+            assertEquals(0.45f, legacyDecoded.customBgDim, 0.001f)
+            assertEquals(0f, legacyDecoded.customBgBlurDp, 0.001f)
+            assertTrue(legacyDecoded.customBgFogOverlay)
+
+            // 7. Custom background storage, store update/clear, pruning, and backup isolation
+            val bgStorage = CustomBackgroundStorage(filesDir)
+            val firstBg = bgStorage.saveEncodedJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3))
+            val secondBg = bgStorage.saveEncodedJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 4, 5, 6))
+            store.updateCustomBackground(path = secondBg.absolutePath, dim = 0.72f, blurDp = 12f, fogOverlay = false)
+            bgStorage.pruneUnused(store.state.value.customBgPath)
+            assertFalse(firstBg.exists())
+            assertTrue(secondBg.exists())
+            assertEquals(secondBg.absolutePath, store.state.value.customBgPath)
+            assertEquals(0.72f, store.state.value.effectiveCustomBgDim, 0.001f)
+            assertEquals(12f, store.state.value.effectiveCustomBgBlurDp, 0.001f)
+            assertFalse(store.state.value.customBgFogOverlay)
+
+            // Missing file must be cleaned up on reload, and private path must never leak in exported backup
+            assertFalse(store.exportBackupJson().contains(secondBg.name))
+            store.flushNow(withBackup = true)
+            assertTrue(secondBg.delete())
+            val reloadedStore = TrackStore(filesDir, cacheDir)
+            assertNull(reloadedStore.state.value.customBgPath)
+
+            // Clear & invalid dim/blur clamp
+            reloadedStore.updateCustomBackground(path = secondBg.absolutePath, dim = Float.NaN, blurDp = 99f)
+            assertNull(reloadedStore.state.value.customBgPath)
+            assertEquals(0.45f, reloadedStore.state.value.effectiveCustomBgDim, 0.001f)
+            assertEquals(28f, reloadedStore.state.value.effectiveCustomBgBlurDp, 0.001f)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

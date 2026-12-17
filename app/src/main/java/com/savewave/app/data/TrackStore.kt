@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.annotation.VisibleForTesting
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.LocalScanResult
+import com.savewave.app.media.CustomBackgroundStorage
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AppThemeId
@@ -49,7 +51,16 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
 
-class TrackStore(private val context: Context) {
+class TrackStore private constructor(
+    private val filesDir: File,
+    private val cacheDir: File,
+    private val appContext: Context?
+) {
+
+    constructor(context: Context) : this(context.filesDir, context.cacheDir, context)
+
+    @VisibleForTesting
+    internal constructor(filesDir: File, cacheDir: File) : this(filesDir, cacheDir, null)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -58,13 +69,14 @@ class TrackStore(private val context: Context) {
         encodeDefaults = true
     }
 
-    private val stateFile = File(context.filesDir, "savewave_state.json")
-    private val backupFile = File(context.filesDir, "savewave_state.json.bak")
-    private val playbackFile = File(context.filesDir, "playback_state.json")
-    val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
-    val mixCacheDir: File = File(context.cacheDir, "mix_cache").apply { mkdirs() }
+    private val stateFile = File(filesDir, "savewave_state.json")
+    private val backupFile = File(filesDir, "savewave_state.json.bak")
+    private val playbackFile = File(filesDir, "playback_state.json")
+    val audioDir: File = File(filesDir, "audio").apply { mkdirs() }
+    val mixCacheDir: File = File(cacheDir, "mix_cache").apply { mkdirs() }
 
     private val lock = Any()
+    private val likeFileLock = Any()
     private val playbackWriteLock = Any()
     @Volatile
     private var dirty = false
@@ -114,11 +126,12 @@ class TrackStore(private val context: Context) {
     }
 
     private val secretPrefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context)
+        val ctx = requireNotNull(appContext) { "EncryptedSharedPreferences requires Android Context" }
+        val masterKey = MasterKey.Builder(ctx)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
         EncryptedSharedPreferences.create(
-            context,
+            ctx,
             "savewave_secrets",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
@@ -163,7 +176,8 @@ class TrackStore(private val context: Context) {
                 t
             }
         }
-        return raw.copy(tracks = fixedTracks).let { state ->
+        val validCustomBg = CustomBackgroundStorage.resolveExistingPath(raw.customBgPath)
+        return raw.copy(tracks = fixedTracks, customBgPath = validCustomBg).let { state ->
             if (!state.vpnAutoDefaultMigrated && state.proxy.mode == ProxyMode.OFF) {
                 state.copy(
                     proxy = state.proxy.copy(mode = ProxyMode.BUILTIN_AUTO),
@@ -599,6 +613,57 @@ class TrackStore(private val context: Context) {
         }
     }
 
+    fun updateAtmosphere(
+        fogSpeed: Float? = null,
+        fogIntensity: Float? = null,
+        subtleAnimations: Boolean? = null
+    ) {
+        synchronized(lock) {
+            val cur = _state.value
+            val cleanSpeed = fogSpeed?.let { if (it.isFinite()) it.coerceIn(0f, 1.5f) else 0.35f }
+                ?: cur.effectiveFogSpeed
+            val cleanIntensity = fogIntensity?.let { if (it.isFinite()) it.coerceIn(0f, 1.4f) else 0.70f }
+                ?: cur.effectiveFogIntensity
+            persistLocked(
+                cur.copy(
+                    fogSpeed = cleanSpeed,
+                    fogIntensity = cleanIntensity,
+                    subtleAnimations = subtleAnimations ?: cur.subtleAnimations
+                )
+            )
+        }
+    }
+
+    fun updateCustomBackground(
+        path: String? = null,
+        clearPath: Boolean = false,
+        dim: Float? = null,
+        blurDp: Float? = null,
+        fogOverlay: Boolean? = null
+    ) {
+        synchronized(lock) {
+            val cur = _state.value
+            val nextPath = when {
+                clearPath -> null
+                path != null -> CustomBackgroundStorage.resolveExistingPath(path)
+                else -> cur.customBgPath
+            }
+            val nextDim = dim?.let { if (it.isFinite()) it.coerceIn(0f, 0.90f) else 0.45f }
+                ?: cur.effectiveCustomBgDim
+            val nextBlur = blurDp?.let { if (it.isFinite()) it.coerceIn(0f, 28f) else 0f }
+                ?: cur.effectiveCustomBgBlurDp
+            persistLocked(
+                cur.copy(
+                    customBgPath = nextPath,
+                    customBgDim = nextDim,
+                    customBgBlurDp = nextBlur,
+                    customBgFogOverlay = fogOverlay ?: cur.customBgFogOverlay
+                ),
+                withBackup = true
+            )
+        }
+    }
+
     fun updateCustomTheme(config: CustomThemeConfig, activate: Boolean = true) {
         val clean = config.sanitized()
         synchronized(lock) {
@@ -702,108 +767,116 @@ class TrackStore(private val context: Context) {
         val cutoff = now - 30L * 86_400_000L
 
         val keyHash = sha16(key)
-        val alreadyOffline = synchronized(lock) {
-            val cur = _state.value
-            val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
-            existing != null && existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
-        }
-
-        val destFilePreCopied: Pair<String, File>? = if (!alreadyOffline && cachedAudioFile != null && cachedAudioFile.isFile && cachedAudioFile.length() >= 4096L) {
-            val ext = cachedAudioFile.extension.lowercase().ifBlank { "m4a" }
-            val safeId = "fav_$keyHash"
-            val targetFile = File(audioDir, "$safeId.$ext")
-            if (targetFile.isFile && targetFile.length() >= 4096L) {
-                ext to targetFile
-            } else {
-                val partFile = File.createTempFile("${safeId}_", ".$ext.part", audioDir)
-                val ok = runCatching {
-                    cachedAudioFile.copyTo(partFile, overwrite = true)
-                    if (partFile.isFile && partFile.length() >= 4096L) {
-                        AtomicFiles.moveReplacing(partFile, targetFile)
-                        true
-                    } else false
-                }.getOrDefault(false)
-                runCatching { partFile.delete() }
-                if (ok && targetFile.isFile && targetFile.length() >= 4096L) ext to targetFile else null
-            }
-        } else null
-
-        var orphanToDelete: File? = null
-        val outcome = synchronized(lock) {
-            val cur = _state.value
-            val targetPid = cur.likedPlaylistId ?: DailyMixEngine.LIKED_PLAYLIST_ID
-            val playlists = if (cur.playlists.any { it.id == targetPid }) {
-                cur.playlists
-            } else {
-                listOf(PlaylistEntry(id = targetPid, name = DailyMixEngine.LIKED_PLAYLIST_NAME, sourcePlatform = SourcePlatform.MANUAL)) + cur.playlists
+        val outcome = synchronized(likeFileLock) {
+            val alreadyOffline = synchronized(lock) {
+                val cur = _state.value
+                val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
+                existing != null && existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
             }
 
-            val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
-            val alreadyLiked = key.isNotBlank() && key in cur.likedTrackKeys
-            val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
-                TrackFeedbackEvent(existing?.id ?: key, cleanArtist, cleanTitle, TrackFeedbackEventType.LIKE, now)).takeLast(2000)
-            val nextLikedKeys = if (key.isNotBlank()) cur.likedTrackKeys + key else cur.likedTrackKeys
-
-            val (nextTracks, resultTrack, addedNew) = if (existing != null) {
-                val existingReady = existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
-                val upgraded = if (!existingReady && destFilePreCopied != null) {
-                    existing.copy(
-                        status = TrackStatus.READY_OFFLINE,
-                        localPath = destFilePreCopied.second.absolutePath,
-                        localExt = destFilePreCopied.first,
-                        healedSource = "Плейлист дня",
-                        lastError = null
-                    )
+            val destFilePreCopied: Pair<String, File>? = if (!alreadyOffline && cachedAudioFile != null && cachedAudioFile.isFile && cachedAudioFile.length() >= 4096L) {
+                val ext = cachedAudioFile.extension.lowercase().ifBlank { "m4a" }
+                val safeId = "fav_$keyHash"
+                val targetFile = File(audioDir, "$safeId.$ext")
+                if (targetFile.isFile && targetFile.length() >= 4096L) {
+                    ext to targetFile
                 } else {
-                    if (destFilePreCopied != null && cur.tracks.none { it.localPath == destFilePreCopied.second.absolutePath }) {
-                        orphanToDelete = destFilePreCopied.second
-                    }
-                    existing
+                    val partFile = File.createTempFile("${safeId}_", ".$ext.part", audioDir)
+                    val ok = runCatching {
+                        cachedAudioFile.copyTo(partFile, overwrite = true)
+                        if (partFile.isFile && partFile.length() >= 4096L) {
+                            AtomicFiles.moveReplacing(partFile, targetFile)
+                            true
+                        } else false
+                    }.getOrDefault(false)
+                    runCatching { partFile.delete() }
+                    if (ok && targetFile.isFile && targetFile.length() >= 4096L) ext to targetFile else null
                 }
-                val mapped = if (upgraded != existing) cur.tracks.map { if (it.id == existing.id) upgraded else it } else cur.tracks
-                Triple(mapped, upgraded, false)
-            } else {
-                val baseTid = "fav_$keyHash"
-                val tid = if (cur.tracks.none { it.id == baseTid }) baseTid else "${baseTid}_${now.toString(36)}"
-                val created = TrackItem(
-                    id = tid,
-                    playlistId = targetPid,
-                    artist = cleanArtist,
-                    title = cleanTitle,
-                    albumName = albumName,
-                    ymTrackId = ymTrackId,
-                    durationSec = durationSec,
-                    sourcePlatform = sourcePlatform,
-                    originalAvailable = true,
-                    coverUrl = coverUrl,
-                    status = if (destFilePreCopied != null) TrackStatus.READY_OFFLINE else TrackStatus.AVAILABLE_ORIGINAL,
-                    healedSource = if (destFilePreCopied != null) "Плейлист дня" else null,
-                    healedUrl = sourceUrl.takeIf { sourcePlatform == SourcePlatform.YOUTUBE || sourcePlatform == SourcePlatform.SOUNDCLOUD },
-                    localPath = destFilePreCopied?.second?.absolutePath,
-                    localExt = destFilePreCopied?.first,
-                    addedAtEpochMs = now
-                )
-                Triple(cur.tracks + created, created, true)
-            }
+            } else null
 
-            persistLocked(
-                cur.copy(
-                    playlists = playlists,
-                    tracks = nextTracks,
-                    likedPlaylistId = targetPid,
-                    likedTrackKeys = nextLikedKeys,
-                    feedbackEvents = nextEvents
-                ),
-                withBackup = true
-            )
-            LikeLibraryOutcome(
-                alreadyLiked = alreadyLiked,
-                savedTrack = resultTrack,
-                needsDownload = !resultTrack.isPlayableOffline,
-                addedNewEntry = addedNew
-            )
+            var orphanToDelete: File? = null
+            val res = synchronized(lock) {
+                val cur = _state.value
+                val targetPid = cur.likedPlaylistId ?: DailyMixEngine.LIKED_PLAYLIST_ID
+                val playlists = if (cur.playlists.any { it.id == targetPid }) {
+                    cur.playlists
+                } else {
+                    listOf(PlaylistEntry(id = targetPid, name = DailyMixEngine.LIKED_PLAYLIST_NAME, sourcePlatform = SourcePlatform.MANUAL)) + cur.playlists
+                }
+
+                val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
+                val alreadyLiked = key.isNotBlank() && key in cur.likedTrackKeys
+                val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
+                    TrackFeedbackEvent(existing?.id ?: key, cleanArtist, cleanTitle, TrackFeedbackEventType.LIKE, now)).takeLast(2000)
+                val nextLikedKeys = if (key.isNotBlank()) cur.likedTrackKeys + key else cur.likedTrackKeys
+
+                val (nextTracks, resultTrack, addedNew) = if (existing != null) {
+                    val existingReady = existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
+                    val upgraded = if (!existingReady && destFilePreCopied != null) {
+                        existing.copy(
+                            status = TrackStatus.READY_OFFLINE,
+                            localPath = destFilePreCopied.second.absolutePath,
+                            localExt = destFilePreCopied.first,
+                            healedSource = "Плейлист дня",
+                            lastError = null
+                        )
+                    } else {
+                        if (destFilePreCopied != null && cur.tracks.none { it.localPath == destFilePreCopied.second.absolutePath }) {
+                            orphanToDelete = destFilePreCopied.second
+                        }
+                        existing
+                    }
+                    val mapped = if (upgraded != existing) cur.tracks.map { if (it.id == existing.id) upgraded else it } else cur.tracks
+                    Triple(mapped, upgraded, false)
+                } else {
+                    val baseTid = "fav_$keyHash"
+                    val tid = if (cur.tracks.none { it.id == baseTid }) baseTid else "${baseTid}_${now.toString(36)}"
+                    val created = TrackItem(
+                        id = tid,
+                        playlistId = targetPid,
+                        artist = cleanArtist,
+                        title = cleanTitle,
+                        albumName = albumName,
+                        ymTrackId = ymTrackId,
+                        durationSec = durationSec,
+                        sourcePlatform = sourcePlatform,
+                        originalAvailable = true,
+                        coverUrl = coverUrl,
+                        status = if (destFilePreCopied != null) TrackStatus.READY_OFFLINE else TrackStatus.AVAILABLE_ORIGINAL,
+                        healedSource = if (destFilePreCopied != null) "Плейлист дня" else null,
+                        healedUrl = sourceUrl.takeIf { sourcePlatform == SourcePlatform.YOUTUBE || sourcePlatform == SourcePlatform.SOUNDCLOUD },
+                        localPath = destFilePreCopied?.second?.absolutePath,
+                        localExt = destFilePreCopied?.first,
+                        addedAtEpochMs = now
+                    )
+                    Triple(cur.tracks + created, created, true)
+                }
+
+                persistLocked(
+                    cur.copy(
+                        playlists = playlists,
+                        tracks = nextTracks,
+                        likedPlaylistId = targetPid,
+                        likedTrackKeys = nextLikedKeys,
+                        feedbackEvents = nextEvents
+                    ),
+                    withBackup = true
+                )
+                LikeLibraryOutcome(
+                    alreadyLiked = alreadyLiked,
+                    savedTrack = resultTrack,
+                    needsDownload = !resultTrack.isPlayableOffline,
+                    addedNewEntry = addedNew
+                )
+            }
+            if (orphanToDelete != null) {
+                val safeToDelete = synchronized(lock) {
+                    _state.value.tracks.none { it.localPath == orphanToDelete!!.absolutePath }
+                }
+                if (safeToDelete) deleteAppOwnedAudioFile(orphanToDelete!!.absolutePath)
+            }
+            res
         }
-        orphanToDelete?.let { deleteAppOwnedAudioFile(it.absolutePath) }
         return outcome
     }
 
@@ -1012,12 +1085,20 @@ class TrackStore(private val context: Context) {
                 val remapped = pb.currentTrackId?.let { remap[it] ?: it }
                 pb.copy(currentTrackId = remapped)
             }
+            val nextEvents = cur.feedbackEvents.map { ev ->
+                remap[ev.trackId]?.let { ev.copy(trackId = it) } ?: ev
+            }
             persistLocked(
-                cur.copy(tracks = otherTracks + kept, healQueueIds = nextQueue, playback = nextPlayback),
+                cur.copy(
+                    tracks = otherTracks + kept,
+                    healQueueIds = nextQueue,
+                    playback = nextPlayback,
+                    feedbackEvents = nextEvents
+                ),
                 withBackup = true
             )
-            val keptPaths = kept.mapNotNull { it.localPath }.toSet()
-            doomed.mapNotNull { it.localPath }.filter { it !in keptPaths } to DedupeResult(doomed.size, groupsMerged)
+            val keptPaths = (kept + otherTracks).mapNotNull { it.localPath }.toSet()
+            doomed.mapNotNull { it.localPath }.distinct().filter { it !in keptPaths } to DedupeResult(doomed.size, groupsMerged)
         }
         pathsToDelete.forEach { p -> deleteAppOwnedAudioFile(p) }
         return result
@@ -1115,6 +1196,12 @@ class TrackStore(private val context: Context) {
             autoResumeBluetooth = cur.autoResumeBluetooth,
             wifiOnlyDownloads = cur.wifiOnlyDownloads,
             likedTrackKeys = cur.likedTrackKeys,
+            fogSpeed = cur.effectiveFogSpeed,
+            fogIntensity = cur.effectiveFogIntensity,
+            subtleAnimations = cur.subtleAnimations,
+            customBgDim = cur.effectiveCustomBgDim,
+            customBgBlurDp = cur.effectiveCustomBgBlurDp,
+            customBgFogOverlay = cur.customBgFogOverlay,
             playlists = cur.playlists,
             tracks = cur.tracks.map { t ->
                 BackupTrackDto(
@@ -1194,7 +1281,13 @@ class TrackStore(private val context: Context) {
                     replayGainEnabled = dto.replayGainEnabled,
                     autoResumeBluetooth = dto.autoResumeBluetooth,
                     wifiOnlyDownloads = dto.wifiOnlyDownloads,
-                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys
+                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys,
+                    fogSpeed = if (dto.fogSpeed.isFinite()) dto.fogSpeed.coerceIn(0f, 1.5f) else cur.effectiveFogSpeed,
+                    fogIntensity = if (dto.fogIntensity.isFinite()) dto.fogIntensity.coerceIn(0f, 1.4f) else cur.effectiveFogIntensity,
+                    subtleAnimations = dto.subtleAnimations,
+                    customBgDim = if (dto.customBgDim.isFinite()) dto.customBgDim.coerceIn(0f, 0.90f) else cur.effectiveCustomBgDim,
+                    customBgBlurDp = if (dto.customBgBlurDp.isFinite()) dto.customBgBlurDp.coerceIn(0f, 28f) else cur.effectiveCustomBgBlurDp,
+                    customBgFogOverlay = dto.customBgFogOverlay
                 )
             )
             persistLocked(nextState, withBackup = true)
@@ -1244,7 +1337,8 @@ class TrackStore(private val context: Context) {
     }
 
     private fun queryExistingMediaStoreIds(): Set<Long>? = runCatching {
-        val cursor = context.contentResolver.query(
+        val resolver = appContext?.contentResolver ?: return null
+        val cursor = resolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.Audio.Media._ID),
             null,

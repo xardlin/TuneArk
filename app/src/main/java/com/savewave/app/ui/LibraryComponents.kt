@@ -21,19 +21,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -253,7 +259,9 @@ fun CompactGlassChip(
         .clip(shape)
         .background(fill)
     val chipMod = if (selected) {
-        baseMod.border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
+        baseMod
+            .livingIridescentSheen(strength = 0.85f)
+            .border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
     } else {
         baseMod
     }
@@ -309,7 +317,9 @@ fun CompactGlassIcon(
         .clip(shape)
         .background(fill)
     val iconMod = if (active) {
-        baseMod.border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
+        baseMod
+            .livingIridescentSheen(strength = 0.85f)
+            .border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
     } else {
         baseMod
     }
@@ -330,15 +340,42 @@ fun CompactGlassIcon(
 fun ThemePickerDialog(
     selectedTheme: AppThemeId,
     customTheme: CustomThemeConfig = CustomThemeConfig(),
+    fogSpeed: Float = 0.35f,
+    fogIntensity: Float = 0.70f,
+    subtleAnimations: Boolean = true,
+    hasCustomBackground: Boolean = false,
+    customBgDim: Float = 0.45f,
+    customBgBlurDp: Float = 0f,
+    customBgFogOverlay: Boolean = true,
     onSelect: (AppThemeId) -> Unit,
+    onUpdateAtmosphere: (fogSpeed: Float?, fogIntensity: Float?, subtleAnimations: Boolean?) -> Unit = { _, _, _ -> },
+    onPickCustomBackground: () -> Unit = {},
+    onClearCustomBackground: () -> Unit = {},
+    onUpdateCustomBackground: (dim: Float?, blurDp: Float?, fogOverlay: Boolean?) -> Unit = { _, _, _ -> },
     onOpenCustomEditor: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var localSpeed by remember(fogSpeed) { mutableFloatStateOf(fogSpeed.coerceIn(0f, 1.5f)) }
+    var localIntensity by remember(fogIntensity) { mutableFloatStateOf(fogIntensity.coerceIn(0f, 1.4f)) }
+    var localAnim by remember(subtleAnimations) { mutableStateOf(subtleAnimations) }
+    var localBgDim by remember(customBgDim) { mutableFloatStateOf(customBgDim.coerceIn(0f, 0.90f)) }
+    var localBgBlur by remember(customBgBlurDp) { mutableFloatStateOf(customBgBlurDp.coerceIn(0f, 28f)) }
+    var localBgFog by remember(customBgFogOverlay) { mutableStateOf(customBgFogOverlay) }
+    val speedLabel = when {
+        !localAnim || localSpeed <= 0.02f -> "Пауза (статика)"
+        localSpeed < 0.45f -> "Спокойно (${"%.2f".format(localSpeed)}×)"
+        localSpeed < 0.90f -> "Плавно (${"%.2f".format(localSpeed)}×)"
+        else -> "Живо (${"%.2f".format(localSpeed)}×)"
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Тема оформления") },
+        title = { Text("Тема и фон") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "Выберите готовую палитру или настройте свои цвета:",
                     style = MaterialTheme.typography.bodySmall,
@@ -350,6 +387,142 @@ fun ThemePickerDialog(
                     onSelect = onSelect,
                     onOpenCustomEditor = onOpenCustomEditor
                 )
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Живой туман и переливы", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (localAnim) "Мягкое движение фона" else "Фон статичный (экономия GPU)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = localAnim,
+                        onCheckedChange = {
+                            localAnim = it
+                            onUpdateAtmosphere(null, null, it)
+                        }
+                    )
+                }
+                if (localAnim) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Скорость движения", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                speedLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = localSpeed,
+                            onValueChange = { localSpeed = it },
+                            onValueChangeFinished = { onUpdateAtmosphere(localSpeed, null, null) },
+                            valueRange = 0f..1.5f
+                        )
+                    }
+                }
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Плотность тумана", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "${(localIntensity * 100f).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = localIntensity,
+                        onValueChange = { localIntensity = it },
+                        onValueChangeFinished = { onUpdateAtmosphere(null, localIntensity, null) },
+                        valueRange = 0f..1.4f
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                Text("Своё фото на фон", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPickCustomBackground,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (hasCustomBackground) "Заменить фото" else "Выбрать фото")
+                    }
+                    if (hasCustomBackground) {
+                        OutlinedButton(onClick = onClearCustomBackground) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Убрать фон", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                if (hasCustomBackground) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Затемнение фона", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "${(localBgDim * 100f).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = localBgDim,
+                            onValueChange = { localBgDim = it },
+                            onValueChangeFinished = { onUpdateCustomBackground(localBgDim, null, null) },
+                            valueRange = 0f..0.90f
+                        )
+                    }
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Размытие фото", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "${localBgBlur.toInt()} dp",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = localBgBlur,
+                            onValueChange = { localBgBlur = it },
+                            onValueChangeFinished = { onUpdateCustomBackground(null, localBgBlur, null) },
+                            valueRange = 0f..28f
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Туман поверх фото", style = MaterialTheme.typography.labelMedium)
+                        Switch(
+                            checked = localBgFog,
+                            onCheckedChange = {
+                                localBgFog = it
+                                onUpdateCustomBackground(null, null, it)
+                            }
+                        )
+                    }
+                }
             }
         },
         dismissButton = {

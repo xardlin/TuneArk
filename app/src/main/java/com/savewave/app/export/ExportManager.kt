@@ -161,28 +161,13 @@ class ExportManager(
         }
     }
 
-    private fun resolveExportTarget(
+    internal fun resolveExportTarget(
         track: TrackItem,
         ext: String,
         safeFolder: String,
         template: ExportFolderTemplate,
         seenTargets: MutableSet<String>
-    ): Pair<String, String> {
-        val safeArtist = sanitizeSegment(track.artist).ifBlank { "Unknown" }
-        val safeTitle = sanitizeSegment(track.title).ifBlank { "Track" }
-        val (relSubPath, baseStem) = when (template) {
-            ExportFolderTemplate.BY_PLAYLIST -> "${Environment.DIRECTORY_MUSIC}/TuneArk/$safeFolder" to "$safeArtist - $safeTitle"
-            ExportFolderTemplate.BY_ARTIST -> "${Environment.DIRECTORY_MUSIC}/TuneArk/$safeArtist" to safeTitle
-            ExportFolderTemplate.FLAT -> "${Environment.DIRECTORY_MUSIC}/TuneArk" to "$safeArtist - $safeTitle"
-        }
-        var candidate = "$baseStem.$ext"
-        var index = 2
-        while (!seenTargets.add("$relSubPath/$candidate".lowercase())) {
-            candidate = "$baseStem ($index).$ext"
-            index++
-        }
-        return relSubPath to candidate
-    }
+    ): Pair<String, String> = Companion.resolveExportTarget(track, ext, safeFolder, template, seenTargets)
 
     private fun extractTrackExt(track: TrackItem, file: File?): String =
         track.localExt?.takeIf { it.isNotBlank() }
@@ -367,9 +352,45 @@ class ExportManager(
         }
     }
 
-    private fun sanitizeSegment(raw: String): String =
-        raw.replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-            .take(80)
+    internal fun sanitizeSegment(raw: String): String = Companion.sanitizeSegment(raw)
+
+    companion object {
+        private val INVALID_SEGMENT_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
+        private val WHITESPACE_RUN = Regex("""\s+""")
+
+        internal fun sanitizeSegment(raw: String): String {
+            val cleaned = raw.replace(INVALID_SEGMENT_CHARS, " ")
+                .replace(WHITESPACE_RUN, " ")
+                .trim()
+                .trim('.')
+                .trim()
+                .take(80)
+            return if (cleaned == "." || cleaned == "..") "" else cleaned
+        }
+
+        internal fun resolveExportTarget(
+            track: TrackItem,
+            ext: String,
+            safeFolder: String,
+            template: ExportFolderTemplate,
+            seenTargets: MutableSet<String>
+        ): Pair<String, String> {
+            val musicRoot = Environment.DIRECTORY_MUSIC ?: "Music"
+            val safeArtist = sanitizeSegment(track.artist).ifBlank { "Unknown" }
+            val safeTitle = sanitizeSegment(track.title).ifBlank { "Track" }
+            val cleanExt = sanitizeSegment(ext).ifBlank { "m4a" }
+            val (relSubPath, baseStem) = when (template) {
+                ExportFolderTemplate.BY_PLAYLIST -> "$musicRoot/TuneArk/$safeFolder" to "$safeArtist - $safeTitle"
+                ExportFolderTemplate.BY_ARTIST -> "$musicRoot/TuneArk/$safeArtist" to safeTitle
+                ExportFolderTemplate.FLAT -> "$musicRoot/TuneArk" to "$safeArtist - $safeTitle"
+            }
+            var candidate = "$baseStem.$cleanExt"
+            var index = 2
+            while (!seenTargets.add("$relSubPath/$candidate".lowercase())) {
+                candidate = "$baseStem ($index).$cleanExt"
+                index++
+            }
+            return relSubPath to candidate
+        }
+    }
 }

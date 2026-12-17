@@ -124,7 +124,7 @@ data class PlaylistEntry(
 data class WebDavConfig(
     val baseUrl: String = "https://webdav.yandex.ru",
     val username: String = "",
-    val remoteFolder: String = "SaveWave"
+    val remoteFolder: String = "TuneArk"
 )
 
 @Serializable
@@ -162,10 +162,29 @@ data class AppDatabaseState(
     val feedbackEvents: List<TrackFeedbackEvent> = emptyList(),
     val dailyMix: DailyMixState = DailyMixState(),
     val likedPlaylistId: String? = null,
-    val likedTrackKeys: Set<String> = emptySet()
+    val likedTrackKeys: Set<String> = emptySet(),
+    val fogSpeed: Float = 0.35f,
+    val fogIntensity: Float = 0.70f,
+    val subtleAnimations: Boolean = true,
+    val customBgPath: String? = null,
+    val customBgDim: Float = 0.45f,
+    val customBgBlurDp: Float = 0f,
+    val customBgFogOverlay: Boolean = true
 ) {
     val effectiveTheme: AppThemeId
         get() = themeId ?: if (amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA
+
+    val effectiveFogSpeed: Float
+        get() = if (fogSpeed.isFinite()) fogSpeed.coerceIn(0f, 1.5f) else 0.35f
+
+    val effectiveFogIntensity: Float
+        get() = if (fogIntensity.isFinite()) fogIntensity.coerceIn(0f, 1.4f) else 0.70f
+
+    val effectiveCustomBgDim: Float
+        get() = if (customBgDim.isFinite()) customBgDim.coerceIn(0f, 0.90f) else 0.45f
+
+    val effectiveCustomBgBlurDp: Float
+        get() = if (customBgBlurDp.isFinite()) customBgBlurDp.coerceIn(0f, 28f) else 0f
 }
 
 @Serializable
@@ -338,5 +357,11 @@ data class TuneArkBackupDto(
     val wifiOnlyDownloads: Boolean = false,
     val likedTrackKeys: Set<String> = emptySet(),
     val playlists: List<PlaylistEntry> = emptyList(),
-    val tracks: List<BackupTrackDto> = emptyList()
+    val tracks: List<BackupTrackDto> = emptyList(),
+    val fogSpeed: Float = 0.35f,
+    val fogIntensity: Float = 0.70f,
+    val subtleAnimations: Boolean = true,
+    val customBgDim: Float = 0.45f,
+    val customBgBlurDp: Float = 0f,
+    val customBgFogOverlay: Boolean = true
 )

@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.RemoteViews
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaButtonReceiver
 import com.savewave.app.MainActivity
 import com.savewave.app.R
@@ -113,6 +115,7 @@ class SaveWaveWidgetProvider : AppWidgetProvider() {
             return views
         }
 
+        @OptIn(UnstableApi::class)
         private fun mediaButtonPendingIntent(context: Context, requestCode: Int, keyCode: Int): PendingIntent {
             val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
                 component = ComponentName(context, MediaButtonReceiver::class.java)

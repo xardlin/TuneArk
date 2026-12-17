@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -69,7 +71,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -197,6 +198,9 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val localAudioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.scanLocalAudioLibrary(groupByFolders = pendingGroupByFoldersScan)
     }
+    val customBgPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.setCustomBackground(uri)
+    }
     val triggerScan: (Boolean) -> Unit = { byFolders ->
         pendingGroupByFoldersScan = byFolders
         if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
@@ -288,18 +292,24 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         )
     }
 
-    val fallbackArtTrack = remember(filteredTracks, db.dailyMix.items) {
-        val libWithArt = filteredTracks.firstOrNull { !it.localPath.isNullOrBlank() || !it.coverUrl.isNullOrBlank() }
-        val mixCover = db.dailyMix.items.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-        (libWithArt?.localPath to (libWithArt?.coverUrl ?: mixCover))
+    val fallbackArtTrack = remember(filteredTracks, db.dailyMix.items, db.customBgPath) {
+        if (!db.customBgPath.isNullOrBlank()) null to null
+        else {
+            val libWithArt = filteredTracks.firstOrNull { !it.localPath.isNullOrBlank() || !it.coverUrl.isNullOrBlank() }
+            val mixCover = db.dailyMix.items.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+            (libWithArt?.localPath to (libWithArt?.coverUrl ?: mixCover))
+        }
     }
-    val fallbackBitmap by produceState<Bitmap?>(initialValue = null, key1 = fallbackArtTrack) {
+    var fallbackBitmap by remember(fallbackArtTrack, db.customBgPath) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(fallbackArtTrack, db.customBgPath) {
         val (lp, cu) = fallbackArtTrack
-        value = if (!lp.isNullOrBlank() || !cu.isNullOrBlank()) {
+        fallbackBitmap = if (db.customBgPath.isNullOrBlank() && (!lp.isNullOrBlank() || !cu.isNullOrBlank())) {
             viewModel.loadArtworkBitmapForUi(lp, cu, maxPx = 256)
         } else null
     }
-    val backdropBitmap = activeCoverBitmap?.takeIf { !it.isRecycled } ?: fallbackBitmap?.takeIf { !it.isRecycled }
+    val backdropBitmap = if (db.customBgPath.isNullOrBlank()) {
+        activeCoverBitmap?.takeIf { !it.isRecycled } ?: fallbackBitmap?.takeIf { !it.isRecycled }
+    } else null
     val pal = LocalLiquidPalette.current
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -739,35 +749,45 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         }
 
         val selectionMode = selectedTrackIds.isNotEmpty()
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            items(filteredTracks, key = { it.id }) { track ->
-                val isLiked = remember(track.artist, track.title, db.likedTrackKeys) {
-                    val k = DailyMixEngine.trackKey(track.artist, track.title)
-                    k.isNotBlank() && k in db.likedTrackKeys
+        val listState = rememberLazyListState()
+        val isAlphabeticalSort = db.librarySort in setOf(LibrarySort.TITLE, LibrarySort.ARTIST, LibrarySort.ALBUM)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 12.dp, end = if (filteredTracks.size >= 15) 18.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                items(filteredTracks, key = { it.id }) { track ->
+                    val isLiked = remember(track.artist, track.title, db.likedTrackKeys) {
+                        val k = DailyMixEngine.trackKey(track.artist, track.title)
+                        k.isNotBlank() && k in db.likedTrackKeys
+                    }
+                    TrackRowCard(
+                        track = track,
+                        isSelected = track.id in selectedTrackIds,
+                        selectionMode = selectionMode,
+                        isLiked = isLiked,
+                        viewModel = viewModel,
+                        onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
+                        onToggleLike = { viewModel.toggleLikeTrack(track) },
+                        onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                        onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
+                        onEdit = { editingTrack = track },
+                        onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
+                        onDelete = {
+                            pendingDeleteIds = listOf(track.id)
+                            pendingDeleteLabel = "${track.artist} — ${track.title}"
+                        },
+                        onConfirm = { cand -> viewModel.confirmCandidate(track.id, cand) }
+                    )
                 }
-                TrackRowCard(
-                    track = track,
-                    isSelected = track.id in selectedTrackIds,
-                    selectionMode = selectionMode,
-                    isLiked = isLiked,
-                    viewModel = viewModel,
-                    onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
-                    onToggleLike = { viewModel.toggleLikeTrack(track) },
-                    onPlay = { viewModel.playTracks(filteredTracks, track.id) },
-                    onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
-                    onEdit = { editingTrack = track },
-                    onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
-                    onDelete = {
-                        pendingDeleteIds = listOf(track.id)
-                        pendingDeleteLabel = "${track.artist} — ${track.title}"
-                    },
-                    onConfirm = { cand -> viewModel.confirmCandidate(track.id, cand) }
-                )
             }
+            TrackListFastScroller(
+                listState = listState,
+                tracks = filteredTracks,
+                sort = db.librarySort
+            )
         }
         }
         }
@@ -778,7 +798,20 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         ThemePickerDialog(
             selectedTheme = db.effectiveTheme,
             customTheme = db.customTheme,
+            fogSpeed = db.effectiveFogSpeed,
+            fogIntensity = db.effectiveFogIntensity,
+            subtleAnimations = db.subtleAnimations,
+            hasCustomBackground = !db.customBgPath.isNullOrBlank(),
+            customBgDim = db.effectiveCustomBgDim,
+            customBgBlurDp = db.effectiveCustomBgBlurDp,
+            customBgFogOverlay = db.customBgFogOverlay,
             onSelect = { viewModel.updateTheme(it) },
+            onUpdateAtmosphere = { spd, intens, anim -> viewModel.updateAtmosphere(spd, intens, anim) },
+            onPickCustomBackground = {
+                customBgPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onClearCustomBackground = { viewModel.clearCustomBackground() },
+            onUpdateCustomBackground = { dim, blurDp, fog -> viewModel.updateCustomBackgroundParams(dim, blurDp, fog) },
             onOpenCustomEditor = {
                 showThemeDialog = false
                 showCustomThemeDialog = true
@@ -854,9 +887,9 @@ private fun TrackRowCard(
     var showRowMenu by remember { mutableStateOf(false) }
     val pal = LocalLiquidPalette.current
     val artSeed = remember(track.artist, track.title) { "${track.artist}|${track.title}" }
-    val coverBmp by produceState<Bitmap?>(initialValue = null, key1 = track.localPath, key2 = track.coverUrl) {
-        value = null
-        value = if (!track.localPath.isNullOrBlank() || !track.coverUrl.isNullOrBlank()) {
+    var coverBmp by remember(track.localPath, track.coverUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(track.localPath, track.coverUrl) {
+        coverBmp = if (!track.localPath.isNullOrBlank() || !track.coverUrl.isNullOrBlank()) {
             viewModel.loadArtworkBitmapForUi(track.localPath, track.coverUrl, maxPx = 160)
         } else null
     }

@@ -1,7 +1,11 @@
 package com.savewave.app.ui
 
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.foundation.Canvas
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,25 +38,51 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.savewave.app.media.CustomBackgroundStorage
 import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.CustomThemeBase
 import com.savewave.app.model.CustomThemeConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 
 @Immutable
 data class LiquidPalette(
@@ -318,7 +348,7 @@ object LiquidGlassPalettes {
                 onBackground = onBg,
                 onSurface = onSurf,
                 onSurfaceVariant = onSurfVar,
-                outline = Color(0x5CFFFFFF),
+                outline = Color(0x33FFFFFF),
                 error = Color(0xFFFF6B8B),
                 onError = Color(0xFF280510)
             )
@@ -395,7 +425,7 @@ object LiquidGlassPalettes {
             onBackground = Color(0xFFF6F8FF),
             onSurface = Color(0xFFF6F8FF),
             onSurfaceVariant = Color(0xFFC8D3E8),
-            outline = Color(0x5CFFFFFF),
+            outline = Color(0x33FFFFFF),
             error = Color(0xFFFF6B8B),
             onError = Color(0xFF280510)
         ),
@@ -418,6 +448,178 @@ object LiquidGlassPalettes {
 }
 
 val LocalLiquidPalette = compositionLocalOf { LiquidGlassPalettes.of(AppThemeId.AURORA) }
+val LocalLiquidPhase = staticCompositionLocalOf<State<Float>?> { null }
+val LocalSubtleAnimations = staticCompositionLocalOf { true }
+
+private const val LIVING_FOG_PERIOD_MS = 56_000L
+private const val LIVING_FOG_FRAME_STEP_NS = 32_000_000L
+private const val TWO_PI_F = (2.0 * PI).toFloat()
+
+private const val LIVING_FOG_AGSL = """
+uniform float2 uSize;
+uniform float  uPhase;
+uniform float  uAlphaScale;
+uniform float  uIsLight;
+uniform float  uAmoled;
+uniform float  uOverlayOnly;
+uniform float3 uBgTop;
+uniform float3 uBgMid;
+uniform float3 uBgBot;
+uniform float3 uGlow1;
+uniform float3 uGlow2;
+uniform float3 uGlow3;
+
+float2 hashGrad(float2 p) {
+    p = fract(p * float2(127.1, 311.7));
+    p += dot(p, p + float2(34.5, 12.3));
+    float a = fract(p.x * p.y) * 6.2831853;
+    return float2(cos(a), sin(a));
+}
+
+// 2D Simplex noise with isotropic radial quartic kernel -> no lattice ridges.
+float snoise2D(float2 v) {
+    const float K1 = 0.366025404;
+    const float K2 = 0.211324865;
+    float2 i = floor(v + dot(v, float2(K1)));
+    float2 x0 = v - i + dot(i, float2(K2));
+    float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    float2 x1 = x0 - i1 + float2(K2);
+    float2 x2 = x0 - 1.0 + float2(2.0 * K2);
+
+    float3 m = max(float3(0.5) - float3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), float3(0.0));
+    m = m * m;
+    m = m * m;
+
+    float3 g = float3(
+        dot(hashGrad(i), x0),
+        dot(hashGrad(i + i1), x1),
+        dot(hashGrad(i + float2(1.0)), x2)
+    );
+    return clamp(36.0 * dot(m, g) * 0.5 + 0.5, 0.0, 1.0);
+}
+
+float fbm4(float2 p) {
+    float2x2 rot = float2x2(0.7986355, -0.6018150, 0.6018150, 0.7986355);
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    float2 q = p;
+    for (int i = 0; i < 4; i++) {
+        sum += amp * snoise2D(q);
+        norm += amp;
+        q = rot * (q * 2.02) + float2(11.3, 7.7);
+        amp *= 0.5;
+    }
+    return sum / norm;
+}
+
+half4 main(float2 fragCoord) {
+    float2 safeSize = max(uSize, float2(1.0, 1.0));
+    float2 uv = fragCoord / safeSize;
+    float aspect = safeSize.x / safeSize.y;
+
+    float3 bg = (uv.y < 0.5)
+        ? mix(uBgTop, uBgMid, uv.y * 2.0)
+        : mix(uBgMid, uBgBot, (uv.y - 0.5) * 2.0);
+
+    float t = uPhase * 6.2831853;
+    float2 drift1 = float2(cos(t), sin(t)) * 0.20;
+    float2 drift2 = float2(cos(t + 2.094395), sin(t + 2.094395)) * 0.16;
+    float2 drift3 = float2(cos(t + 4.188790), sin(t + 4.188790)) * 0.12;
+
+    float2 p = float2(uv.x * aspect, uv.y) * 2.4;
+    float2 q = float2(
+        fbm4(p + drift1),
+        fbm4(p + float2(5.2, 1.3) - drift1)
+    );
+    // Moderate warp amplitudes (< 1.0) keep domain folding minimal for soft organic mist.
+    float2 r = float2(
+        fbm4(p + 0.90 * (q - 0.5) + float2(1.7, 6.1) + drift2),
+        fbm4(p + 0.90 * (q - 0.5) + float2(8.3, 2.8) - drift2)
+    );
+    float dens = fbm4(p + 0.62 * (r - 0.5) + drift3);
+
+    float mist = smoothstep(0.20, 0.86, dens);
+    float wisp = smoothstep(0.30, 0.92, 0.55 * r.x + 0.45 * dens);
+
+    float m1 = smoothstep(0.22, 0.80, q.x);
+    float m2 = smoothstep(0.24, 0.84, r.y);
+    float3 fogColor = mix(mix(uGlow1, uGlow2, m1), uGlow3, m2 * 0.65);
+
+    float2 vuv = (uv - 0.5) * float2(aspect, 1.0);
+    float vig = max(0.0, 1.0 - 0.28 * dot(vuv, vuv));
+
+    float alpha = clamp(uAlphaScale, 0.0, 1.8);
+    if (uOverlayOnly > 0.5) {
+        float hazeA = clamp((0.36 * mist + 0.16 * wisp) * alpha * vig, 0.0, 0.48);
+        float3 premulRgb = clamp(fogColor, float3(0.0), float3(1.0)) * hazeA;
+        return half4(half3(premulRgb), hazeA);
+    }
+
+    float3 finalRgb;
+    if (uIsLight > 0.5) {
+        float3 pearl = mix(fogColor, bg, 0.32);
+        float k = clamp((0.06 + 0.22 * mist + 0.08 * wisp) * alpha * 1.25, 0.0, 0.32);
+        finalRgb = mix(bg, pearl, k * vig);
+    } else if (uAmoled > 0.5) {
+        float3 haze = fogColor * (0.09 * mist + 0.04 * wisp) * alpha;
+        finalRgb = bg + haze * vig;
+    } else {
+        float3 fog = fogColor * (0.32 * mist + 0.14 * wisp) * alpha * vig;
+        finalRgb = bg + fog;
+    }
+
+    return half4(half3(clamp(finalRgb, float3(0.0), float3(1.0))), 1.0);
+}
+"""
+
+@Composable
+private fun rememberLiquidPhaseState(speed: Float): State<Float>? {
+    val inInspection = LocalInspectionMode.current
+    val owner = LocalLifecycleOwner.current
+    val phaseState = remember { mutableFloatStateOf(0.18f) }
+    var isStarted by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    val latestSpeed by rememberUpdatedState(if (speed.isFinite()) speed.coerceIn(0f, 1.5f) else 0.35f)
+
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isStarted = true
+                Lifecycle.Event.ON_STOP -> isStarted = false
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(owner, isStarted, inInspection) {
+        if (!isStarted || inInspection) return@LaunchedEffect
+        var lastTickNanos = 0L
+        while (true) {
+            val curSpeed = latestSpeed
+            if (curSpeed <= 0.01f || !ValueAnimator.areAnimatorsEnabled()) {
+                lastTickNanos = 0L
+                delay(220L)
+                continue
+            }
+            withFrameNanos { frameNanos ->
+                if (lastTickNanos == 0L) {
+                    lastTickNanos = frameNanos
+                    return@withFrameNanos
+                }
+                val dt = (frameNanos - lastTickNanos).coerceIn(0L, 100_000_000L)
+                if (dt >= LIVING_FOG_FRAME_STEP_NS) {
+                    lastTickNanos = frameNanos
+                    val periodNs = LIVING_FOG_PERIOD_MS * 1_000_000f
+                    val next = phaseState.floatValue + (dt.toFloat() * curSpeed) / periodNs
+                    phaseState.floatValue = next - kotlin.math.floor(next)
+                }
+            }
+        }
+    }
+    return if (inInspection) null else phaseState
+}
 
 fun liquidGlassColorScheme(amoled: Boolean): ColorScheme =
     LiquidGlassPalettes.of(if (amoled) AppThemeId.AMOLED else AppThemeId.AURORA).scheme
@@ -426,10 +628,23 @@ fun liquidGlassColorScheme(amoled: Boolean): ColorScheme =
 fun LiquidGlassTheme(
     themeId: AppThemeId,
     customTheme: CustomThemeConfig = CustomThemeConfig(),
+    fogSpeed: Float = 0.35f,
+    fogIntensity: Float = 0.70f,
+    subtleAnimations: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val palette = remember(themeId, customTheme) { LiquidGlassPalettes.of(themeId, customTheme) }
-    CompositionLocalProvider(LocalLiquidPalette provides palette) {
+    val palette = remember(themeId, customTheme, fogIntensity) {
+        val base = LiquidGlassPalettes.of(themeId, customTheme)
+        val cleanIntensity = if (fogIntensity.isFinite()) fogIntensity.coerceIn(0f, 1.4f) else 0.70f
+        base.copy(glowAlphaScale = base.glowAlphaScale * cleanIntensity)
+    }
+    val effectiveSpeed = if (subtleAnimations) fogSpeed else 0f
+    val liquidPhase = rememberLiquidPhaseState(speed = effectiveSpeed)
+    CompositionLocalProvider(
+        LocalLiquidPalette provides palette,
+        LocalLiquidPhase provides liquidPhase,
+        LocalSubtleAnimations provides (subtleAnimations && effectiveSpeed > 0.01f)
+    ) {
         MaterialTheme(
             colorScheme = palette.scheme,
             content = content
@@ -437,56 +652,175 @@ fun LiquidGlassTheme(
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun Modifier.livingFogShader(
+    pal: LiquidPalette,
+    effectiveScale: Float,
+    phaseState: State<Float>?,
+    overlayOnly: Boolean = false
+): Modifier {
+    val shader = remember { RuntimeShader(LIVING_FOG_AGSL) }
+    val brush = remember(shader) { ShaderBrush(shader) }
+    val top = pal.backdrop.first()
+    val mid = pal.backdrop[pal.backdrop.size / 2]
+    val bot = pal.backdrop.last()
+    val isLightFlag = if (pal.isLight) 1f else 0f
+    val isAmoledFlag = if (pal.id == AppThemeId.AMOLED) 1f else 0f
+    val overlayFlag = if (overlayOnly) 1f else 0f
+    return this.drawWithCache {
+        shader.setFloatUniform("uSize", size.width, size.height)
+        shader.setFloatUniform("uAlphaScale", effectiveScale)
+        shader.setFloatUniform("uIsLight", isLightFlag)
+        shader.setFloatUniform("uAmoled", isAmoledFlag)
+        shader.setFloatUniform("uOverlayOnly", overlayFlag)
+        shader.setFloatUniform("uBgTop", top.red, top.green, top.blue)
+        shader.setFloatUniform("uBgMid", mid.red, mid.green, mid.blue)
+        shader.setFloatUniform("uBgBot", bot.red, bot.green, bot.blue)
+        shader.setFloatUniform("uGlow1", pal.glow1.red, pal.glow1.green, pal.glow1.blue)
+        shader.setFloatUniform("uGlow2", pal.glow2.red, pal.glow2.green, pal.glow2.blue)
+        shader.setFloatUniform("uGlow3", pal.glow3.red, pal.glow3.green, pal.glow3.blue)
+        onDrawBehind {
+            shader.setFloatUniform("uPhase", phaseState?.value ?: 0f)
+            drawRect(brush = brush, size = size)
+        }
+    }
+}
+
+private fun Modifier.livingFogFallback(
+    pal: LiquidPalette,
+    effectiveScale: Float,
+    phaseState: State<Float>?
+): Modifier = drawWithCache {
+    val a1 = (0.18f * effectiveScale).coerceAtMost(0.28f)
+    val a2 = (0.15f * effectiveScale).coerceAtMost(0.24f)
+    val a3 = (0.11f * effectiveScale).coerceAtMost(0.18f)
+    val c1 = listOf(pal.glow1.copy(alpha = a1), pal.glow1.copy(alpha = a1 * 0.35f), Color.Transparent)
+    val c2 = listOf(pal.glow2.copy(alpha = a2), pal.glow2.copy(alpha = a2 * 0.35f), Color.Transparent)
+    val c3 = listOf(pal.glow3.copy(alpha = a3), pal.glow3.copy(alpha = a3 * 0.35f), Color.Transparent)
+    onDrawBehind {
+        val t = (phaseState?.value ?: 0f) * TWO_PI_F
+        val p1 = Offset(size.width * (0.20f + 0.04f * cos(t)), size.height * (0.22f + 0.04f * sin(t)))
+        val p2 = Offset(size.width * (0.80f + 0.04f * cos(t + TWO_PI_F / 3f)), size.height * (0.74f + 0.04f * sin(t + TWO_PI_F / 3f)))
+        val p3 = Offset(size.width * (0.68f + 0.04f * cos(t + TWO_PI_F * 2f / 3f)), size.height * (0.30f + 0.04f * sin(t + TWO_PI_F * 2f / 3f)))
+        val r1 = size.maxDimension * 0.95f
+        val r2 = size.maxDimension * 0.90f
+        val r3 = size.maxDimension * 0.78f
+        drawCircle(brush = Brush.radialGradient(c1, center = p1, radius = r1), radius = r1, center = p1)
+        drawCircle(brush = Brush.radialGradient(c2, center = p2, radius = r2), radius = r2, center = p2)
+        drawCircle(brush = Brush.radialGradient(c3, center = p3, radius = r3), radius = r3, center = p3)
+    }
+}
+
+/**
+ * Adds a soft radial iridescent breathing glow inside the draw pass (no diagonal lines).
+ * Use ONLY on backdrop-level, highlighted, or navigation surfaces (never on all list rows).
+ */
+@Composable
+fun Modifier.livingIridescentSheen(
+    strength: Float = 1f
+): Modifier {
+    if (!LocalSubtleAnimations.current || strength <= 0f) return this
+    val pal = LocalLiquidPalette.current
+    val phaseState = LocalLiquidPhase.current ?: return this
+    val baseAlpha = when {
+        pal.isLight -> 0.045f * strength
+        pal.id == AppThemeId.AMOLED -> 0.022f * strength
+        else -> 0.045f * strength * pal.glowAlphaScale.coerceIn(0.4f, 1.25f)
+    }
+    return this.drawWithCache {
+        val colors = listOf(
+            pal.glow1.copy(alpha = baseAlpha),
+            pal.glow2.copy(alpha = baseAlpha * 0.80f),
+            pal.glow3.copy(alpha = baseAlpha * 0.45f),
+            Color.Transparent
+        )
+        onDrawBehind {
+            val t = phaseState.value * TWO_PI_F
+            val cx = size.width * (0.5f + 0.14f * cos(t))
+            val cy = size.height * (0.5f + 0.12f * sin(t))
+            val radius = size.maxDimension * 0.82f
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = colors,
+                    center = Offset(cx, cy),
+                    radius = radius
+                ),
+                size = size
+            )
+        }
+    }
+}
+
 @Composable
 fun LiquidGlassBackdrop(
     amoled: Boolean = false,
+    customBgPath: String? = null,
+    customBgDim: Float = 0.45f,
+    customBgBlurDp: Float = 0f,
+    customBgFogOverlay: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val pal = LocalLiquidPalette.current
-    val bgBrush = if (amoled && pal.id == AppThemeId.AURORA) {
-        Brush.verticalGradient(LiquidGlassPalettes.of(AppThemeId.AMOLED).backdrop)
-    } else {
-        Brush.verticalGradient(pal.backdrop)
+    val rawPal = LocalLiquidPalette.current
+    val pal = remember(rawPal, amoled) {
+        if (amoled && rawPal.id == AppThemeId.AURORA) LiquidGlassPalettes.of(AppThemeId.AMOLED) else rawPal
     }
+    val phaseState = LocalLiquidPhase.current
+    val effectiveScale = if (pal.id == AppThemeId.AMOLED) pal.glowAlphaScale * 0.30f else pal.glowAlphaScale
+    val bgBrush = remember(pal) { Brush.verticalGradient(pal.backdrop) }
+    var customBitmap by remember(customBgPath) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(customBgPath) {
+        customBitmap = if (!customBgPath.isNullOrBlank()) {
+            withContext(Dispatchers.IO) { CustomBackgroundStorage.loadBitmap(customBgPath, maxEdgePx = 1440) }
+        } else null
+    }
+    val hasCustomPhoto = customBitmap != null && !customBitmap!!.isRecycled
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(bgBrush)
     ) {
-        val glowMod = if (!pal.isLight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.fillMaxSize().blur(40.dp)
+        if (hasCustomPhoto) {
+            val cleanBlur = customBgBlurDp.coerceIn(0f, 28f)
+            val cleanDim = customBgDim.coerceIn(0f, 0.90f)
+            val photoMod = when {
+                cleanBlur > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    Modifier.fillMaxSize().blur(cleanBlur.dp)
+                cleanBlur > 0.5f ->
+                    Modifier.fillMaxSize().alpha(0.84f)
+                else -> Modifier.fillMaxSize()
+            }
+            Image(
+                bitmap = customBitmap!!.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = photoMod
+            )
+            if (customBgFogOverlay) {
+                val overlayFogMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Modifier.fillMaxSize().livingFogShader(pal, (effectiveScale * 0.65f).coerceAtMost(0.85f), phaseState, overlayOnly = true)
+                } else {
+                    Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale * 0.55f, phaseState)
+                }
+                Box(modifier = overlayFogMod)
+            }
+            if (cleanDim > 0.01f) {
+                val scrimTop = (if (pal.isLight) Color.White else pal.backdrop.first()).copy(alpha = (cleanDim * 0.78f).coerceIn(0f, 0.90f))
+                val scrimBot = (if (pal.isLight) pal.backdrop.last() else Color.Black).copy(alpha = (cleanDim * 0.95f).coerceIn(0f, 0.92f))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(scrimTop, scrimBot)))
+                )
+            }
         } else {
-            Modifier.fillMaxSize()
-        }
-        val alphaScale = pal.glowAlphaScale
-        Canvas(modifier = glowMod) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(pal.glow1.copy(alpha = (0.34f * alphaScale).coerceAtMost(0.55f)), Color.Transparent),
-                    center = Offset(size.width * 0.14f, size.height * 0.12f),
-                    radius = size.minDimension * 0.72f
-                ),
-                radius = size.minDimension * 0.72f,
-                center = Offset(size.width * 0.14f, size.height * 0.12f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(pal.glow2.copy(alpha = (0.28f * alphaScale).coerceAtMost(0.50f)), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.70f),
-                    radius = size.minDimension * 0.66f
-                ),
-                radius = size.minDimension * 0.66f,
-                center = Offset(size.width * 0.88f, size.height * 0.70f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(pal.glow3.copy(alpha = (0.16f * alphaScale).coerceAtMost(0.32f)), Color.Transparent),
-                    center = Offset(size.width * 0.80f, size.height * 0.20f),
-                    radius = size.minDimension * 0.46f
-                ),
-                radius = size.minDimension * 0.46f,
-                center = Offset(size.width * 0.80f, size.height * 0.20f)
-            )
+            val fogModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Modifier.fillMaxSize().livingFogShader(pal, effectiveScale, phaseState, overlayOnly = false)
+            } else {
+                Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale, phaseState)
+            }
+            Box(modifier = fogModifier)
         }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
             content()
@@ -505,13 +839,21 @@ fun GlassCard(
 ) {
     val pal = LocalLiquidPalette.current
     val shape = RoundedCornerShape(cornerRadius)
-    val fill = Brush.verticalGradient(if (highlight) pal.cardHighlightFill else pal.cardFill)
-    val border = Brush.linearGradient(if (highlight) pal.cardHighlightBorder else pal.cardBorder)
+    val fill = remember(pal, highlight) {
+        Brush.verticalGradient(if (highlight) pal.cardHighlightFill else pal.cardFill)
+    }
     val base = modifier
         .clip(shape)
         .background(fill)
-        .border(width = if (highlight) 0.85.dp else 0.6.dp, brush = border, shape = shape)
-    val clickableMod = if (onClick != null) base.clickable(onClick = onClick) else base
+    val polished = if (highlight) {
+        val border = remember(pal) { Brush.linearGradient(pal.cardHighlightBorder) }
+        base
+            .border(width = 0.75.dp, brush = border, shape = shape)
+            .livingIridescentSheen(strength = 1f)
+    } else {
+        base
+    }
+    val clickableMod = if (onClick != null) polished.clickable(onClick = onClick) else polished
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier = clickableMod.padding(contentPadding),
