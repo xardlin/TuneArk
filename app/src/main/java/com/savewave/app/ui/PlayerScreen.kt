@@ -29,16 +29,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -90,12 +96,14 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     val coverBitmap by viewModel.coverBitmap.collectAsState()
     val lyricsState by viewModel.lyricsState.collectAsState()
     val eqState by viewModel.eqState.collectAsState()
+    val stopAfterCurrent by viewModel.stopAfterCurrent.collectAsState()
 
     var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
     var dragPosMs by remember { mutableStateOf<Float?>(null) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showEqDialog by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    var showCarMode by rememberSaveable { mutableStateOf(false) }
 
     val durationFloat = player.durationMs.coerceAtLeast(1L).toFloat()
     val displayPosMs = (dragPosMs?.toLong() ?: player.positionMs).coerceIn(0L, player.durationMs.coerceAtLeast(0L))
@@ -122,6 +130,12 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     label = { Text(text) }
                 )
             }
+            FilterChip(
+                selected = showCarMode,
+                onClick = { showCarMode = true },
+                leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text("Авто") }
+            )
         }
 
         Box(
@@ -136,6 +150,8 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     lyricsState = lyricsState,
                     positionMs = displayPosMs,
                     onSeekTo = { viewModel.seekTo(it) },
+                    onAdjustOffset = { delta -> viewModel.adjustLyricsOffset(player.currentTrackId, delta) },
+                    onResetOffset = { viewModel.resetLyricsOffset(player.currentTrackId) },
                     onRetry = { viewModel.refreshLyrics(player.currentTrackId) }
                 )
                 PlayerViewMode.QUEUE -> QueuePane(
@@ -247,13 +263,34 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                         modifier = Modifier.size(18.dp),
                         tint = if (player.sleepRemainingSec > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        if (player.sleepRemainingSec > 0L) "Сон ${formatMmSs(player.sleepRemainingSec * 1000L)}" else "Сон"
+                        if (player.sleepRemainingSec > 0L) formatMmSs(player.sleepRemainingSec * 1000L) else "Сон"
+                    )
+                }
+
+                IconButton(onClick = { viewModel.toggleStopAfterCurrent() }) {
+                    Icon(
+                        Icons.Default.StopCircle,
+                        contentDescription = "Стоп после трека",
+                        tint = if (stopAfterCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
+    }
+
+    if (showCarMode) {
+        CarModeDialog(
+            player = player,
+            stopAfterCurrent = stopAfterCurrent,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onPrev = { viewModel.skipPrev() },
+            onNext = { viewModel.skipNext() },
+            onSeekRelative = { viewModel.seekRelative(it) },
+            onToggleStopAfterCurrent = { viewModel.toggleStopAfterCurrent() },
+            onDismiss = { showCarMode = false }
+        )
     }
 
     if (showSleepDialog) {
@@ -359,6 +396,8 @@ private fun LyricsPane(
     lyricsState: LyricsUiState,
     positionMs: Long,
     onSeekTo: (Long) -> Unit,
+    onAdjustOffset: (Int) -> Unit,
+    onResetOffset: () -> Unit,
     onRetry: () -> Unit
 ) {
     when {
@@ -370,10 +409,11 @@ private fun LyricsPane(
         }
         lyricsState.syncedLines.isNotEmpty() -> {
             val lines = lyricsState.syncedLines
-            val activeIndex = remember(lines, positionMs) {
+            val adjustedPosMs = (positionMs + lyricsState.offsetMs).coerceAtLeast(0L)
+            val activeIndex = remember(lines, adjustedPosMs) {
                 var idx = -1
                 for (i in lines.indices) {
-                    if (lines[i].timeMs <= positionMs) idx = i else break
+                    if (lines[i].timeMs <= adjustedPosMs) idx = i else break
                 }
                 idx
             }
@@ -383,25 +423,42 @@ private fun LyricsPane(
                     listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(lines.size) { i ->
-                    val line = lines[i]
-                    val isActive = i == activeIndex
-                    Text(
-                        text = line.text,
-                        style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSeekTo(line.timeMs) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val secLabel = if (lyricsState.offsetMs == 0) "Синхр.: 0.0с" else String.format("Синхр.: %+.1fс", lyricsState.offsetMs / 1000f)
+                    Text(secLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { onAdjustOffset(-500) }) { Text("-0.5с") }
+                        if (lyricsState.offsetMs != 0) {
+                            TextButton(onClick = onResetOffset) { Text("Сброс") }
+                        }
+                        TextButton(onClick = { onAdjustOffset(500) }) { Text("+0.5с") }
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(lines.size) { i ->
+                        val line = lines[i]
+                        val isActive = i == activeIndex
+                        Text(
+                            text = line.text,
+                            style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSeekTo((line.timeMs - lyricsState.offsetMs).coerceAtLeast(0L)) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -617,4 +674,99 @@ private fun formatMmSs(ms: Long): String {
     val min = totalSec / 60L
     val sec = totalSec % 60L
     return "%d:%02d".format(min, sec)
+}
+
+@Composable
+private fun CarModeDialog(
+    player: PlayerUiState,
+    stopAfterCurrent: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeekRelative: (Long) -> Unit,
+    onToggleStopAfterCurrent: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF060911)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Режим авто", style = MaterialTheme.typography.titleMedium, color = Color(0xFF67E8F9))
+                    OutlinedButton(onClick = onDismiss) { Text("Закрыть") }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        player.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        player.artist,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color(0xFFB7C4DC),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledIconButton(onClick = onPrev, modifier = Modifier.size(72.dp)) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(40.dp))
+                    }
+                    FilledIconButton(onClick = onTogglePlayPause, modifier = Modifier.size(96.dp), shape = CircleShape) {
+                        Icon(
+                            if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Старт/Пауза",
+                            modifier = Modifier.size(54.dp)
+                        )
+                    }
+                    FilledIconButton(onClick = onNext, modifier = Modifier.size(72.dp)) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(40.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    OutlinedButton(onClick = { onSeekRelative(-15_000L) }, modifier = Modifier.height(54.dp)) {
+                        Icon(Icons.Default.Replay10, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("-15с", fontSize = 18.sp)
+                    }
+                    OutlinedButton(onClick = onToggleStopAfterCurrent, modifier = Modifier.height(54.dp)) {
+                        Icon(Icons.Default.StopCircle, contentDescription = null, tint = if (stopAfterCurrent) Color(0xFF67E8F9) else Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (stopAfterCurrent) "Стоп: ВКЛ" else "Стоп после")
+                    }
+                    OutlinedButton(onClick = { onSeekRelative(15_000L) }, modifier = Modifier.height(54.dp)) {
+                        Icon(Icons.Default.Forward10, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("+15с", fontSize = 18.sp)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -4,16 +4,21 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.DedupeResult
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.PlaybackSnapshot
 import com.savewave.app.model.PlaylistAuditSummary
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
+import com.savewave.app.model.SyncResult
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.model.WebDavConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -159,7 +164,12 @@ class TrackStore(private val context: Context) {
             val existingById = cur.tracks.associateBy { it.id }
             val mergedIncoming = incomingTracks.map { inc ->
                 val prev = existingById[inc.id]
-                if (prev != null && prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true) {
+                if (prev != null && prev.userEdited) {
+                    prev.copy(
+                        originalAvailable = inc.originalAvailable,
+                        directStreamUrl = inc.directStreamUrl ?: prev.directStreamUrl
+                    )
+                } else if (prev != null && prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true) {
                     prev.copy(
                         artist = inc.artist,
                         title = inc.title,
@@ -169,12 +179,84 @@ class TrackStore(private val context: Context) {
                         durationSec = if (inc.durationSec > 0) inc.durationSec else prev.durationSec,
                         originalAvailable = inc.originalAvailable
                     )
+                } else if (prev != null) {
+                    inc.copy(
+                        healedSource = prev.healedSource,
+                        healedUrl = prev.healedUrl,
+                        matchConfidence = prev.matchConfidence,
+                        lyricsOffsetMs = prev.lyricsOffsetMs,
+                        replayGainDb = prev.replayGainDb
+                    )
                 } else {
                     inc
                 }
             }
             val otherTracks = cur.tracks.filterNot { it.playlistId == playlist.id }
             persistLocked(cur.copy(playlists = updatedPlaylists, tracks = otherTracks + mergedIncoming), withBackup = true)
+        }
+    }
+
+    /** Incremental sync: appends newly added remote tracks, keeps existing tracks + local files + user edits untouched. */
+    fun syncPlaylistIncremental(playlist: PlaylistEntry, incomingTracks: List<TrackItem>): SyncResult {
+        return synchronized(lock) {
+            val cur = _state.value
+            val updatedPlaylists = cur.playlists.filterNot { it.id == playlist.id } + playlist.copy(
+                lastSyncedMs = System.currentTimeMillis()
+            )
+            val existingInPlaylist = cur.tracks.filter { it.playlistId == playlist.id }
+            val byId = existingInPlaylist.associateBy { it.id }
+            val byKey = existingInPlaylist.associateBy { trackMatchKey(it) }
+
+            var added = 0
+            var kept = 0
+            val updatedById = existingInPlaylist.associateBy { it.id }.toMutableMap()
+            val newOnes = mutableListOf<TrackItem>()
+
+            for (inc in incomingTracks) {
+                val prev = byId[inc.id] ?: byKey[trackMatchKey(inc)]
+                if (prev == null) {
+                    newOnes += inc
+                    added++
+                } else {
+                    kept++
+                    updatedById[prev.id] = mergePreservingLocal(prev, inc)
+                }
+            }
+            val orderedExisting = existingInPlaylist.map { updatedById[it.id] ?: it }
+            val otherTracks = cur.tracks.filterNot { it.playlistId == playlist.id }
+            persistLocked(
+                cur.copy(playlists = updatedPlaylists, tracks = otherTracks + orderedExisting + newOnes),
+                withBackup = true
+            )
+            SyncResult(added = added, kept = kept)
+        }
+    }
+
+    private fun mergePreservingLocal(prev: TrackItem, inc: TrackItem): TrackItem {
+        if (prev.userEdited) {
+            return prev.copy(
+                originalAvailable = inc.originalAvailable,
+                directStreamUrl = inc.directStreamUrl ?: prev.directStreamUrl,
+                ymTrackId = prev.ymTrackId ?: inc.ymTrackId
+            )
+        }
+        val hasLocal = prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true
+        return if (hasLocal) {
+            prev.copy(
+                albumName = prev.albumName ?: inc.albumName,
+                coverUrl = prev.coverUrl ?: inc.coverUrl,
+                ymTrackId = prev.ymTrackId ?: inc.ymTrackId,
+                durationSec = if (prev.durationSec > 0) prev.durationSec else inc.durationSec,
+                originalAvailable = inc.originalAvailable
+            )
+        } else {
+            prev.copy(
+                coverUrl = prev.coverUrl ?: inc.coverUrl,
+                albumName = prev.albumName ?: inc.albumName,
+                ymTrackId = prev.ymTrackId ?: inc.ymTrackId,
+                directStreamUrl = inc.directStreamUrl ?: prev.directStreamUrl,
+                originalAvailable = inc.originalAvailable
+            )
         }
     }
 
@@ -413,6 +495,280 @@ class TrackStore(private val context: Context) {
                 )
             )
         }
+    }
+
+    fun updateAudioDspSettings(
+        skipSilence: Boolean? = null,
+        crossfadeSec: Int? = null,
+        replayGainEnabled: Boolean? = null
+    ) {
+        synchronized(lock) {
+            val cur = _state.value
+            persistLocked(
+                cur.copy(
+                    skipSilence = skipSilence ?: cur.skipSilence,
+                    crossfadeSec = (crossfadeSec ?: cur.crossfadeSec).coerceIn(0, 8),
+                    replayGainEnabled = replayGainEnabled ?: cur.replayGainEnabled
+                )
+            )
+        }
+    }
+
+    fun updateBehaviorSettings(
+        autoResumeBluetooth: Boolean? = null,
+        wifiOnlyDownloads: Boolean? = null,
+        offlineOnly: Boolean? = null
+    ) {
+        synchronized(lock) {
+            val cur = _state.value
+            persistLocked(
+                cur.copy(
+                    autoResumeBluetooth = autoResumeBluetooth ?: cur.autoResumeBluetooth,
+                    wifiOnlyDownloads = wifiOnlyDownloads ?: cur.wifiOnlyDownloads,
+                    offlineOnly = offlineOnly ?: cur.offlineOnly
+                )
+            )
+        }
+    }
+
+    fun updateTrackMetadata(
+        trackId: String,
+        artist: String,
+        title: String,
+        albumName: String?,
+        coverUrl: String?,
+        customSourceUrl: String? = null
+    ): TrackItem? {
+        return synchronized(lock) {
+            val cur = _state.value
+            var updated: TrackItem? = null
+            val nextTracks = cur.tracks.map { t ->
+                if (t.id == trackId) {
+                    val u = t.copy(
+                        artist = artist.trim().ifBlank { t.artist },
+                        title = title.trim().ifBlank { t.title },
+                        albumName = albumName?.trim()?.ifBlank { null },
+                        coverUrl = coverUrl?.trim()?.ifBlank { null } ?: t.coverUrl,
+                        healedUrl = customSourceUrl?.trim()?.ifBlank { null } ?: t.healedUrl,
+                        healedSource = if (!customSourceUrl.isNullOrBlank()) "Вручную" else t.healedSource,
+                        userEdited = true
+                    )
+                    updated = u
+                    u
+                } else t
+            }
+            if (updated != null) persistLocked(cur.copy(tracks = nextTracks), withBackup = true)
+            updated
+        }
+    }
+
+    /** Deduplicates tracks inside [playlistId] (or across entire library if null), keeping best offline/available item. */
+    fun mergeDuplicates(playlistId: String? = null): DedupeResult {
+        val (pathsToDelete, result) = synchronized(lock) {
+            val cur = _state.value
+            val scopeTracks = if (playlistId == null) cur.tracks else cur.tracks.filter { it.playlistId == playlistId }
+            val otherTracks = if (playlistId == null) emptyList() else cur.tracks.filterNot { it.playlistId == playlistId }
+
+            val groups = mutableMapOf<String, MutableList<TrackItem>>()
+            for (t in scopeTracks) {
+                val baseKey = trackMatchKey(t)
+                if (baseKey.isBlank()) continue
+                val durBucket = if (t.durationSec > 0L) (t.durationSec / 3L).toString() else "u"
+                val key = if (playlistId == null) "$baseKey|$durBucket" else "${t.playlistId}|$baseKey|$durBucket"
+                groups.getOrPut(key) { mutableListOf() }.add(t)
+            }
+
+            val winnerIds = mutableSetOf<String>()
+            val remap = mutableMapOf<String, String>()
+            var groupsMerged = 0
+            for ((_, items) in groups) {
+                if (items.size <= 1) {
+                    winnerIds += items.first().id
+                    continue
+                }
+                groupsMerged++
+                val best = items.maxByOrNull { scoreTrackPriority(it) }!!
+                winnerIds += best.id
+                for (other in items) {
+                    if (other.id != best.id) remap[other.id] = best.id
+                }
+            }
+            if (remap.isEmpty()) return@synchronized emptyList<String>() to DedupeResult(0, 0)
+
+            val doomed = scopeTracks.filter { it.id in remap.keys }
+            val kept = scopeTracks.filter { it.id in winnerIds }
+            val nextQueue = cur.healQueueIds.map { remap[it] ?: it }.distinct().filter { id ->
+                kept.any { it.id == id } || otherTracks.any { it.id == id }
+            }
+            val nextPlayback = cur.playback.let { pb ->
+                val remapped = pb.currentTrackId?.let { remap[it] ?: it }
+                pb.copy(currentTrackId = remapped)
+            }
+            persistLocked(
+                cur.copy(tracks = otherTracks + kept, healQueueIds = nextQueue, playback = nextPlayback),
+                withBackup = true
+            )
+            val keptPaths = kept.mapNotNull { it.localPath }.toSet()
+            doomed.mapNotNull { it.localPath }.filter { it !in keptPaths } to DedupeResult(doomed.size, groupsMerged)
+        }
+        pathsToDelete.forEach { p -> runCatching { File(p).delete() } }
+        return result
+    }
+
+    /** Adopts scanned local audio files and also relinks missing tracks matching artist + title. */
+    fun adoptLocalTracks(localPlaylist: PlaylistEntry, scannedTracks: List<TrackItem>): SyncResult {
+        return synchronized(lock) {
+            val cur = _state.value
+            val byKeyScanned = scannedTracks.associateBy { trackMatchKey(it) }
+            var relinked = 0
+            val updatedExisting = cur.tracks.map { t ->
+                if (!t.isPlayableOffline) {
+                    val matched = byKeyScanned[trackMatchKey(t)]
+                    if (matched != null && !matched.localPath.isNullOrBlank()) {
+                        relinked++
+                        t.copy(
+                            localPath = matched.localPath,
+                            localExt = matched.localExt,
+                            status = TrackStatus.READY_OFFLINE,
+                            healedSource = "Локальный файл",
+                            durationSec = if (t.durationSec > 0) t.durationSec else matched.durationSec,
+                            replayGainDb = matched.replayGainDb ?: t.replayGainDb,
+                            lastError = null
+                        )
+                    } else t
+                } else t
+            }
+            val existingKeys = updatedExisting.map { trackMatchKey(it) }.toSet()
+            val newLocalOnly = scannedTracks.filter { trackMatchKey(it) !in existingKeys }
+            val hasPlaylist = cur.playlists.any { it.id == localPlaylist.id }
+            val nextPlaylists = if (newLocalOnly.isNotEmpty() || hasPlaylist) {
+                cur.playlists.filterNot { it.id == localPlaylist.id } + localPlaylist.copy(lastSyncedMs = System.currentTimeMillis())
+            } else cur.playlists
+            persistLocked(
+                cur.copy(playlists = nextPlaylists, tracks = updatedExisting + newLocalOnly),
+                withBackup = true
+            )
+            SyncResult(added = newLocalOnly.size, kept = relinked)
+        }
+    }
+
+    fun exportBackupJson(): String {
+        val cur = _state.value
+        val dto = TuneArkBackupDto(
+            qualityMode = cur.qualityMode,
+            exportTemplate = cur.exportTemplate,
+            amoledTheme = cur.amoledTheme,
+            skipSilence = cur.skipSilence,
+            crossfadeSec = cur.crossfadeSec,
+            replayGainEnabled = cur.replayGainEnabled,
+            autoResumeBluetooth = cur.autoResumeBluetooth,
+            wifiOnlyDownloads = cur.wifiOnlyDownloads,
+            playlists = cur.playlists,
+            tracks = cur.tracks.map { t ->
+                BackupTrackDto(
+                    id = t.id,
+                    playlistId = t.playlistId,
+                    artist = t.artist,
+                    title = t.title,
+                    albumName = t.albumName,
+                    ymTrackId = t.ymTrackId,
+                    durationSec = t.durationSec,
+                    sourcePlatform = t.sourcePlatform,
+                    originalAvailable = t.originalAvailable,
+                    coverUrl = t.coverUrl,
+                    healedSource = t.healedSource,
+                    healedUrl = t.healedUrl,
+                    matchConfidence = t.matchConfidence,
+                    lyricsOffsetMs = t.lyricsOffsetMs,
+                    replayGainDb = t.replayGainDb,
+                    userEdited = t.userEdited
+                )
+            }
+        )
+        return json.encodeToString(dto)
+    }
+
+    fun importBackupJson(rawJson: String): Result<SyncResult> = runCatching {
+        val dto = json.decodeFromString<TuneArkBackupDto>(rawJson)
+        val existingAudioFiles = audioDir.listFiles()?.filter { it.isFile }.orEmpty()
+        synchronized(lock) {
+            val cur = _state.value
+            val existingById = cur.tracks.associateBy { it.id }
+            val mergedPlaylists = (cur.playlists + dto.playlists).distinctBy { it.id }
+            var added = 0
+            var kept = 0
+            val incomingConverted = dto.tracks.mapNotNull { b ->
+                val prev = existingById[b.id]
+                if (prev != null) {
+                    kept++
+                    null
+                } else {
+                    added++
+                    val matchedFile = findMatchingAudioFile(existingAudioFiles, b.id)
+                    TrackItem(
+                        id = b.id,
+                        playlistId = b.playlistId,
+                        artist = b.artist,
+                        title = b.title,
+                        albumName = b.albumName,
+                        ymTrackId = b.ymTrackId,
+                        durationSec = b.durationSec,
+                        sourcePlatform = b.sourcePlatform,
+                        originalAvailable = b.originalAvailable,
+                        coverUrl = b.coverUrl,
+                        status = if (matchedFile != null) TrackStatus.READY_OFFLINE else if (b.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL,
+                        healedSource = b.healedSource,
+                        healedUrl = b.healedUrl,
+                        matchConfidence = b.matchConfidence,
+                        localPath = matchedFile?.absolutePath,
+                        localExt = matchedFile?.extension?.lowercase(),
+                        lyricsOffsetMs = b.lyricsOffsetMs,
+                        replayGainDb = b.replayGainDb,
+                        userEdited = b.userEdited
+                    )
+                }
+            }
+            val nextState = sanitizeMissingFiles(
+                cur.copy(
+                    playlists = mergedPlaylists,
+                    tracks = cur.tracks + incomingConverted,
+                    qualityMode = dto.qualityMode,
+                    exportTemplate = dto.exportTemplate,
+                    amoledTheme = dto.amoledTheme,
+                    skipSilence = dto.skipSilence,
+                    crossfadeSec = dto.crossfadeSec,
+                    replayGainEnabled = dto.replayGainEnabled,
+                    autoResumeBluetooth = dto.autoResumeBluetooth,
+                    wifiOnlyDownloads = dto.wifiOnlyDownloads
+                )
+            )
+            persistLocked(nextState, withBackup = true)
+            SyncResult(added = added, kept = kept)
+        }
+    }
+
+    private fun findMatchingAudioFile(files: List<File>, trackId: String): File? {
+        val cleanPrefix = trackId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").trim('_').take(48)
+        if (cleanPrefix.isBlank()) return null
+        return files.firstOrNull { f ->
+            f.nameWithoutExtension.startsWith("${cleanPrefix}_") || f.nameWithoutExtension == cleanPrefix
+        }
+    }
+
+    private fun trackMatchKey(t: TrackItem): String {
+        val title = TrackMatcher.normalize(t.title)
+        if (title.isBlank()) return ""
+        return "${TrackMatcher.normalize(t.artist)}|$title"
+    }
+
+    private fun scoreTrackPriority(t: TrackItem): Int {
+        var score = 0
+        if (t.isPlayableOffline && t.localPath?.let { File(it).isFile } == true) score += 1000
+        if (t.originalAvailable) score += 200
+        if (!t.healedUrl.isNullOrBlank()) score += 100
+        if (t.userEdited) score += 50
+        if (!t.coverUrl.isNullOrBlank()) score += 10
+        return score
     }
 
     fun updatePlayback(transform: (PlaybackSnapshot) -> PlaybackSnapshot) {

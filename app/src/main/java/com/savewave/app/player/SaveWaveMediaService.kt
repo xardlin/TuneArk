@@ -1,14 +1,26 @@
 package com.savewave.app.player
 
+import android.Manifest
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -52,12 +64,80 @@ class SaveWaveMediaService : MediaLibraryService() {
     private var widgetCoverJob: Job? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var sleepFadeMult: Float = 1.0f
+    private var crossfadeMult: Float = 1.0f
+    private var replayGainMult: Float = 1.0f
+    private var replayGainBoostMb: Int = 0
+    private var suppressZeroResetOnce: Boolean = false
+    private var btReceiverRegistered: Boolean = false
 
     private val sleepRunnable = Runnable {
         if (::player.isInitialized && player.isPlaying) {
             player.pause()
         }
+        sleepFadeMult = 1.0f
+        crossfadeMult = 1.0f
+        applyEffectiveVolume()
         _sleepDeadlineElapsedMs.value = 0L
+    }
+
+    private val volumeLoopRunnable = object : Runnable {
+        override fun run() {
+            if (!::player.isInitialized) return
+            val app = applicationContext as? SaveWaveApp ?: return
+            val deadline = _sleepDeadlineElapsedMs.value
+            val now = SystemClock.elapsedRealtime()
+            if (deadline > 0L) {
+                val remMs = deadline - now
+                sleepFadeMult = if (remMs in 1L..15_000L) (remMs / 15_000f).coerceIn(0.02f, 1.0f) else 1.0f
+            } else {
+                sleepFadeMult = 1.0f
+            }
+            val cfSec = app.trackStore.state.value.crossfadeSec
+            if (cfSec > 0 && player.isPlaying) {
+                val dur = player.duration
+                val pos = player.currentPosition
+                val windowMs = cfSec * 1000L
+                crossfadeMult = when {
+                    dur > windowMs * 2 && pos >= 0L && pos < 1200L ->
+                        (0.25f + 0.75f * (pos / 1200f)).coerceIn(0.25f, 1.0f)
+                    dur > windowMs * 2 && (dur - pos) in 1L..windowMs ->
+                        (0.20f + 0.80f * ((dur - pos).toFloat() / windowMs.toFloat())).coerceIn(0.20f, 1.0f)
+                    else -> 1.0f
+                }
+            } else {
+                crossfadeMult = 1.0f
+            }
+            applyEffectiveVolume()
+            if (deadline > 0L || (cfSec > 0 && player.isPlaying)) {
+                mainHandler.postDelayed(this, 200L)
+            }
+        }
+    }
+
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val app = applicationContext as? SaveWaveApp ?: return
+            if (!app.trackStore.state.value.autoResumeBluetooth) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+            ) return
+            val shouldStart = when (intent.action) {
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED ->
+                    intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED
+                BluetoothDevice.ACTION_ACL_CONNECTED -> true
+                else -> false
+            }
+            if (shouldStart && ::player.isInitialized && !player.isPlaying && player.mediaItemCount > 0) {
+                mainHandler.postDelayed({
+                    if (::player.isInitialized && !player.isPlaying && player.mediaItemCount > 0) {
+                        player.prepare()
+                        player.play()
+                    }
+                }, 400L)
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -80,7 +160,16 @@ class SaveWaveMediaService : MediaLibraryService() {
         player.shuffleModeEnabled = snap.shuffleEnabled
         player.repeatMode = if (snap.repeatAll) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         player.setPlaybackSpeed(snap.playbackSpeed.coerceIn(0.5f, 2.0f))
+        player.skipSilenceEnabled = store.state.value.skipSilence
         attachAudioEffects(player.audioSessionId)
+        val btFilter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, btReceiver, btFilter, ContextCompat.RECEIVER_EXPORTED)
+            btReceiverRegistered = true
+        }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -90,14 +179,30 @@ class SaveWaveMediaService : MediaLibraryService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 consecutiveErrors = 0
                 val tid = mediaItem?.mediaId
-                store.updatePlayback { it.copy(currentTrackId = tid, positionMs = 0L) }
+                updateReplayGainForTrack(app, tid)
+                if (_stopAfterCurrent.value && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    _stopAfterCurrent.value = false
+                    mainHandler.post { if (::player.isInitialized) player.pause() }
+                }
+                if (suppressZeroResetOnce) {
+                    suppressZeroResetOnce = false
+                } else {
+                    store.updatePlayback { it.copy(currentTrackId = tid, positionMs = 0L) }
+                }
                 pushWidgetUpdate(app)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     consecutiveErrors = 0
+                    sleepFadeMult = 1.0f
+                    applyEffectiveVolume()
+                    mainHandler.removeCallbacks(volumeLoopRunnable)
+                    mainHandler.post(volumeLoopRunnable)
                 } else {
+                    mainHandler.removeCallbacks(volumeLoopRunnable)
+                    crossfadeMult = 1.0f
+                    applyEffectiveVolume()
                     store.updatePlayback {
                         it.copy(
                             currentTrackId = player.currentMediaItem?.mediaId,
@@ -141,7 +246,13 @@ class SaveWaveMediaService : MediaLibraryService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(sleepRunnable)
+        mainHandler.removeCallbacks(volumeLoopRunnable)
         _sleepDeadlineElapsedMs.value = 0L
+        _stopAfterCurrent.value = false
+        if (btReceiverRegistered) {
+            runCatching { unregisterReceiver(btReceiver) }
+            btReceiverRegistered = false
+        }
         widgetCoverJob?.cancel()
         serviceScope.cancel()
         val app = applicationContext as? SaveWaveApp
@@ -157,9 +268,12 @@ class SaveWaveMediaService : MediaLibraryService() {
         librarySession = null
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
+        loudnessEnhancer = null
         if (::player.isInitialized) {
+            player.volume = 1.0f
             player.release()
         }
         super.onDestroy()
@@ -168,14 +282,19 @@ class SaveWaveMediaService : MediaLibraryService() {
     private fun attachAudioEffects(sessionId: Int) {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
+        loudnessEnhancer = null
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
 
         val eq = runCatching { Equalizer(0, sessionId) }.getOrNull()
         val bb = runCatching { BassBoost(0, sessionId) }.getOrNull()
+        val le = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         equalizer = eq
         bassBoost = bb
+        loudnessEnhancer = le
+        applyEffectiveVolume()
 
         if (eq != null) {
             val bands = eq.numberOfBands.toInt().coerceIn(0, 10)
@@ -237,15 +356,56 @@ class SaveWaveMediaService : MediaLibraryService() {
         }
     }
 
+    private fun updateReplayGainForTrack(app: SaveWaveApp, trackId: String?) {
+        val st = app.trackStore.state.value
+        if (!st.replayGainEnabled || trackId.isNullOrBlank()) {
+            replayGainMult = 1.0f
+            replayGainBoostMb = 0
+            applyEffectiveVolume()
+            return
+        }
+        val rgDb = st.tracks.firstOrNull { it.id == trackId }?.replayGainDb
+        if (rgDb == null) {
+            replayGainMult = 0.85f
+            replayGainBoostMb = 0
+        } else {
+            val adjDb = (rgDb - 3.0f).coerceIn(-12.0f, 5.0f)
+            if (adjDb >= 0f) {
+                replayGainMult = 1.0f
+                replayGainBoostMb = (adjDb * 100f).toInt().coerceIn(0, 500)
+            } else {
+                replayGainBoostMb = 0
+                replayGainMult = Math.pow(10.0, adjDb / 20.0).toFloat().coerceIn(0.20f, 1.0f)
+            }
+        }
+        applyEffectiveVolume()
+    }
+
+    private fun applyEffectiveVolume() {
+        if (!::player.isInitialized) return
+        val combined = (sleepFadeMult * crossfadeMult * replayGainMult).coerceIn(0.0f, 1.0f)
+        player.volume = combined
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.enabled = replayGainBoostMb > 0
+                if (replayGainBoostMb > 0) le.setTargetGain(replayGainBoostMb)
+            }
+        }
+    }
+
     private fun applySleepTimer(minutes: Int) {
         mainHandler.removeCallbacks(sleepRunnable)
+        sleepFadeMult = 1.0f
         if (minutes <= 0) {
             _sleepDeadlineElapsedMs.value = 0L
+            applyEffectiveVolume()
             return
         }
         val delayMs = minutes * 60_000L
         _sleepDeadlineElapsedMs.value = SystemClock.elapsedRealtime() + delayMs
         mainHandler.postDelayed(sleepRunnable, delayMs)
+        mainHandler.removeCallbacks(volumeLoopRunnable)
+        mainHandler.post(volumeLoopRunnable)
     }
 
     private fun pushWidgetUpdate(app: SaveWaveApp) {
@@ -290,6 +450,9 @@ class SaveWaveMediaService : MediaLibraryService() {
             val cmds = base.availableSessionCommands.buildUpon()
                 .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_SET_EQ, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_TOGGLE_STOP_AFTER_CURRENT, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_APPLY_DSP, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_RESTORE_LAST_POSITION, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -313,6 +476,22 @@ class SaveWaveMediaService : MediaLibraryService() {
                     val bass = args.getInt(EXTRA_EQ_BASS, 0)
                     val bands = args.getIntArray(EXTRA_EQ_BANDS)?.toList() ?: _eqState.value.bandLevelsMb
                     applyEqConfig(enabled, preset, bass, bands)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_TOGGLE_STOP_AFTER_CURRENT -> {
+                    val explicit = if (args.containsKey(EXTRA_STOP_AFTER_CURRENT)) args.getBoolean(EXTRA_STOP_AFTER_CURRENT) else !_stopAfterCurrent.value
+                    _stopAfterCurrent.value = explicit
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_APPLY_DSP -> {
+                    player.skipSilenceEnabled = app.trackStore.state.value.skipSilence
+                    updateReplayGainForTrack(app, player.currentMediaItem?.mediaId)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_RESTORE_LAST_POSITION -> {
+                    val posMs = args.getLong(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
+                    suppressZeroResetOnce = true
+                    if (posMs > 0L) player.seekTo(posMs)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -438,9 +617,17 @@ class SaveWaveMediaService : MediaLibraryService() {
         const val EXTRA_EQ_PRESET = "eq_preset"
         const val EXTRA_EQ_BASS = "eq_bass"
         const val EXTRA_EQ_BANDS = "eq_bands"
+        const val ACTION_TOGGLE_STOP_AFTER_CURRENT = "com.savewave.app.ACTION_STOP_AFTER_CURRENT"
+        const val EXTRA_STOP_AFTER_CURRENT = "stop_after_current"
+        const val ACTION_APPLY_DSP = "com.savewave.app.ACTION_APPLY_DSP"
+        const val ACTION_RESTORE_LAST_POSITION = "com.savewave.app.ACTION_RESTORE_LAST_POSITION"
+        const val EXTRA_POSITION_MS = "position_ms"
 
         private val _sleepDeadlineElapsedMs = MutableStateFlow(0L)
         val sleepDeadlineElapsedMs: StateFlow<Long> = _sleepDeadlineElapsedMs.asStateFlow()
+
+        private val _stopAfterCurrent = MutableStateFlow(false)
+        val stopAfterCurrent: StateFlow<Boolean> = _stopAfterCurrent.asStateFlow()
 
         private val _eqState = MutableStateFlow(EqUiState())
         val eqState: StateFlow<EqUiState> = _eqState.asStateFlow()

@@ -25,6 +25,7 @@ import com.savewave.app.healer.YoutubeFormatOption
 import com.savewave.app.healer.YoutubeMediaDownloader
 import com.savewave.app.healer.YoutubeMediaOptions
 import com.savewave.app.importer.LinkResolver
+import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.MultiPlatformImporter
 import com.savewave.app.importer.PlaylistParsers
 import com.savewave.app.importer.ResolvedLink
@@ -33,19 +34,14 @@ import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.media.LyricLine
-import com.savewave.app.model.AppDatabaseState
-import com.savewave.app.model.AudioQualityMode
-import com.savewave.app.model.ExportFolderTemplate
-import com.savewave.app.model.MatchCandidate
-import com.savewave.app.model.PlaylistEntry
-import com.savewave.app.model.ProxyConfig
-import com.savewave.app.model.ProxyMode
-import com.savewave.app.model.SourcePlatform
-import com.savewave.app.model.TrackFilter
-import com.savewave.app.model.TrackItem
-import com.savewave.app.model.TrackStatus
-import com.savewave.app.model.WebDavConfig
+import com.savewave.app.model.*
+import com.savewave.app.network.AppUpdater
+import com.savewave.app.network.DiagnosticsLog
+import com.savewave.app.network.NetworkDiagnostics
+import com.savewave.app.network.NetworkDiagnosticsReport
+import com.savewave.app.network.ReleaseUpdateInfo
 import com.savewave.app.player.SaveWaveMediaService
+import java.io.File
 import com.savewave.app.recognize.ShazamMatchResult
 import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.vpn.BuiltInVpnManager
@@ -78,6 +74,7 @@ data class LyricsUiState(
     val isLoading: Boolean = false,
     val syncedLines: List<LyricLine> = emptyList(),
     val plainText: String? = null,
+    val offsetMs: Int = 0,
     val error: String? = null
 )
 
@@ -130,6 +127,14 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val vpnState: StateFlow<VpnRuntimeState> = app.vpnManager.state
     val batchStatus: StateFlow<HealWorker.BatchDownloadStatus?> = HealWorker.batchStatus
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
+    val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
+    val diagnosticsLogs: StateFlow<List<String>> = DiagnosticsLog.logs
+
+    private val _diagnosticsReport = MutableStateFlow<NetworkDiagnosticsReport?>(null)
+    val diagnosticsReport: StateFlow<NetworkDiagnosticsReport?> = _diagnosticsReport.asStateFlow()
+
+    private val _updateInfo = MutableStateFlow<ReleaseUpdateInfo?>(null)
+    val updateInfo: StateFlow<ReleaseUpdateInfo?> = _updateInfo.asStateFlow()
 
     private val _activeTransfer = MutableStateFlow<ActiveTransferUi?>(null)
     val activeTransfer: StateFlow<ActiveTransferUi?> = _activeTransfer.asStateFlow()
@@ -211,6 +216,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                             syncPlayerUi()
                         }
                     })
+                    restoreSavedPlaybackIfEmpty(mc)
                     syncPlayerUi()
                 }
             },
@@ -313,6 +319,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                     isLoading = false,
                     syncedLines = synced,
                     plainText = lyrics?.plainLyrics,
+                    offsetMs = track?.lyricsOffsetMs ?: 0,
                     error = if (synced.isEmpty() && lyrics?.plainLyrics.isNullOrBlank()) "Текст не найден (нужен интернет при первом поиске)" else null
                 )
             }
@@ -392,14 +399,21 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             }
             _busyMessage.value = null
             res.onSuccess { (playlist, tracks) ->
-                store.upsertPlaylistAndTracks(playlist, tracks)
-                _selectedPlaylistId.value = playlist.id
-                val blocked = tracks.count { !it.originalAvailable }
-                val spotifyNote = if (link is ResolvedLink.Spotify && tracks.size >= 100) {
-                    " (Spotify embed отдаёт первые ~100 треков)"
-                } else ""
-                val blockedNote = if (blocked > 0) ", из них заблокировано на источнике: $blocked" else ""
-                _bannerMessage.value = "Импортировано ${tracks.size} треков («${playlist.name}»)$blockedNote$spotifyNote"
+                val alreadyExists = store.state.value.playlists.any { it.id == playlist.id }
+                if (alreadyExists) {
+                    val syncRes = store.syncPlaylistIncremental(playlist, tracks)
+                    _selectedPlaylistId.value = playlist.id
+                    _bannerMessage.value = "Обновлён «${playlist.name}»: новых +${syncRes.added}, сохранено ${syncRes.kept}"
+                } else {
+                    store.upsertPlaylistAndTracks(playlist, tracks)
+                    _selectedPlaylistId.value = playlist.id
+                    val blocked = tracks.count { !it.originalAvailable }
+                    val spotifyNote = if (link is ResolvedLink.Spotify && tracks.size >= 100) {
+                        " (Spotify embed отдаёт первые ~100 треков)"
+                    } else ""
+                    val blockedNote = if (blocked > 0) ", из них заблокировано на источнике: $blocked" else ""
+                    _bannerMessage.value = "Импортировано ${tracks.size} треков («${playlist.name}»)$blockedNote$spotifyNote"
+                }
             }.onFailure { err ->
                 _bannerMessage.value = "Ошибка импорта: ${err.message}"
             }
@@ -905,6 +919,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startHealAndDownload(playlistId: String?, includeAvailable: Boolean) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим перед загрузкой"
+            return
+        }
         HealWorker.enqueue(app, playlistId, includeAvailable = includeAvailable)
         _bannerMessage.value = if (includeAvailable) {
             "Запущено восстановление и оффлайн-загрузка всех треков в фоне"
@@ -1270,6 +1288,267 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 _bannerMessage.value = "Ошибка WebDAV: ${err.message}"
             }
+        }
+    }
+
+    private fun restoreSavedPlaybackIfEmpty(mc: MediaController) {
+        if (mc.mediaItemCount > 0) return
+        val state = store.state.value
+        val snap = state.playback
+        val targetId = snap.currentTrackId ?: return
+        val targetTrack = state.tracks.firstOrNull { it.id == targetId && it.isPlayableOffline } ?: return
+        val scopeTracks = state.tracks.filter { it.playlistId == targetTrack.playlistId && it.isPlayableOffline }
+        val items = scopeTracks.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
+        val idx = items.indexOfFirst { it.mediaId == targetId }
+        if (idx >= 0) {
+            val safePos = snap.positionMs.coerceAtLeast(0L)
+            val bundle = Bundle().apply { putLong(SaveWaveMediaService.EXTRA_POSITION_MS, safePos) }
+            mc.sendCustomCommand(SessionCommand(SaveWaveMediaService.ACTION_RESTORE_LAST_POSITION, Bundle.EMPTY), bundle)
+            mc.setMediaItems(items, idx, safePos)
+            mc.prepare()
+            queueDirty = true
+        }
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        val mc = controller ?: return
+        val target = (mc.currentPosition + deltaMs).coerceIn(0L, mc.duration.coerceAtLeast(0L))
+        mc.seekTo(target)
+        syncPlayerUi()
+    }
+
+    fun toggleStopAfterCurrent() {
+        val mc = controller ?: return
+        mc.sendCustomCommand(SessionCommand(SaveWaveMediaService.ACTION_TOGGLE_STOP_AFTER_CURRENT, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    fun adjustLyricsOffset(trackId: String?, deltaMs: Int) {
+        if (trackId.isNullOrBlank()) return
+        val cur = _lyricsState.value
+        val next = ((cur.offsetMs + deltaMs).coerceIn(-30_000, 30_000))
+        _lyricsState.value = cur.copy(offsetMs = next)
+        store.updateTrackIfPresent(trackId) { it.copy(lyricsOffsetMs = next) }
+    }
+
+    fun resetLyricsOffset(trackId: String?) {
+        if (trackId.isNullOrBlank()) return
+        _lyricsState.value = _lyricsState.value.copy(offsetMs = 0)
+        store.updateTrackIfPresent(trackId) { it.copy(lyricsOffsetMs = 0) }
+    }
+
+    fun updateAudioDsp(skipSilence: Boolean? = null, crossfadeSec: Int? = null, replayGainEnabled: Boolean? = null) {
+        store.updateAudioDspSettings(skipSilence, crossfadeSec, replayGainEnabled)
+        controller?.sendCustomCommand(SessionCommand(SaveWaveMediaService.ACTION_APPLY_DSP, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
+    fun updateBehavior(autoResumeBluetooth: Boolean? = null, wifiOnlyDownloads: Boolean? = null, offlineOnly: Boolean? = null) {
+        store.updateBehaviorSettings(autoResumeBluetooth, wifiOnlyDownloads, offlineOnly)
+    }
+
+    fun syncPlaylistByUrl(playlistId: String) {
+        val pl = store.state.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        if (pl.id == LocalAudioImporter.LOCAL_PLAYLIST_ID || pl.sourcePlatform == SourcePlatform.LOCAL_FILE) {
+            scanLocalAudioLibrary()
+            return
+        }
+        if (pl.sourceUrl.isBlank()) {
+            _bannerMessage.value = "У этого плейлиста нет ссылки источника для обновления"
+            return
+        }
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим для синхронизации"
+            return
+        }
+        importAnyLink(pl.sourceUrl)
+    }
+
+    fun dedupeLibrary(playlistId: String?) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { store.mergeDuplicates(playlistId) }
+            queueDirty = true
+            syncPlayerUi()
+            _bannerMessage.value = if (res.removedCount > 0) {
+                "Удалено дублей: ${res.removedCount} (объединено групп: ${res.mergedGroups})"
+            } else {
+                "Дубликаты не найдены"
+            }
+        }
+    }
+
+    fun scanLocalAudioLibrary() {
+        viewModelScope.launch {
+            _busyMessage.value = "Сканируем аудио на устройстве…"
+            val scanRes = LocalAudioImporter.scanAndAdoptMediaStore(app, store.audioDir)
+            _busyMessage.value = null
+            scanRes.onSuccess { (pl, tracks) ->
+                val adoptRes = withContext(Dispatchers.IO) { store.adoptLocalTracks(pl, tracks) }
+                _selectedPlaylistId.value = pl.id
+                _bannerMessage.value = "Локальные треки: новых ${adoptRes.added}, привязано к плейлистам ${adoptRes.kept}"
+            }.onFailure { err ->
+                _bannerMessage.value = "Ошибка сканирования: ${err.message}"
+            }
+        }
+    }
+
+    fun cancelSingleDownload(trackId: String) {
+        val cancelled = HealWorker.cancelTrack(trackId)
+        store.updateTrackIfPresent(trackId) { cur ->
+            if (cur.status == TrackStatus.HEALING) {
+                cur.copy(
+                    status = if (cur.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL,
+                    lastError = "Остановлено"
+                )
+            } else cur
+        }
+        if (cancelled) _bannerMessage.value = "Загрузка трека остановлена"
+    }
+
+    fun editTrackMetadataAndRetag(
+        trackId: String,
+        artist: String,
+        title: String,
+        albumName: String?,
+        coverUrl: String?,
+        customSourceUrl: String?,
+        redownload: Boolean
+    ) {
+        viewModelScope.launch {
+            val cleanCustomUrl = customSourceUrl?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanCustomUrl != null && !AudioHealer.isSafePublicHttpsUrl(cleanCustomUrl, vkHostsOnly = false)) {
+                _bannerMessage.value = "Укажите безопасную HTTPS-ссылку (YouTube / SoundCloud / прямой поток)"
+                return@launch
+            }
+            val mc = controller
+            if (mc != null && mc.currentMediaItem?.mediaId == trackId && mc.isPlaying) {
+                mc.pause()
+            }
+            val updated = withContext(Dispatchers.IO) {
+                store.updateTrackMetadata(trackId, artist, title, albumName, coverUrl, cleanCustomUrl)
+            } ?: return@launch
+
+            if (!redownload && !updated.localPath.isNullOrBlank()) {
+                val f = File(updated.localPath)
+                if (f.isFile) {
+                    val albumFallback = store.state.value.playlists.firstOrNull { it.id == updated.playlistId }?.name
+                    withContext(Dispatchers.IO) {
+                        AudioTagWriter.writeTagsAndArtIfSupported(app, f, updated.localExt ?: f.extension, updated, albumFallback, app.artworkLyricsRepo)
+                    }
+                }
+            }
+            if (redownload) {
+                if (!app.isNetworkAllowed()) {
+                    _bannerMessage.value = "Отключите оффлайн-режим для загрузки"
+                    return@launch
+                }
+                withContext(Dispatchers.IO) {
+                    store.updateTrackIfPresent(trackId) { cur ->
+                        cur.copy(
+                            status = TrackStatus.BLOCKED_NEEDS_HEAL,
+                            healedUrl = cleanCustomUrl ?: cur.healedUrl,
+                            localPath = null,
+                            localExt = null,
+                            lastError = null
+                        )
+                    }
+                }
+                HealWorker.enqueueSingleTrack(app, trackId)
+                _bannerMessage.value = "Обновлено и поставлено в перекачивание"
+            } else {
+                _bannerMessage.value = "Метаданные и теги обновлены"
+            }
+        }
+    }
+
+    fun buildBackupJson(): String = store.exportBackupJson()
+
+    fun restoreBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { store.importBackupJson(rawJson) }
+            res.onSuccess { s ->
+                _selectedPlaylistId.value = store.state.value.playlists.firstOrNull()?.id
+                _bannerMessage.value = "Восстановлено из бэкапа: новых треков ${s.added}, уже в базе ${s.kept}"
+            }.onFailure { err ->
+                _bannerMessage.value = "Ошибка чтения бэкапа: ${err.message}"
+            }
+        }
+    }
+
+    fun uploadBackupToWebDav() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим"
+            return
+        }
+        viewModelScope.launch {
+            val state = store.state.value
+            val pass = store.getWebDavPassword()
+            _busyMessage.value = "Отправляем бэкап библиотеки в WebDAV…"
+            val jsonText = withContext(Dispatchers.IO) { store.exportBackupJson() }
+            val res = exporter.uploadBackupJsonToWebDav(jsonText, state.webDav, pass)
+            _busyMessage.value = null
+            res.onSuccess { path -> _bannerMessage.value = "Бэкап сохранён: $path" }
+                .onFailure { err -> _bannerMessage.value = "Ошибка WebDAV бэкапа: ${err.message}" }
+        }
+    }
+
+    fun restoreBackupFromWebDav() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим"
+            return
+        }
+        viewModelScope.launch {
+            val state = store.state.value
+            val pass = store.getWebDavPassword()
+            _busyMessage.value = "Загружаем бэкап из WebDAV…"
+            val res = exporter.downloadBackupJsonFromWebDav(state.webDav, pass)
+            _busyMessage.value = null
+            res.onSuccess { restoreBackupJson(it) }
+                .onFailure { err -> _bannerMessage.value = "Ошибка восстановления WebDAV: ${err.message}" }
+        }
+    }
+
+    fun runNetworkDiagnostics() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Включён оффлайн-режим — диагностика сети отключена"
+            return
+        }
+        viewModelScope.launch {
+            _busyMessage.value = "Проверяем сеть и доступность площадок…"
+            _diagnosticsReport.value = NetworkDiagnostics.runDiagnostics(app.httpClient)
+            _busyMessage.value = null
+        }
+    }
+
+    fun clearDiagnosticsLogs() = DiagnosticsLog.clear()
+
+    fun checkAppUpdate() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим для проверки обновлений"
+            return
+        }
+        viewModelScope.launch {
+            _busyMessage.value = "Проверяем релизы TuneArk на GitHub…"
+            val res = AppUpdater.checkLatestRelease(app.httpClient)
+            _busyMessage.value = null
+            res.onSuccess { info ->
+                _updateInfo.value = info
+                _bannerMessage.value = if (info.isNewer) "Доступно обновление v${info.version}" else "У вас актуальная версия"
+            }.onFailure { err ->
+                _bannerMessage.value = "Не удалось проверить обновления: ${err.message}"
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) {
+        val info = _updateInfo.value ?: return
+        val apkUrl = info.apkUrl ?: return
+        if (!app.isNetworkAllowed()) return
+        viewModelScope.launch {
+            HealWorker.cancelAll(app)
+            _busyMessage.value = "Скачиваем APK v${info.version}…"
+            val res = AppUpdater.downloadAndVerifyApk(app, app.httpClient, apkUrl, info.expectedSha256)
+            _busyMessage.value = null
+            res.onSuccess(onApkReady)
+                .onFailure { err -> _bannerMessage.value = "Ошибка обновления: ${err.message}" }
         }
     }
 

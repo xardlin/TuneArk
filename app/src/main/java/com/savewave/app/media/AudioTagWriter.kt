@@ -56,6 +56,33 @@ object AudioTagWriter {
         }
     }
 
+    fun readEmbeddedLyrics(audioFile: File): String? {
+        if (!audioFile.isFile) return null
+        return runCatching {
+            val tag = AudioFileIO.read(audioFile).tag ?: return null
+            val list = tag.getAll(FieldKey.LYRICS)
+            list.firstOrNull { !it.isNullOrBlank() && it.contains('[') }
+                ?: list.firstOrNull { !it.isNullOrBlank() }
+                ?: tag.getFirst(FieldKey.LYRICS)?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    fun readReplayGainDb(audioFile: File): Float? {
+        if (!audioFile.isFile) return null
+        return runCatching {
+            val tag = AudioFileIO.read(audioFile).tag ?: return null
+            val keys = listOf("REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain", "R128_TRACK_GAIN")
+            for (k in keys) {
+                val raw = runCatching { tag.getFirst(k) }.getOrNull()?.trim() ?: continue
+                if (raw.isBlank()) continue
+                val num = raw.replace("dB", "", ignoreCase = true).trim().toFloatOrNull() ?: continue
+                val db = if (k == "R128_TRACK_GAIN") (num / 256f) else num
+                return db.coerceIn(-18f, 12f)
+            }
+            null
+        }.getOrNull()
+    }
+
     private fun bitmapToJpegBytes(bmp: Bitmap): ByteArray? {
         if (bmp.isRecycled) return null
         return ByteArrayOutputStream().use { baos ->

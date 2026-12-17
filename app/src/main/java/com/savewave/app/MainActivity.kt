@@ -111,9 +111,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractSharedUrl(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
+        if (intent == null) return null
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
+            val host = uri.host?.lowercase().orEmpty()
+            val allowed = setOf(
+                "vk.com", "m.vk.com", "music.yandex.ru", "music.yandex.com",
+                "open.spotify.com", "spotify.link", "soundcloud.com", "m.soundcloud.com",
+                "deezer.com", "www.deezer.com", "music.apple.com",
+                "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"
+            )
+            return if (host in allowed) uri.toString() else null
+        }
+        if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-        return Regex("""https?://\S+""").find(text)?.value?.trimEnd('.', ',', ';', ')', ']') ?: text.trim()
+        return Regex("""https://\S+""").find(text)?.value?.trimEnd('.', ',', ';', ')', ']') ?: text.trim()
     }
 }
 

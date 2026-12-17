@@ -1,5 +1,7 @@
 package com.savewave.app.healer
 
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.MatchCandidate
 import com.savewave.app.model.TrackItem
@@ -441,6 +443,14 @@ class AudioHealer(private val client: OkHttpClient) {
             readTimeoutSec = if (vkHostsOnly) 25L else 12L,
             callTimeoutSec = if (vkHostsOnly) 90L else 35L
         )
+        pruneStaleParts(destDir)
+        val safeId = safeTrackFileId(trackId)
+        val canonicalRoot = destDir.canonicalFile
+        val resumeMetaFile = File(canonicalRoot, "$safeId.resume.meta")
+        val resumeFile = File(canonicalRoot, "$safeId.resume.part")
+        val prevMeta = readResumeMeta(resumeMetaFile)
+        val canTryResume = resumeFile.isFile && resumeFile.length() >= 4096L && prevMeta != null && prevMeta.totalBytes > resumeFile.length()
+        val resumeOffset = if (canTryResume) resumeFile.length() else 0L
 
         var currentUrl = initialUrl
         for (hop in 0..MAX_REDIRECTS) {
@@ -454,6 +464,11 @@ class AudioHealer(private val client: OkHttpClient) {
                     "User-Agent",
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
                 )
+                .apply {
+                    if (resumeOffset > 0L) {
+                        header("Range", "bytes=$resumeOffset-")
+                    }
+                }
                 .build()
 
             var nextRedirect: String? = null
@@ -482,24 +497,44 @@ class AudioHealer(private val client: OkHttpClient) {
                             error("Ответ сервера не является аудио ($contentType)")
                         }
                         val body = resp.body ?: error("Пустой ответ при загрузке")
-                        val expectedLen = body.contentLength()
-                        if (expectedLen > MAX_AUDIO_BYTES) error("Файл слишком большой ($expectedLen байт)")
+                        val cr = parseContentRange(resp.header("Content-Range"))
+                        val respEtag = resp.header("ETag").orEmpty().trim()
+                        val valid206 = resp.code == 206 && resumeOffset > 0L && prevMeta != null &&
+                            cr != null && cr.start == resumeOffset && cr.total == prevMeta.totalBytes &&
+                            (prevMeta.etag.isBlank() || respEtag.isBlank() || prevMeta.etag == respEtag)
 
-                        BufferedInputStream(body.byteStream(), 16 * 1024).use { buffered ->
-                            buffered.mark(64)
-                            val head = ByteArray(32)
-                            val headRead = buffered.read(head)
-                            buffered.reset()
-                            if (headRead <= 0) error("Пустой поток аудио")
-                            val headText = String(head, 0, headRead, Charsets.UTF_8).trimStart().lowercase()
-                            if (headText.startsWith("#extm3u") || headText.startsWith("<!doc") ||
-                                headText.startsWith("<html") || headText.startsWith("<?xml") ||
-                                headText.startsWith("{")
-                            ) {
-                                error("Поток оказался плейлистом/текстом вместо аудио")
+                        if (valid206 && prevMeta != null) {
+                            val totalExpected = prevMeta.totalBytes
+                            val fileOut = appendStreamToResumeFile(body.byteStream(), resumeFile, resumeMetaFile, canonicalRoot, safeId, prevMeta.ext, totalExpected, minBytes, ctx)
+                            downloaded = fileOut to prevMeta.ext
+                        } else {
+                            if (resumeFile.exists()) runCatching { resumeFile.delete() }
+                            if (resumeMetaFile.exists()) runCatching { resumeMetaFile.delete() }
+                            val expectedLen = body.contentLength()
+                            if (expectedLen > MAX_AUDIO_BYTES) error("Файл слишком большой ($expectedLen байт)")
+                            val supportsRange = resp.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true && expectedLen > 4096L
+                            BufferedInputStream(body.byteStream(), 16 * 1024).use { buffered ->
+                                buffered.mark(64)
+                                val head = ByteArray(32)
+                                val headRead = buffered.read(head)
+                                buffered.reset()
+                                if (headRead <= 0) error("Пустой поток аудио")
+                                val headText = String(head, 0, headRead, Charsets.UTF_8).trimStart().lowercase()
+                                if (headText.startsWith("#extm3u") || headText.startsWith("<!doc") ||
+                                    headText.startsWith("<html") || headText.startsWith("<?xml") ||
+                                    headText.startsWith("{")
+                                ) {
+                                    error("Поток оказался плейлистом/текстом вместо аудио")
+                                }
+                                val ext = forcedExt ?: inferAudioExtension(head, headRead, contentType, currentUrl)
+                                if (supportsRange) {
+                                    writeResumeMeta(resumeMetaFile, ResumeMeta(expectedLen, ext, respEtag))
+                                    val fileOut = writeResumableStreamToFile(buffered, resumeFile, resumeMetaFile, canonicalRoot, safeId, ext, expectedLen, minBytes, ctx)
+                                    downloaded = fileOut to ext
+                                } else {
+                                    downloaded = writeStreamToFile(buffered, destDir, trackId, ext, expectedLen, minBytes, ctx) to ext
+                                }
                             }
-                            val ext = forcedExt ?: inferAudioExtension(head, headRead, contentType, currentUrl)
-                            downloaded = writeStreamToFile(buffered, destDir, trackId, ext, expectedLen, minBytes, ctx) to ext
                         }
                     }
                 } finally {
@@ -693,6 +728,102 @@ class AudioHealer(private val client: OkHttpClient) {
         }
     }
 
+    private data class ResumeMeta(val totalBytes: Long, val ext: String, val etag: String)
+    data class ContentRangeInfo(val start: Long, val end: Long, val total: Long)
+
+    private fun readResumeMeta(metaFile: File): ResumeMeta? {
+        if (!metaFile.isFile) return null
+        val parts = runCatching { metaFile.readText(Charsets.UTF_8).split('|', limit = 3) }.getOrNull() ?: return null
+        val total = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        val ext = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+        val etag = parts.getOrNull(2).orEmpty()
+        return if (total > 0L) ResumeMeta(total, ext, etag) else null
+    }
+
+    private fun writeResumeMeta(metaFile: File, meta: ResumeMeta) {
+        runCatching { metaFile.writeText("${meta.totalBytes}|${meta.ext}|${meta.etag}", Charsets.UTF_8) }
+    }
+
+    private fun pruneStaleParts(destDir: File) {
+        val cutoffMs = System.currentTimeMillis() - 3L * 24L * 3600L * 1000L
+        runCatching {
+            destDir.listFiles()?.forEach { f ->
+                if (f.isFile && (f.name.endsWith(".part") || f.name.endsWith(".meta")) && f.lastModified() < cutoffMs) {
+                    f.delete()
+                }
+            }
+        }
+    }
+
+    private fun writeResumableStreamToFile(
+        input: InputStream,
+        resumeFile: File,
+        metaFile: File,
+        canonicalRoot: File,
+        safeId: String,
+        ext: String,
+        expectedTotal: Long,
+        minBytes: Long,
+        ctx: CoroutineContext
+    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = false, ctx = ctx)
+
+    private fun appendStreamToResumeFile(
+        input: InputStream,
+        resumeFile: File,
+        metaFile: File,
+        canonicalRoot: File,
+        safeId: String,
+        ext: String,
+        expectedTotal: Long,
+        minBytes: Long,
+        ctx: CoroutineContext
+    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = true, ctx = ctx)
+
+    private fun streamIntoResumeFile(
+        input: InputStream,
+        resumeFile: File,
+        metaFile: File,
+        canonicalRoot: File,
+        safeId: String,
+        ext: String,
+        expectedTotal: Long,
+        minBytes: Long,
+        append: Boolean,
+        ctx: CoroutineContext
+    ): File {
+        val finalFile = File(canonicalRoot, "$safeId.$ext")
+        require(finalFile.canonicalPath.startsWith(canonicalRoot.canonicalPath + File.separator)) { "Некорректный путь сохранения" }
+        FileOutputStream(resumeFile, append).use { output ->
+            val buf = ByteArray(16 * 1024)
+            var total = if (append) resumeFile.length() else 0L
+            while (true) {
+                if (!ctx.isActive) throw CancellationException("Download cancelled")
+                val read = input.read(buf)
+                if (read < 0) break
+                if (read > 0) {
+                    total += read
+                    if (total > MAX_AUDIO_BYTES) {
+                        runCatching { resumeFile.delete(); metaFile.delete() }
+                        error("Превышен лимит размера аудио")
+                    }
+                    output.write(buf, 0, read)
+                }
+            }
+            output.fd.sync()
+        }
+        val actualLen = resumeFile.length()
+        if (actualLen < minBytes || (expectedTotal > 0L && actualLen < expectedTotal)) {
+            error("Неполная загрузка ($actualLen из $expectedTotal байт)")
+        }
+        runCatching {
+            Files.move(resumeFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }.getOrElse {
+            Files.move(resumeFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        runCatching { metaFile.delete() }
+        return finalFile
+    }
+
     private fun safeTrackFileId(rawId: String): String {
         val cleaned = rawId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_")
             .trim('_')
@@ -727,6 +858,40 @@ class AudioHealer(private val client: OkHttpClient) {
     companion object {
         private const val MAX_REDIRECTS = 5
         private val EXT_X_MAP_URI_RE = Regex("""URI="([^"]+)"""")
+        private val CONTENT_RANGE_RE = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
+
+        fun parseContentRange(header: String?): ContentRangeInfo? {
+            if (header.isNullOrBlank()) return null
+            val m = CONTENT_RANGE_RE.find(header.trim()) ?: return null
+            val start = m.groupValues[1].toLongOrNull() ?: return null
+            val end = m.groupValues[2].toLongOrNull() ?: return null
+            val total = m.groupValues[3].toLongOrNull() ?: return null
+            if (start < 0L || end < start || total <= end) return null
+            return ContentRangeInfo(start, end, total)
+        }
+
+        fun verifyAudioIntegrity(file: File, minBytes: Long = 4096L): Result<Unit> = runCatching {
+            require(file.isFile && file.length() >= minBytes) { "Повреждённый или пустой файл" }
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                require(extractor.trackCount > 0) { "В файле нет аудиодорожек" }
+                var foundAudio = false
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/", ignoreCase = true)) {
+                        val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else -1L
+                        if (durUs in 1L..999_999L) error("Слишком короткая дорожка (<1с)")
+                        foundAudio = true
+                        break
+                    }
+                }
+                require(foundAudio) { "Формат файла не распознан как аудио" }
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }
 
         fun resolveRelativeUrl(baseUrl: String, target: String): String? {
             val trimmed = target.trim()

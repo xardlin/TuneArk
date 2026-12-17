@@ -11,12 +11,18 @@ import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.model.TuneArkBackupDto
+import com.savewave.app.network.AppUpdater
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.vpn.BuiltInVpnManager
 import com.savewave.app.vpn.XrayConfigSanitizer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -473,5 +479,34 @@ class SaveWaveCoreTest {
             """{"name":"Мне нравится","tracks":[{"id":987654,"title":"Track A","artist":"Artist B"}]}"""
         )
         assertEquals("987654", ymTracks.single().ymTrackId)
+    }
+
+    @Test
+    fun `content range parser updater version compare and backup secret isolation hold`() {
+        val valid = AudioHealer.parseContentRange("bytes 1024-2047/4096")
+        assertEquals(1024L, valid?.start)
+        assertEquals(4096L, valid?.total)
+        assertNull(AudioHealer.parseContentRange("bytes */4096"))
+        assertNull(AudioHealer.parseContentRange("bytes 500-200/1000"))
+
+        assertTrue(AppUpdater.isVersionNewer("0.2.0", "0.1.0"))
+        assertTrue(AppUpdater.isVersionNewer("0.1.10", "0.1.2"))
+        assertFalse(AppUpdater.isVersionNewer("0.1.0", "0.1.0"))
+
+        DiagnosticsLog.clear()
+        DiagnosticsLog.record("TEST", "https://api.example/x?oauth_token=secret123&ok=1")
+        val logged = DiagnosticsLog.logs.value.firstOrNull().orEmpty()
+        assertFalse(logged.contains("secret123"))
+        assertTrue(logged.contains("oauth_token=***"))
+
+        val dto = TuneArkBackupDto(
+            playlists = listOf(PlaylistEntry("p1", "Test", SourcePlatform.VK)),
+            tracks = listOf(BackupTrackDto("t1", "p1", "Artist", "Title", sourcePlatform = SourcePlatform.VK, lyricsOffsetMs = -500))
+        )
+        val raw = Json.encodeToString(dto)
+        assertFalse(raw.contains("subscriptionUrl"))
+        assertFalse(raw.contains("password"))
+        assertFalse(raw.contains("cookie"))
+        assertTrue(raw.contains("\"lyricsOffsetMs\":-500"))
     }
 }

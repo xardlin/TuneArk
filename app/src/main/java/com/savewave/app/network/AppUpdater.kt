@@ -1,0 +1,227 @@
+package com.savewave.app.network
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.FileProvider
+import com.savewave.app.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+data class ReleaseUpdateInfo(
+    val version: String,
+    val isNewer: Boolean,
+    val releaseNotes: String,
+    val apkUrl: String?,
+    val expectedSha256: String?
+)
+
+object AppUpdater {
+    private val json = Json { ignoreUnknownKeys = true }
+    private const val LATEST_URL = "https://api.github.com/repos/xardlin/TuneArk/releases/latest"
+    private val ALLOWED_HOSTS = setOf("api.github.com", "github.com")
+
+    private fun isAllowedGitHubUrl(raw: String): Boolean {
+        val url = raw.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.port != 443) return false
+        val host = url.host.lowercase()
+        return host in ALLOWED_HOSTS || host.endsWith(".githubusercontent.com")
+    }
+
+    suspend fun checkLatestRelease(client: OkHttpClient): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val checkClient = client.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(15, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .build()
+            val req = Request.Builder()
+                .url(LATEST_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "TuneArk/${BuildConfig.VERSION_NAME}")
+                .build()
+            checkClient.newCall(req).execute().use { resp ->
+                if (resp.code == 404) {
+                    return@runCatching ReleaseUpdateInfo(
+                        version = BuildConfig.VERSION_NAME,
+                        isNewer = false,
+                        releaseNotes = "На GitHub ещё нет опубликованных релизов",
+                        apkUrl = null,
+                        expectedSha256 = null
+                    )
+                }
+                if (!resp.isSuccessful) error("GitHub HTTP ${resp.code}")
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty().trim()
+                val bodyText = obj["body"]?.jsonPrimitive?.content.orEmpty().trim()
+                val assets = obj["assets"]?.jsonArray.orEmpty()
+                var apkUrl: String? = null
+                var sha256: String? = null
+                for (el in assets) {
+                    val a = runCatching { el.jsonObject }.getOrNull() ?: continue
+                    val name = a["name"]?.jsonPrimitive?.content.orEmpty()
+                    val dlUrl = a["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
+                    if (name.endsWith(".apk", ignoreCase = true) && isAllowedGitHubUrl(dlUrl)) {
+                        apkUrl = dlUrl
+                        val rawDigest = a["digest"]?.jsonPrimitive?.content.orEmpty()
+                        if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+                            sha256 = rawDigest.substring(7).lowercase().trim()
+                        }
+                        break
+                    }
+                }
+                val cleanTag = tag.removePrefix("v").removePrefix("V")
+                val newer = cleanTag.isNotBlank() && isVersionNewer(cleanTag, BuildConfig.VERSION_NAME)
+                ReleaseUpdateInfo(
+                    version = cleanTag.ifBlank { tag },
+                    isNewer = newer && apkUrl != null,
+                    releaseNotes = bodyText,
+                    apkUrl = apkUrl,
+                    expectedSha256 = sha256
+                )
+            }
+        }
+    }
+
+    suspend fun downloadAndVerifyApk(
+        context: Context,
+        client: OkHttpClient,
+        apkUrl: String,
+        expectedSha256: String?
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            if (!isAllowedGitHubUrl(apkUrl)) return@withContext Result.failure(SecurityException("Недопустимый хост обновления"))
+            val dlClient = client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(180, TimeUnit.SECONDS)
+                .build()
+
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val outFile = File.createTempFile("tuneark-", ".apk", updatesDir)
+
+            var current = apkUrl
+            var downloaded = false
+            var keepFile = false
+            try {
+                for (hop in 0..5) {
+                    if (!isAllowedGitHubUrl(current)) {
+                        return@withContext Result.failure(SecurityException("Небезопасный редирект обновления"))
+                    }
+                    val req = Request.Builder()
+                        .url(current)
+                        .header("User-Agent", "TuneArk/${BuildConfig.VERSION_NAME}")
+                        .build()
+                    dlClient.newCall(req).execute().use { resp ->
+                        if (resp.code in 300..399) {
+                            val loc = resp.header("Location") ?: error("Пустой редирект")
+                            current = resp.request.url.resolve(loc)?.toString() ?: error("Неверный URL редиректа")
+                            return@use
+                        }
+                        if (!resp.isSuccessful) error("Ошибка загрузки APK: HTTP ${resp.code}")
+                        val body = resp.body ?: error("Пустой ответ")
+                        val contentLen = body.contentLength()
+                        if (contentLen > 250L * 1024L * 1024L) error("Файл обновления слишком большой")
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var written = 0L
+                        FileOutputStream(outFile).use { fos ->
+                            body.byteStream().use { inp ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val r = inp.read(buf)
+                                    if (r < 0) break
+                                    written += r
+                                    if (written > 250L * 1024L * 1024L) {
+                                        error("Превышен допустимый размер APK")
+                                    }
+                                    digest.update(buf, 0, r)
+                                    fos.write(buf, 0, r)
+                                }
+                            }
+                        }
+                        if (!expectedSha256.isNullOrBlank()) {
+                            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                                return@withContext Result.failure(SecurityException("Несовпадение SHA-256 контрольной суммы APK"))
+                            }
+                        }
+                        if (!verifySameAppSignature(context, outFile)) {
+                            return@withContext Result.failure(SecurityException("Подпись APK не совпадает с установленным приложением"))
+                        }
+                        downloaded = true
+                    }
+                    if (downloaded) break
+                }
+                if (!downloaded || !outFile.isFile || outFile.length() < 100_000L) {
+                    return@withContext Result.failure(IllegalStateException("Не удалось скачать корректный APK"))
+                }
+                keepFile = true
+                return@withContext Result.success(outFile)
+            } finally {
+                if (!keepFile && outFile.exists()) {
+                    runCatching { outFile.delete() }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            DiagnosticsLog.record("UPDATER", t.message ?: "update error")
+            Result.failure(t)
+        }
+    }
+
+    fun buildInstallIntent(context: Context, apkFile: File): Intent {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifySameAppSignature(context: Context, apkFile: File): Boolean {
+        val pm = context.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+            val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                ?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
+            installed.isNotEmpty() && installed == archive
+        } else {
+            val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                .signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+            val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+                ?.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
+            installed.isNotEmpty() && installed == archive
+        }
+    }
+
+    fun isVersionNewer(candidate: String, current: String): Boolean {
+        val cParts = candidate.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+        val curParts = current.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+        val maxLen = maxOf(cParts.size, curParts.size)
+        for (i in 0 until maxLen) {
+            val a = cParts.getOrElse(i) { 0 }
+            val b = curParts.getOrElse(i) { 0 }
+            if (a != b) return a > b
+        }
+        return false
+    }
+}

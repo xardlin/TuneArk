@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.WebDavConfig
@@ -16,6 +17,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 
 class ExportManager(
@@ -64,6 +66,7 @@ class ExportManager(
                         values.clear()
                         values.put(MediaStore.Audio.Media.IS_PENDING, 0)
                         context.contentResolver.update(uri, values, null, null)
+                        writeLrcSidecarLegacyOrDocuments(src, fileName)
                         exported++
                     } catch (_: Exception) {
                         runCatching { context.contentResolver.delete(uri, null, null) }
@@ -86,6 +89,7 @@ class ExportManager(
                     }
                     src.copyTo(destFile, overwrite = true)
                     MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), arrayOf(mime), null)
+                    writeLrcSidecarLegacyOrDocuments(src, fileName, legacyDir = destDir)
                     exported++
                 }
             }
@@ -220,6 +224,75 @@ class ExportManager(
                 }
             }
             uploaded
+        }
+    }
+
+    suspend fun uploadBackupJsonToWebDav(
+        backupJson: String,
+        config: WebDavConfig,
+        password: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = config.baseUrl.trim().trimEnd('/')
+            require(base.startsWith("https://")) { "WebDAV должен использовать HTTPS." }
+            require(config.username.isNotBlank() && password.isNotBlank()) { "Укажите логин и пароль WebDAV." }
+            val authHeader = Credentials.basic(config.username.trim(), password)
+            val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
+            ensureMkcol("$base/$rootSeg", authHeader)
+            val remotePath = "$rootSeg/tuneark_backup.json"
+            val req = Request.Builder()
+                .url("$base/$remotePath")
+                .header("Authorization", authHeader)
+                .put(backupJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 201 && resp.code != 204) {
+                    error("Ошибка WebDAV HTTP ${resp.code}")
+                }
+            }
+            remotePath
+        }
+    }
+
+    suspend fun downloadBackupJsonFromWebDav(
+        config: WebDavConfig,
+        password: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = config.baseUrl.trim().trimEnd('/')
+            require(base.startsWith("https://")) { "WebDAV должен использовать HTTPS." }
+            require(config.username.isNotBlank() && password.isNotBlank()) { "Укажите логин и пароль WebDAV." }
+            val authHeader = Credentials.basic(config.username.trim(), password)
+            val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
+            val req = Request.Builder()
+                .url("$base/$rootSeg/tuneark_backup.json")
+                .header("Authorization", authHeader)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Бэкап не найден на WebDAV (HTTP ${resp.code})")
+                resp.body?.string()?.takeIf { it.isNotBlank() } ?: error("Пустой файл бэкапа")
+            }
+        }
+    }
+
+    private fun writeLrcSidecarLegacyOrDocuments(srcAudio: File, audioFileName: String, legacyDir: File? = null) {
+        val lrc = AudioTagWriter.readEmbeddedLyrics(srcAudio)
+            ?.takeIf { it.contains('[') && it.contains(':') }
+            ?: return
+        val lrcName = audioFileName.substringBeforeLast('.') + ".lrc"
+        if (legacyDir != null) {
+            runCatching { File(legacyDir, lrcName).writeText(lrc, Charsets.UTF_8) }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, lrcName)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TuneArk/Lyrics")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return@runCatching
+                context.contentResolver.openOutputStream(uri)?.use { it.write(lrc.toByteArray(Charsets.UTF_8)) }
+            }
         }
     }
 

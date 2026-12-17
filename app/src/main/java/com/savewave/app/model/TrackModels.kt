@@ -13,6 +13,7 @@ enum class SourcePlatform {
     DEEZER,
     APPLE_MUSIC,
     BANDCAMP,
+    LOCAL_FILE,
     M3U,
     MANUAL
 }
@@ -98,7 +99,10 @@ data class TrackItem(
     val localPath: String? = null,
     val localExt: String? = null,
     val cloudUploadedPath: String? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val lyricsOffsetMs: Int = 0,
+    val replayGainDb: Float? = null,
+    val userEdited: Boolean = false
 ) {
     val isPlayableOffline: Boolean
         get() = status == TrackStatus.READY_OFFLINE && !localPath.isNullOrBlank()
@@ -142,7 +146,13 @@ data class AppDatabaseState(
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
     val amoledTheme: Boolean = false,
     val proxy: ProxyConfig = ProxyConfig(),
-    val vpnAutoDefaultMigrated: Boolean = false
+    val vpnAutoDefaultMigrated: Boolean = false,
+    val skipSilence: Boolean = false,
+    val crossfadeSec: Int = 0,
+    val replayGainEnabled: Boolean = true,
+    val autoResumeBluetooth: Boolean = false,
+    val wifiOnlyDownloads: Boolean = false,
+    val offlineOnly: Boolean = false
 )
 
 enum class TrackFilter(val label: String) {
@@ -161,4 +171,50 @@ data class PlaylistAuditSummary(
     val readyOffline: Int,
     val needsConfirmation: Int,
     val unresolved: Int
+)
+
+data class SyncResult(
+    val added: Int,
+    val kept: Int
+)
+
+data class DedupeResult(
+    val removedCount: Int,
+    val mergedGroups: Int
+)
+
+@Serializable
+data class BackupTrackDto(
+    val id: String,
+    val playlistId: String,
+    val artist: String,
+    val title: String,
+    val albumName: String? = null,
+    val ymTrackId: String? = null,
+    val durationSec: Long = 0L,
+    val sourcePlatform: SourcePlatform,
+    val originalAvailable: Boolean = true,
+    val coverUrl: String? = null,
+    val healedSource: String? = null,
+    val healedUrl: String? = null,
+    val matchConfidence: Double = 0.0,
+    val lyricsOffsetMs: Int = 0,
+    val replayGainDb: Float? = null,
+    val userEdited: Boolean = false
+)
+
+@Serializable
+data class TuneArkBackupDto(
+    val schemaVersion: Int = 1,
+    val exportedAtMs: Long = System.currentTimeMillis(),
+    val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
+    val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
+    val amoledTheme: Boolean = false,
+    val skipSilence: Boolean = false,
+    val crossfadeSec: Int = 0,
+    val replayGainEnabled: Boolean = true,
+    val autoResumeBluetooth: Boolean = false,
+    val wifiOnlyDownloads: Boolean = false,
+    val playlists: List<PlaylistEntry> = emptyList(),
+    val tracks: List<BackupTrackDto> = emptyList()
 )

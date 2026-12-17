@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
@@ -24,12 +26,18 @@ import com.savewave.app.model.ProxyMode
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.vpn.BuiltInVpnManager
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,8 +47,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 class HealWorker(
     appContext: Context,
@@ -49,11 +55,20 @@ class HealWorker(
 
     override suspend fun doWork(): Result {
         val playlistId = inputData.getString(KEY_PLAYLIST_ID)
+        val singleTrackId = inputData.getString(KEY_SINGLE_TRACK_ID)
         val includeAvailable = inputData.getBoolean(KEY_INCLUDE_AVAILABLE, true)
         val retryUnresolved = inputData.getBoolean(KEY_RETRY_UNRESOLVED, false)
         val useQueue = inputData.getBoolean(KEY_USE_QUEUE, false)
         val app = applicationContext as SaveWaveApp
         val store = app.trackStore
+        if (!app.isNetworkAllowed()) {
+            DiagnosticsLog.record("HEAL", "Пропущено: включён оффлайн-режим")
+            return Result.success()
+        }
+        if (store.state.value.wifiOnlyDownloads && isMeteredConnection(applicationContext)) {
+            DiagnosticsLog.record("HEAL", "Приостановлено: включён режим только по Wi-Fi")
+            return Result.success()
+        }
         val healer = AudioHealer(app.httpClient)
         val ymImporter = YandexMusicImporter(app.httpClient)
         val qualityMode = store.state.value.qualityMode
@@ -63,7 +78,9 @@ class HealWorker(
         ensureChannel()
         runCatching { setForeground(createForegroundInfo("Подготовка загрузки…")) }
 
-        val targets: List<TrackItem> = if (useQueue) {
+        val targets: List<TrackItem> = if (!singleTrackId.isNullOrBlank()) {
+            store.state.value.tracks.filter { it.id == singleTrackId }
+        } else if (useQueue) {
             val queuedIds = store.consumeHealQueue(MAX_BATCH_SIZE).toSet()
             if (queuedIds.isEmpty()) emptyList()
             else store.state.value.tracks.filter { t ->
@@ -106,7 +123,7 @@ class HealWorker(
                 }
 
                 val jobs = targets.map { track ->
-                    async {
+                    val job = async {
                         val hasDirect = (!track.directStreamUrl.isNullOrBlank() &&
                             (AudioHealer.isAllowedVkStreamUrl(track.directStreamUrl) || track.sourcePlatform == SourcePlatform.BANDCAMP)) ||
                             (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && !track.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank()))
@@ -119,9 +136,21 @@ class HealWorker(
                             doneCount.incrementAndGet()
                         }
                     }
+                    activeTrackJobs[track.id] = job
+                    track.id to job
                 }
-                jobs.awaitAll()
-                ticker.cancel()
+                try {
+                    jobs.forEach { (_, j) ->
+                        try {
+                            j.await()
+                        } catch (_: CancellationException) {
+                            if (isStopped) throw CancellationException("Worker cancelled")
+                        }
+                    }
+                } finally {
+                    jobs.forEach { (id, j) -> activeTrackJobs.remove(id, j) }
+                    ticker.cancel()
+                }
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -130,7 +159,7 @@ class HealWorker(
             store.flushNow(withBackup = true)
         }
 
-        if (!isStopped) {
+        if (!isStopped && singleTrackId.isNullOrBlank()) {
             if (useQueue) {
                 if (store.remainingHealQueueCount() > 0) {
                     enqueueQueue(applicationContext, playlistId, append = true)
@@ -163,19 +192,31 @@ class HealWorker(
         confidence: Double,
         alternatives: List<MatchCandidate> = track.pendingCandidates
     ): Boolean {
+        val integrity = AudioHealer.verifyAudioIntegrity(file)
+        if (integrity.isFailure) {
+            val reason = integrity.exceptionOrNull()?.message ?: "Повреждённый аудиофайл"
+            DiagnosticsLog.record("VERIFY", "${track.artist} - ${track.title}: $reason")
+            runCatching { file.delete() }
+            return false
+        }
         val albumFallback = store.state.value.playlists.firstOrNull { it.id == track.playlistId }?.name
         AudioTagWriter.writeTagsAndArtIfSupported(applicationContext, file, ext, track, albumFallback, app.artworkLyricsRepo)
-        val kept = !isStopped && store.updateTrackIfPresent(track.id) {
-            it.copy(
-                status = TrackStatus.READY_OFFLINE,
-                healedSource = sourceLabel,
-                healedUrl = sourceUrl,
-                matchConfidence = confidence,
-                pendingCandidates = alternatives,
-                localPath = file.absolutePath,
-                localExt = ext,
-                lastError = null
-            )
+        val rgDb = AudioTagWriter.readReplayGainDb(file)
+        val jobActive = currentCoroutineContext().isActive
+        val kept = synchronized(commitCancelLock) {
+            jobActive && !isStopped && track.id !in cancelledTrackIds && store.updateTrackIfPresent(track.id) {
+                it.copy(
+                    status = TrackStatus.READY_OFFLINE,
+                    healedSource = sourceLabel,
+                    healedUrl = sourceUrl,
+                    matchConfidence = confidence,
+                    pendingCandidates = alternatives,
+                    localPath = file.absolutePath,
+                    localExt = ext,
+                    replayGainDb = rgDb ?: it.replayGainDb,
+                    lastError = null
+                )
+            }
         }
         if (!kept) {
             runCatching { file.delete() }
@@ -195,6 +236,7 @@ class HealWorker(
         ytFailStreak: AtomicInteger
     ) {
         val prevStatus = track.status
+        cancelledTrackIds.remove(track.id)
         if (!store.updateTrackIfPresent(track.id) { it.copy(status = TrackStatus.HEALING, lastError = null) }) {
             return
         }
@@ -391,12 +433,46 @@ class HealWorker(
         private const val MAX_BATCH_SIZE = 100
         private const val HEAL_WORK_TAG = "savewave_heal"
         const val KEY_PLAYLIST_ID = "playlist_id"
+        const val KEY_SINGLE_TRACK_ID = "single_track_id"
         const val KEY_INCLUDE_AVAILABLE = "include_available"
         const val KEY_RETRY_UNRESOLVED = "retry_unresolved"
         const val KEY_USE_QUEUE = "use_queue"
 
+        private val commitCancelLock = Any()
+        private val cancelledTrackIds = ConcurrentHashMap.newKeySet<String>()
+        private val activeTrackJobs = ConcurrentHashMap<String, Job>()
         private val _batchStatus = MutableStateFlow<BatchDownloadStatus?>(null)
         val batchStatus: StateFlow<BatchDownloadStatus?> = _batchStatus.asStateFlow()
+
+        fun isMeteredConnection(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return true
+            val caps = cm.getNetworkCapabilities(net) ?: return cm.isActiveNetworkMetered
+            val hasUnmeteredTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            return !hasUnmeteredTransport || cm.isActiveNetworkMetered
+        }
+
+        fun cancelTrack(trackId: String): Boolean {
+            synchronized(commitCancelLock) {
+                cancelledTrackIds.add(trackId)
+                val job = activeTrackJobs.remove(trackId) ?: return false
+                job.cancel()
+                return true
+            }
+        }
+
+        fun enqueueSingleTrack(context: Context, trackId: String) {
+            val data = Data.Builder()
+                .putString(KEY_SINGLE_TRACK_ID, trackId)
+                .build()
+            val req = OneTimeWorkRequestBuilder<HealWorker>()
+                .addTag(HEAL_WORK_TAG)
+                .setInputData(data)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork("savewave_single_$trackId", ExistingWorkPolicy.REPLACE, req)
+        }
 
         fun enqueue(
             context: Context,

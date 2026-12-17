@@ -4,12 +4,14 @@ import android.app.Application
 import com.savewave.app.data.TrackStore
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.ProxyMode
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
 import com.savewave.app.vpn.BuiltInVpnManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import java.io.IOException
@@ -33,6 +35,8 @@ class SaveWaveApp : Application() {
 
     lateinit var vpnManager: BuiltInVpnManager
         private set
+
+    fun isNetworkAllowed(): Boolean = !trackStore.state.value.offlineOnly
 
     override fun onCreate() {
         super.onCreate()
@@ -78,7 +82,15 @@ class SaveWaveApp : Application() {
             override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {}
         }
 
+        val offlineInterceptor = Interceptor { chain ->
+            if (!isNetworkAllowed()) {
+                throw IOException("Включён строгий оффлайн-режим")
+            }
+            chain.proceed(chain.request())
+        }
+
         httpClient = OkHttpClient.Builder()
+            .addInterceptor(offlineInterceptor)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -89,9 +101,10 @@ class SaveWaveApp : Application() {
         NewPipe.init(OkHttpDownloader(httpClient))
         artworkLyricsRepo = ArtworkAndLyricsRepository(this, httpClient)
 
-        if (trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
+        if (isNetworkAllowed() && trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                vpnManager.connect()
+                runCatching { vpnManager.connect() }
+                    .onFailure { DiagnosticsLog.record("VPN", it.message ?: "Startup VPN error") }
             }
         }
     }

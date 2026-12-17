@@ -1,5 +1,14 @@
 package com.savewave.app.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,14 +34,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.savewave.app.BuildConfig
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.model.WebDavConfig
+import com.savewave.app.network.AppUpdater
 import com.savewave.app.vpn.VpnStatus
 
 @Composable
@@ -40,6 +53,30 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val db by viewModel.dbState.collectAsState()
     val vpn by viewModel.vpnState.collectAsState()
     val selectedId by viewModel.selectedPlaylistId.collectAsState()
+    val diagReport by viewModel.diagnosticsReport.collectAsState()
+    val diagLogs by viewModel.diagnosticsLogs.collectAsState()
+    val updateInfo by viewModel.updateInfo.collectAsState()
+
+    val ctx = LocalContext.current
+    val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.updateBehavior(autoResumeBluetooth = true)
+    }
+    val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(viewModel.buildBackupJson().toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+    val openBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()?.let { viewModel.restoreBackupJson(it) }
+        }
+    }
 
     val (davUrl, setDavUrl) = rememberSaveable(db.webDav.baseUrl) { mutableStateOf(db.webDav.baseUrl) }
     val (davUser, setDavUser) = rememberSaveable(db.webDav.username) { mutableStateOf(db.webDav.username) }
@@ -227,6 +264,67 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     Text("AMOLED-чёрный фон", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = db.amoledTheme, onCheckedChange = { viewModel.updateAmoledTheme(it) })
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Пропускать тишину", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = db.skipSilence, onCheckedChange = { viewModel.updateAudioDsp(skipSilence = it) })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Выравнивание громкости (ReplayGain)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = db.replayGainEnabled, onCheckedChange = { viewModel.updateAudioDsp(replayGainEnabled = it) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Кроссфейд:", style = MaterialTheme.typography.bodySmall)
+                    listOf(0 to "Выкл", 2 to "2с", 4 to "4с").forEach { (sec, label) ->
+                        FilterChip(
+                            selected = db.crossfadeSec == sec,
+                            onClick = { viewModel.updateAudioDsp(crossfadeSec = sec) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Автостарт по Bluetooth (в машине)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = db.autoResumeBluetooth,
+                        onCheckedChange = { on ->
+                            if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            } else {
+                                viewModel.updateBehavior(autoResumeBluetooth = on)
+                            }
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Скачивать только по Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = db.wifiOnlyDownloads, onCheckedChange = { viewModel.updateBehavior(wifiOnlyDownloads = it) })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Строгий оффлайн-режим", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = db.offlineOnly, onCheckedChange = { viewModel.updateBehavior(offlineOnly = it) })
+                }
             }
         }
 
@@ -315,6 +413,120 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Загрузить выбранный плейлист в облако") }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Резервная копия библиотеки", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Сохраняет плейлисты, статусы замен, сдвиги текстов и настройки в JSON без паролей и VPN-ключей.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { createBackupLauncher.launch("tuneark_backup.json") },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Бэкап в файл") }
+                    OutlinedButton(
+                        onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Из файла") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.uploadBackupToWebDav() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Бэкап в WebDAV") }
+                    OutlinedButton(
+                        onClick = { viewModel.restoreBackupFromWebDav() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Из WebDAV") }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Обновления, батарея и диагностика", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Текущая версия: v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.checkAppUpdate() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Обновление GitHub") }
+                    OutlinedButton(
+                        onClick = {
+                            val pm = ctx.getSystemService(PowerManager::class.java)
+                            if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                                runCatching {
+                                    ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
+                                }.onFailure {
+                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Фон без сна") }
+                }
+                updateInfo?.takeIf { it.isNewer && !it.apkUrl.isNullOrBlank() }?.let { rel ->
+                    Button(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+                                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+                            } else {
+                                viewModel.downloadAndInstallUpdate { apkFile ->
+                                    ctx.startActivity(AppUpdater.buildInstallIntent(ctx, apkFile))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Установить TuneArk v${rel.version}") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.runNetworkDiagnostics() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Проверить сеть и IP") }
+                    if (diagLogs.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { viewModel.clearDiagnosticsLogs() },
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Очистить лог") }
+                    }
+                }
+                diagReport?.let { rep ->
+                    Text(
+                        "Внешний IP: ${rep.exitIp ?: "не определён"} • VPN порт: ${vpn.activePort}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    rep.probes.forEach { p ->
+                        Text(
+                            "• ${p.name}: ${p.detail} (${p.latencyMs} мс)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (p.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                if (diagLogs.isNotEmpty()) {
+                    diagLogs.take(6).forEach { line ->
+                        Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }

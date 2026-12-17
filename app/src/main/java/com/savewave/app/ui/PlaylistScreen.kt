@@ -1,5 +1,10 @@
 package com.savewave.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +27,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -73,9 +81,10 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val notDownloadedCount = playlistTracks.count { !it.isPlayableOffline && it.status != TrackStatus.HEALING }
 
     val normQuery = remember(searchQuery) { TrackMatcher.normalize(searchQuery) }
-    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery) {
+    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery, db.offlineOnly) {
         val rawLower = searchQuery.trim().lowercase()
         playlistTracks.filter { t ->
+            if (db.offlineOnly && !t.isPlayableOffline) return@filter false
             val okFilter = when (statusFilter) {
                 TrackFilter.ALL -> true
                 TrackFilter.NOT_DOWNLOADED -> !t.isPlayableOffline && t.status != TrackStatus.HEALING
@@ -95,6 +104,17 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     var showClearDialog by remember { mutableStateOf(false) }
     var pendingDeleteIds by remember { mutableStateOf<List<String>?>(null) }
     var pendingDeleteLabel by remember { mutableStateOf("") }
+    var editingTrack by remember { mutableStateOf<TrackItem?>(null) }
+
+    val ctx = LocalContext.current
+    val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val localAudioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.scanLocalAudioLibrary()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.reconcileDownloads()
@@ -180,11 +200,21 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         if (db.playlists.isEmpty()) {
-            Text(
-                "Пока нет ни одного плейлиста. Откройте вкладку «Импорт», чтобы загрузить треки из ВК, ЯМ или текстом.",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 24.dp)
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 24.dp)) {
+                Text(
+                    "Пока нет ни одного плейлиста. Загрузите из ВК/ЯМ во вкладке «Импорт» или добавьте аудио с телефона.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
+                            viewModel.scanLocalAudioLibrary()
+                        } else {
+                            localAudioPermLauncher.launch(audioPerm)
+                        }
+                    }
+                ) { Text("Найти локальные треки на телефоне") }
+            }
             return
         }
 
@@ -205,6 +235,31 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     onClick = { viewModel.selectPlaylist(pl.id) },
                     label = { Text(pl.name) }
                 )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (selectedId != null) {
+                OutlinedButton(onClick = { viewModel.syncPlaylistByUrl(selectedId!!) }) {
+                    Text("Обновить плейлист")
+                }
+            }
+            OutlinedButton(onClick = { viewModel.dedupeLibrary(selectedId) }) {
+                Text("Убрать дубли")
+            }
+            OutlinedButton(
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
+                        viewModel.scanLocalAudioLibrary()
+                    } else {
+                        localAudioPermLauncher.launch(audioPerm)
+                    }
+                }
+            ) {
+                Text("С телефона")
             }
         }
 
@@ -393,6 +448,8 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     isSelected = track.id in selectedTrackIds,
                     onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
                     onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                    onEdit = { editingTrack = track },
+                    onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
                     onDelete = {
                         pendingDeleteIds = listOf(track.id)
                         pendingDeleteLabel = "${track.artist} — ${track.title}"
@@ -402,6 +459,17 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         }
     }
+
+    editingTrack?.let { tr ->
+        EditTrackDialog(
+            track = tr,
+            onDismiss = { editingTrack = null },
+            onSave = { artist, title, album, cover, url, redownload ->
+                editingTrack = null
+                viewModel.editTrackMetadataAndRetag(tr.id, artist, title, album, cover, url, redownload)
+            }
+        )
+    }
 }
 
 @Composable
@@ -410,6 +478,8 @@ private fun TrackRowCard(
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onPlay: () -> Unit,
+    onEdit: () -> Unit,
+    onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
     onConfirm: (com.savewave.app.model.MatchCandidate) -> Unit
 ) {
@@ -456,10 +526,17 @@ private fun TrackRowCard(
                         )
                     }
                 }
-                if (track.isPlayableOffline) {
+                if (track.status == TrackStatus.HEALING) {
+                    IconButton(onClick = onCancelDownload) {
+                        Icon(Icons.Default.Close, contentDescription = "Остановить", tint = MaterialTheme.colorScheme.error)
+                    }
+                } else if (track.isPlayableOffline) {
                     IconButton(onClick = onPlay) {
                         Icon(Icons.Default.PlayArrow, contentDescription = "Слушать")
                     }
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Исправить / теги", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onDelete) {
                     Icon(
@@ -484,4 +561,44 @@ private fun TrackRowCard(
             }
         }
     }
+}
+
+@Composable
+private fun EditTrackDialog(
+    track: TrackItem,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String?, String?, String?, Boolean) -> Unit
+) {
+    var artist by remember(track.id) { mutableStateOf(track.artist) }
+    var title by remember(track.id) { mutableStateOf(track.title) }
+    var album by remember(track.id) { mutableStateOf(track.albumName.orEmpty()) }
+    var coverUrl by remember(track.id) { mutableStateOf(track.coverUrl.orEmpty()) }
+    var customUrl by remember(track.id) { mutableStateOf(track.healedUrl.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Правка и замена источника") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Исполнитель") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Альбом") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = coverUrl, onValueChange = { coverUrl = it }, label = { Text("HTTPS URL обложки") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = customUrl, onValueChange = { customUrl = it }, label = { Text("Своя HTTPS ссылка (YT / SC)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { onSave(artist, title, album.ifBlank { null }, coverUrl.ifBlank { null }, customUrl.ifBlank { null }, true) }) {
+                    Text("Перекачать")
+                }
+                Button(onClick = { onSave(artist, title, album.ifBlank { null }, coverUrl.ifBlank { null }, customUrl.ifBlank { null }, false) }) {
+                    Text("Сохранить")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }

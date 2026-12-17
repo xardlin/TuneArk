@@ -169,6 +169,19 @@ class ArtworkAndLyricsRepository(
             }
         }
 
+        val localPath = track.localPath
+        if (!localPath.isNullOrBlank()) {
+            val embedded = AudioTagWriter.readEmbeddedLyrics(File(localPath))
+            if (!embedded.isNullOrBlank()) {
+                val hasSynced = embedded.contains('[') && LRC_TIME_RE.containsMatchIn(embedded)
+                return@withContext CachedLyrics(
+                    plainLyrics = if (hasSynced) null else embedded,
+                    syncedLyrics = if (hasSynced) embedded else null,
+                    source = "embedded"
+                )
+            }
+        }
+
         val queryText = TrackMatcher.buildSearchQuery(track.artist, track.title)
         val fetched = try {
             fetchFromLrcLib(track.artist, track.title, track.durationSec, queryText)
