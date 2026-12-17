@@ -1,0 +1,487 @@
+package com.savewave.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.model.TrackFilter
+import com.savewave.app.model.TrackItem
+import com.savewave.app.model.TrackStatus
+
+@Composable
+fun PlaylistsTab(viewModel: SaveWaveViewModel) {
+    val db by viewModel.dbState.collectAsState()
+    val selectedId by viewModel.selectedPlaylistId.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val statusFilter by viewModel.statusFilter.collectAsState()
+    val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
+    val batchStatus by viewModel.batchStatus.collectAsState()
+
+    val playlistTracks = remember(db.tracks, selectedId) {
+        db.tracks.filter { selectedId == null || it.playlistId == selectedId }
+    }
+    val readyCount = playlistTracks.count { it.isPlayableOffline }
+    val blockedCount = playlistTracks.count { !it.originalAvailable }
+    val confirmCount = playlistTracks.count { it.status == TrackStatus.NEEDS_CONFIRMATION }
+    val healingCount = playlistTracks.count { it.status == TrackStatus.HEALING }
+    val errorCount = playlistTracks.count { it.status == TrackStatus.UNRESOLVED }
+    val notDownloadedCount = playlistTracks.count { !it.isPlayableOffline && it.status != TrackStatus.HEALING }
+
+    val normQuery = remember(searchQuery) { TrackMatcher.normalize(searchQuery) }
+    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery) {
+        val rawLower = searchQuery.trim().lowercase()
+        playlistTracks.filter { t ->
+            val okFilter = when (statusFilter) {
+                TrackFilter.ALL -> true
+                TrackFilter.NOT_DOWNLOADED -> !t.isPlayableOffline && t.status != TrackStatus.HEALING
+                TrackFilter.READY_OFFLINE -> t.isPlayableOffline
+                TrackFilter.BLOCKED -> !t.originalAvailable
+                TrackFilter.ERRORS -> t.status == TrackStatus.UNRESOLVED
+                TrackFilter.NEEDS_CONFIRMATION -> t.status == TrackStatus.NEEDS_CONFIRMATION
+            }
+            if (!okFilter) return@filter false
+            if (rawLower.isBlank()) return@filter true
+            t.artist.lowercase().contains(rawLower) ||
+                t.title.lowercase().contains(rawLower) ||
+                (normQuery.isNotBlank() && TrackMatcher.normalize("${t.artist} ${t.title}").contains(normQuery))
+        }
+    }
+
+    var showClearDialog by remember { mutableStateOf(false) }
+    var pendingDeleteIds by remember { mutableStateOf<List<String>?>(null) }
+    var pendingDeleteLabel by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        viewModel.reconcileDownloads()
+    }
+
+    if (pendingDeleteIds != null) {
+        val ids = pendingDeleteIds!!
+        val hasDownloaded = ids.any { id -> db.tracks.firstOrNull { it.id == id }?.isPlayableOffline == true }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIds = null },
+            title = { Text(if (ids.size == 1) "Удаление трека" else "Удаление треков (${ids.size})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (ids.size == 1) "Трек: «$pendingDeleteLabel»"
+                        else "Выбрано треков: ${ids.size}"
+                    )
+                    if (hasDownloaded) {
+                        Text(
+                            "Можно удалить только скачанный аудиофайл (трек вернётся в «Не скачаны»), либо удалить запись из списка.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                pendingDeleteIds = null
+                                viewModel.deleteDownloadedFiles(ids)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Удалить файл (вернуть в «Не скачаны»)") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingDeleteIds = null
+                            viewModel.deleteTracks(ids)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Удалить из списка навсегда", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingDeleteIds = null }) { Text("Отмена") }
+            }
+        )
+    }
+
+    if (showClearDialog) {
+        val selectedName = db.playlists.firstOrNull { it.id == selectedId }?.name ?: "Плейлист"
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = {
+                Text(if (selectedId == null) "Очистить весь список?" else "Очистить список «$selectedName»?")
+            },
+            text = {
+                Text(
+                    if (selectedId == null) {
+                        "Будут удалены все треки (${playlistTracks.size}) и плейлисты (${db.playlists.size}), включая скачанные файлы."
+                    } else {
+                        "Плейлист, его треки (${playlistTracks.size}) и скачанные файлы будут удалены."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDialog = false
+                        viewModel.clearTracks(selectedId)
+                    }
+                ) {
+                    Text(
+                        text = if (selectedId == null) "Очистить" else "Удалить",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Отмена")
+                }
+            }
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        if (db.playlists.isEmpty()) {
+            Text(
+                "Пока нет ни одного плейлиста. Откройте вкладку «Импорт», чтобы загрузить треки из ВК, ЯМ или текстом.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 24.dp)
+            )
+            return
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selectedId == null,
+                onClick = { viewModel.selectPlaylist(null) },
+                label = { Text("Все (${db.tracks.size})") }
+            )
+            db.playlists.forEach { pl ->
+                FilterChip(
+                    selected = selectedId == pl.id,
+                    onClick = { viewModel.selectPlaylist(pl.id) },
+                    label = { Text(pl.name) }
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { viewModel.setSearchQuery(it) },
+            placeholder = { Text("Поиск по названию или артисту") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Очистить поиск")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TrackFilter.entries.forEach { f ->
+                val count = when (f) {
+                    TrackFilter.ALL -> playlistTracks.size
+                    TrackFilter.NOT_DOWNLOADED -> notDownloadedCount
+                    TrackFilter.READY_OFFLINE -> readyCount
+                    TrackFilter.BLOCKED -> blockedCount
+                    TrackFilter.ERRORS -> errorCount
+                    TrackFilter.NEEDS_CONFIRMATION -> confirmCount
+                }
+                FilterChip(
+                    selected = statusFilter == f,
+                    onClick = { viewModel.setStatusFilter(f) },
+                    label = { Text("${f.label} ($count)") }
+                )
+            }
+        }
+
+        GlassCard(
+            cornerRadius = 22.dp,
+            contentPadding = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Оффлайн: $readyCount из ${playlistTracks.size}",
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { showClearDialog = true },
+                        enabled = playlistTracks.isNotEmpty() || db.playlists.isNotEmpty()
+                    ) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (selectedId == null) "Очистить всё" else "Очистить",
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Text(
+                    "Удалены в ВК: $blockedCount • Ошибки: $errorCount • Выбор версии: $confirmCount" +
+                        if (healingCount > 0) " • Качается: $healingCount" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (selectedTrackIds.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = { viewModel.downloadSelected(selectedId) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Скачать (${selectedTrackIds.size})") }
+                        OutlinedButton(
+                            onClick = {
+                                pendingDeleteIds = selectedTrackIds.toList()
+                                pendingDeleteLabel = ""
+                            }
+                        ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                        OutlinedButton(onClick = { viewModel.clearSelection() }) {
+                            Text("Снять")
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Скачать все треки") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = false) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Только удалённые") }
+                    OutlinedButton(
+                        onClick = { viewModel.playTracks(filteredTracks) },
+                        enabled = readyCount > 0,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Играть всё") }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val selectableVisible = filteredTracks.filter { !it.isPlayableOffline }.map { it.id }
+                    TextButton(
+                        onClick = {
+                            if (selectableVisible.isNotEmpty()) viewModel.selectTracks(selectableVisible)
+                            else viewModel.selectTracks(filteredTracks.map { it.id })
+                        },
+                        enabled = filteredTracks.isNotEmpty()
+                    ) { Text("Выбрать видимые (${selectableVisible.ifEmpty { filteredTracks }.size})") }
+                    if (errorCount > 0) {
+                        TextButton(onClick = { viewModel.retryFailed(selectedId) }) {
+                            Text("Повтор ошибок ($errorCount)")
+                        }
+                    }
+                    if (healingCount > 0) {
+                        TextButton(onClick = { viewModel.stopHealing() }) {
+                            Text("Стоп", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (batchStatus != null || healingCount > 0) {
+            GlassCard(cornerRadius = 18.dp, highlight = true, contentPadding = 12.dp, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                val b = batchStatus
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (b != null) "Загрузка: ${b.doneCount} из ${b.totalCount}" else "Загружается треков: $healingCount",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    TextButton(onClick = { viewModel.stopHealing() }) {
+                        Text("Стоп", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (b != null && b.totalCount > 0) {
+                    LinearProgressIndicator(
+                        progress = { (b.doneCount.toFloat() / b.totalCount.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    )
+                    if (b.currentTrack.isNotBlank()) {
+                        Text(b.currentTrack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(filteredTracks, key = { it.id }) { track ->
+                TrackRowCard(
+                    track = track,
+                    isSelected = track.id in selectedTrackIds,
+                    onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
+                    onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                    onDelete = {
+                        pendingDeleteIds = listOf(track.id)
+                        pendingDeleteLabel = "${track.artist} — ${track.title}"
+                    },
+                    onConfirm = { cand -> viewModel.confirmCandidate(track.id, cand) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRowCard(
+    track: TrackItem,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit,
+    onConfirm: (com.savewave.app.model.MatchCandidate) -> Unit
+) {
+    val (badge, badgeColor) = when (track.status) {
+        TrackStatus.READY_OFFLINE -> "✓ Оффлайн (${track.healedSource ?: "локально"})" to Color(0xFF34D399)
+        TrackStatus.BLOCKED_NEEDS_HEAL -> "Удалён — ждёт замены" to Color(0xFFFBBF24)
+        TrackStatus.AVAILABLE_ORIGINAL -> "Не скачан (готов)" to MaterialTheme.colorScheme.onSurfaceVariant
+        TrackStatus.HEALING -> "Ищем и качаем…" to MaterialTheme.colorScheme.primary
+        TrackStatus.NEEDS_CONFIRMATION -> "Выберите совпадение" to MaterialTheme.colorScheme.secondary
+        TrackStatus.UNRESOLVED -> "Ошибка: ${track.lastError ?: "не найдено"}" to MaterialTheme.colorScheme.error
+        TrackStatus.METADATA_UNKNOWN -> "Не удалось определить" to MaterialTheme.colorScheme.error
+    }
+    GlassCard(
+        cornerRadius = 18.dp,
+        contentPadding = 10.dp,
+        onClick = { if (track.isPlayableOffline) onPlay() else onToggleSelect() },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() }
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${track.artist} — ${track.title}", fontWeight = FontWeight.Medium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 3.dp)) {
+                        if (track.status == TrackStatus.HEALING) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                        }
+                        Text(
+                            badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(badgeColor.copy(alpha = 0.14f))
+                                .border(1.dp, badgeColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (track.isPlayableOffline) {
+                    IconButton(onClick = onPlay) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Слушать")
+                    }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Удалить трек",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (track.status == TrackStatus.NEEDS_CONFIRMATION && track.pendingCandidates.isNotEmpty()) {
+                track.pendingCandidates.take(3).forEach { cand ->
+                    OutlinedButton(
+                        onClick = { onConfirm(cand) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "[${cand.source} ${(cand.confidence * 100).toInt()}%] ${cand.title} (${cand.durationSec}с)",
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

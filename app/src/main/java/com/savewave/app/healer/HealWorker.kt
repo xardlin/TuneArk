@@ -1,0 +1,455 @@
+package com.savewave.app.healer
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.savewave.app.R
+import com.savewave.app.SaveWaveApp
+import com.savewave.app.importer.YandexMusicImporter
+import com.savewave.app.media.AudioTagWriter
+import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.model.MatchCandidate
+import com.savewave.app.model.ProxyMode
+import com.savewave.app.model.SourcePlatform
+import com.savewave.app.model.TrackItem
+import com.savewave.app.model.TrackStatus
+import com.savewave.app.vpn.BuiltInVpnManager
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+class HealWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val playlistId = inputData.getString(KEY_PLAYLIST_ID)
+        val includeAvailable = inputData.getBoolean(KEY_INCLUDE_AVAILABLE, true)
+        val retryUnresolved = inputData.getBoolean(KEY_RETRY_UNRESOLVED, false)
+        val useQueue = inputData.getBoolean(KEY_USE_QUEUE, false)
+        val app = applicationContext as SaveWaveApp
+        val store = app.trackStore
+        val healer = AudioHealer(app.httpClient)
+        val ymImporter = YandexMusicImporter(app.httpClient)
+        val qualityMode = store.state.value.qualityMode
+        val ymToken = store.getYmToken()
+        val ymCookie = store.getYmCookieHeader()
+
+        ensureChannel()
+        runCatching { setForeground(createForegroundInfo("Подготовка загрузки…")) }
+
+        val targets: List<TrackItem> = if (useQueue) {
+            val queuedIds = store.consumeHealQueue(MAX_BATCH_SIZE).toSet()
+            if (queuedIds.isEmpty()) emptyList()
+            else store.state.value.tracks.filter { t ->
+                t.id in queuedIds &&
+                    !t.isPlayableOffline &&
+                    t.status != TrackStatus.METADATA_UNKNOWN
+            }
+        } else {
+            store.state.value.tracks.filter { t ->
+                (playlistId == null || t.playlistId == playlistId) &&
+                    !t.isPlayableOffline &&
+                    t.status != TrackStatus.NEEDS_CONFIRMATION &&
+                    t.status != TrackStatus.METADATA_UNKNOWN &&
+                    (retryUnresolved || t.status != TrackStatus.UNRESOLVED) &&
+                    (includeAvailable || !t.originalAvailable)
+            }.take(MAX_BATCH_SIZE)
+        }
+
+        if (targets.isEmpty()) return Result.success()
+
+        val doneCount = AtomicInteger(0)
+        val ytFailStreak = AtomicInteger(0)
+        val currentLabel = AtomicReference("")
+        val totalCount = targets.size
+        val directSem = Semaphore(4)
+        val replaceSem = Semaphore(2)
+        _batchStatus.value = BatchDownloadStatus(doneCount = 0, totalCount = totalCount, currentTrack = "")
+
+        try {
+            coroutineScope {
+                val ticker = launch {
+                    while (isActive && !isStopped) {
+                        val done = doneCount.get()
+                        val label = currentLabel.get()
+                        _batchStatus.value = BatchDownloadStatus(doneCount = done, totalCount = totalCount, currentTrack = label)
+                        val msg = if (label.isNotBlank()) "($done/$totalCount) $label" else "Загружено $done из $totalCount…"
+                        runCatching { setForeground(createForegroundInfo(msg)) }
+                        delay(700L)
+                    }
+                }
+
+                val jobs = targets.map { track ->
+                    async {
+                        val hasDirect = (!track.directStreamUrl.isNullOrBlank() &&
+                            (AudioHealer.isAllowedVkStreamUrl(track.directStreamUrl) || track.sourcePlatform == SourcePlatform.BANDCAMP)) ||
+                            (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && !track.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank()))
+                        val sem = if (hasDirect) directSem else replaceSem
+                        sem.withPermit {
+                            ensureActive()
+                            if (isStopped) return@withPermit
+                            currentLabel.set("${track.artist} — ${track.title}")
+                            processTrack(track, store, app, healer, ymImporter, qualityMode, ymToken, ymCookie, ytFailStreak)
+                            doneCount.incrementAndGet()
+                        }
+                    }
+                }
+                jobs.awaitAll()
+                ticker.cancel()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            _batchStatus.value = null
+            store.flushNow(withBackup = true)
+        }
+
+        if (!isStopped) {
+            if (useQueue) {
+                if (store.remainingHealQueueCount() > 0) {
+                    enqueueQueue(applicationContext, playlistId, append = true)
+                }
+            } else {
+                val remaining = store.state.value.tracks.count { t ->
+                    (playlistId == null || t.playlistId == playlistId) &&
+                        !t.isPlayableOffline &&
+                        t.status != TrackStatus.NEEDS_CONFIRMATION &&
+                        t.status != TrackStatus.UNRESOLVED &&
+                        t.status != TrackStatus.METADATA_UNKNOWN &&
+                        (includeAvailable || !t.originalAvailable)
+                }
+                if (remaining > 0) {
+                    enqueue(applicationContext, playlistId, includeAvailable, retryUnresolved = false, append = true)
+                }
+            }
+        }
+        return Result.success()
+    }
+
+    private suspend fun commitDownloadedTrack(
+        file: File,
+        ext: String,
+        track: TrackItem,
+        store: com.savewave.app.data.TrackStore,
+        app: SaveWaveApp,
+        sourceLabel: String,
+        sourceUrl: String,
+        confidence: Double,
+        alternatives: List<MatchCandidate> = track.pendingCandidates
+    ): Boolean {
+        val albumFallback = store.state.value.playlists.firstOrNull { it.id == track.playlistId }?.name
+        AudioTagWriter.writeTagsAndArtIfSupported(applicationContext, file, ext, track, albumFallback, app.artworkLyricsRepo)
+        val kept = !isStopped && store.updateTrackIfPresent(track.id) {
+            it.copy(
+                status = TrackStatus.READY_OFFLINE,
+                healedSource = sourceLabel,
+                healedUrl = sourceUrl,
+                matchConfidence = confidence,
+                pendingCandidates = alternatives,
+                localPath = file.absolutePath,
+                localExt = ext,
+                lastError = null
+            )
+        }
+        if (!kept) {
+            runCatching { file.delete() }
+        }
+        return kept
+    }
+
+    private suspend fun processTrack(
+        track: TrackItem,
+        store: com.savewave.app.data.TrackStore,
+        app: SaveWaveApp,
+        healer: AudioHealer,
+        ymImporter: YandexMusicImporter,
+        qualityMode: AudioQualityMode,
+        ymToken: String,
+        ymCookie: String,
+        ytFailStreak: AtomicInteger
+    ) {
+        val prevStatus = track.status
+        if (!store.updateTrackIfPresent(track.id) { it.copy(status = TrackStatus.HEALING, lastError = null) }) {
+            return
+        }
+        var settled = false
+        try {
+            val directUrl = track.directStreamUrl?.takeIf {
+                AudioHealer.isAllowedVkStreamUrl(it) ||
+                    (track.sourcePlatform == SourcePlatform.BANDCAMP && AudioHealer.isSafePublicHttpsUrl(it, false))
+            }
+            if (!directUrl.isNullOrBlank()) {
+                val dl = if (AudioHealer.isAllowedVkStreamUrl(directUrl)) {
+                    healer.downloadDirectAudioFile(directUrl, store.audioDir, track.id)
+                } else {
+                    healer.downloadGenericDirectAudio(directUrl, store.audioDir, track.id, forcedExt = "mp3")
+                }
+                var directOk = false
+                dl.onSuccess { (file, ext) ->
+                    val label = if (track.sourcePlatform == SourcePlatform.BANDCAMP) "Bandcamp" else "VK"
+                    if (commitDownloadedTrack(file, ext, track, store, app, label, directUrl, 1.0)) {
+                        settled = true
+                        directOk = true
+                    }
+                }.onFailure {
+                    if (!isStopped) {
+                        store.updateTrackIfPresent(track.id) { it.copy(directStreamUrl = null) }
+                    }
+                }
+                if (directOk || isStopped) return
+            }
+
+            if (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && track.originalAvailable &&
+                !track.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())
+            ) {
+                val ymStream = ymImporter.resolveDirectStream(track.ymTrackId, ymToken, ymCookie, qualityMode)
+                if (ymStream != null) {
+                    val dl = healer.downloadGenericDirectAudio(ymStream.url, store.audioDir, track.id, forcedExt = ymStream.ext)
+                    var ymOk = false
+                    dl.onSuccess { (file, ext) ->
+                        val label = if (ext == "flac") "YM FLAC" else "YM ${ymStream.bitrateKbps}k"
+                        if (commitDownloadedTrack(file, ext, track, store, app, label, ymStream.url, 1.0)) {
+                            settled = true
+                            ymOk = true
+                        }
+                    }
+                    if (ymOk || isStopped) return
+                }
+            }
+
+            val approvedUrl = track.healedUrl
+            if (!approvedUrl.isNullOrBlank()) {
+                var dl = healer.downloadAudioToFile(approvedUrl, store.audioDir, track.id, qualityMode)
+                if (dl.isFailure && !isStopped && BuiltInVpnManager.isNetworkOrBlockError(dl.exceptionOrNull()) &&
+                    tryEngageAutoVpn(app)
+                ) {
+                    dl = healer.downloadAudioToFile(approvedUrl, store.audioDir, track.id, qualityMode)
+                }
+                dl.onSuccess { (file, ext) ->
+                    val label = track.healedSource ?: track.sourcePlatform.name
+                    if (commitDownloadedTrack(file, ext, track, store, app, label, approvedUrl, track.matchConfidence.coerceAtLeast(0.8))) {
+                        settled = true
+                    }
+                }.onFailure { err ->
+                    if (!isStopped) {
+                        store.updateTrackIfPresent(track.id) {
+                            it.copy(status = TrackStatus.UNRESOLVED, lastError = err.message ?: "Ошибка скачивания")
+                        }
+                        settled = true
+                    }
+                }
+                return
+            }
+
+            for (vpnPass in 0..1) {
+                val preferSc = ytFailStreak.get() >= 3
+                var needAutoVpnRetry = false
+                when (val res = healer.findReplacements(track, preferSoundCloud = preferSc)) {
+                    is HealResolution.AutoMatched -> {
+                        val attempts = (listOf(res.candidate) + res.alternatives).distinctBy { it.url }.take(3)
+                        var lastErrMsg = "Ошибка скачивания"
+                        var sawBlockError = false
+                        val failedSources = mutableSetOf<String>()
+                        for (cand in attempts) {
+                            if (isStopped) return
+                            if (cand.source in failedSources && attempts.any { it.source !in failedSources }) continue
+                            val dl = healer.downloadAudioToFile(cand.url, store.audioDir, track.id, qualityMode)
+                            var downloaded = false
+                            dl.onSuccess { (file, ext) ->
+                                if (commitDownloadedTrack(file, ext, track, store, app, cand.source, cand.url, cand.confidence, res.alternatives)) {
+                                    if (cand.source == "YouTube") ytFailStreak.set(0)
+                                    settled = true
+                                    downloaded = true
+                                }
+                            }.onFailure { err ->
+                                if (cand.source == "YouTube") ytFailStreak.incrementAndGet()
+                                if (BuiltInVpnManager.isNetworkOrBlockError(err)) sawBlockError = true
+                                failedSources += cand.source
+                                lastErrMsg = "${cand.source}: ${err.message ?: "ошибка"}"
+                            }
+                            if (downloaded || isStopped) return
+                        }
+                        if (vpnPass == 0 && sawBlockError && tryEngageAutoVpn(app)) {
+                            ytFailStreak.set(0)
+                            needAutoVpnRetry = true
+                        } else if (!isStopped) {
+                            store.updateTrackIfPresent(track.id) {
+                                it.copy(
+                                    status = TrackStatus.UNRESOLVED,
+                                    healedSource = res.candidate.source,
+                                    healedUrl = res.candidate.url,
+                                    matchConfidence = res.candidate.confidence,
+                                    pendingCandidates = res.alternatives,
+                                    lastError = lastErrMsg
+                                )
+                            }
+                            settled = true
+                        }
+                    }
+                    is HealResolution.NeedsConfirmation -> {
+                        if (!isStopped) {
+                            store.updateTrackIfPresent(track.id) {
+                                it.copy(
+                                    status = TrackStatus.NEEDS_CONFIRMATION,
+                                    pendingCandidates = res.candidates,
+                                    matchConfidence = res.candidates.firstOrNull()?.confidence ?: 0.0,
+                                    lastError = null
+                                )
+                            }
+                            settled = true
+                        }
+                    }
+                    is HealResolution.Unresolved -> {
+                        if (vpnPass == 0 && tryEngageAutoVpn(app)) {
+                            ytFailStreak.set(0)
+                            needAutoVpnRetry = true
+                        } else if (!isStopped) {
+                            store.updateTrackIfPresent(track.id) {
+                                it.copy(status = TrackStatus.UNRESOLVED, lastError = res.reason)
+                            }
+                            settled = true
+                        }
+                    }
+                }
+                if (!needAutoVpnRetry || isStopped) break
+            }
+        } finally {
+            if (!settled) {
+                store.updateTrackIfPresent(track.id) { cur ->
+                    if (cur.status == TrackStatus.HEALING) cur.copy(status = prevStatus) else cur
+                }
+            }
+        }
+    }
+
+    private suspend fun tryEngageAutoVpn(app: SaveWaveApp): Boolean {
+        if (isStopped) return false
+        if (app.trackStore.state.value.proxy.mode != ProxyMode.BUILTIN_AUTO) return false
+        if (app.vpnManager.isRunning()) return false
+        runCatching { setForeground(createForegroundInfo("Недоступно напрямую — включаем VPN…")) }
+        return app.vpnManager.ensureConnectedForAutoFallback()
+    }
+
+    private fun ensureChannel() {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val ch = NotificationChannel(CHANNEL_ID, "Загрузка и восстановление треков", NotificationManager.IMPORTANCE_LOW)
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun createForegroundInfo(contentText: String): ForegroundInfo {
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("TuneArk — подготовка оффлайна")
+            .setContentText(contentText)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(NOTIF_ID, notification)
+        }
+    }
+
+    data class BatchDownloadStatus(
+        val doneCount: Int,
+        val totalCount: Int,
+        val currentTrack: String
+    )
+
+    companion object {
+        private const val CHANNEL_ID = "savewave_heal_sync"
+        private const val NOTIF_ID = 4102
+        private const val MAX_BATCH_SIZE = 100
+        private const val HEAL_WORK_TAG = "savewave_heal"
+        const val KEY_PLAYLIST_ID = "playlist_id"
+        const val KEY_INCLUDE_AVAILABLE = "include_available"
+        const val KEY_RETRY_UNRESOLVED = "retry_unresolved"
+        const val KEY_USE_QUEUE = "use_queue"
+
+        private val _batchStatus = MutableStateFlow<BatchDownloadStatus?>(null)
+        val batchStatus: StateFlow<BatchDownloadStatus?> = _batchStatus.asStateFlow()
+
+        fun enqueue(
+            context: Context,
+            playlistId: String?,
+            includeAvailable: Boolean = true,
+            retryUnresolved: Boolean = true,
+            append: Boolean = false
+        ) {
+            val data = Data.Builder()
+                .putString(KEY_PLAYLIST_ID, playlistId)
+                .putBoolean(KEY_INCLUDE_AVAILABLE, includeAvailable)
+                .putBoolean(KEY_RETRY_UNRESOLVED, retryUnresolved)
+                .putBoolean(KEY_USE_QUEUE, false)
+                .build()
+            val req = OneTimeWorkRequestBuilder<HealWorker>()
+                .addTag(HEAL_WORK_TAG)
+                .setInputData(data)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            val policy = if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+            WorkManager.getInstance(context).enqueueUniqueWork("savewave_heal_${playlistId ?: "all"}", policy, req)
+        }
+
+        fun enqueueQueue(
+            context: Context,
+            playlistId: String?,
+            append: Boolean = false
+        ) {
+            val data = Data.Builder()
+                .putString(KEY_PLAYLIST_ID, playlistId)
+                .putBoolean(KEY_USE_QUEUE, true)
+                .build()
+            val req = OneTimeWorkRequestBuilder<HealWorker>()
+                .addTag(HEAL_WORK_TAG)
+                .setInputData(data)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            val policy = if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+            WorkManager.getInstance(context).enqueueUniqueWork("savewave_heal_queue", policy, req)
+        }
+
+        fun cancel(context: Context, playlistId: String?) {
+            val wm = WorkManager.getInstance(context)
+            if (playlistId == null) {
+                wm.cancelAllWorkByTag(HEAL_WORK_TAG)
+            } else {
+                wm.cancelUniqueWork("savewave_heal_$playlistId")
+            }
+        }
+
+        fun cancelAll(context: Context) {
+            _batchStatus.value = null
+            WorkManager.getInstance(context).cancelAllWorkByTag(HEAL_WORK_TAG)
+        }
+    }
+}

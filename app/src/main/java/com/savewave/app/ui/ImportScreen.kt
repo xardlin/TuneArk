@@ -1,0 +1,129 @@
+package com.savewave.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ImportTab(
+    viewModel: SaveWaveViewModel,
+    onOpenVkWebView: () -> Unit,
+    onOpenYmWebView: () -> Unit
+) {
+    var linkUrl by remember { mutableStateOf("") }
+    var ymToken by remember { mutableStateOf(viewModel.getYmToken()) }
+    var manualName by remember { mutableStateOf("Мои треки") }
+    var manualText by remember { mutableStateOf("") }
+    val sharedUrl by viewModel.sharedUrl.collectAsState()
+
+    LaunchedEffect(sharedUrl) {
+        val incoming = sharedUrl
+        if (!incoming.isNullOrBlank()) {
+            linkUrl = incoming
+            viewModel.consumeSharedUrl()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Импорт из любой площадки", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Вставьте ссылку на плейлист, альбом или один трек (или «Поделиться» -> TuneArk):\n" +
+                        "ВК • Яндекс Музыка • Spotify • YouTube / YT Music • SoundCloud • Deezer • Apple Music • Bandcamp",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = linkUrl,
+                    onValueChange = { linkUrl = it },
+                    label = { Text("Ссылка на плейлист / альбом или likes") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = ymToken,
+                    onValueChange = { ymToken = it },
+                    label = { Text("OAuth-токен ЯМ (для FLAC/320k и likes)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { viewModel.importAnyLink(linkUrl, ymToken) },
+                    enabled = linkUrl.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Импортировать по ссылке") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onOpenVkWebView,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Войти в ВК") }
+                    OutlinedButton(
+                        onClick = onOpenYmWebView,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Войти в ЯМ") }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Список текстом или M3U", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = manualName,
+                    onValueChange = { manualName = it },
+                    label = { Text("Название плейлиста") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = manualText,
+                    onValueChange = { manualText = it },
+                    label = { Text("Исполнитель - Название (по строке на трек)") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { viewModel.importM3uOrText(manualName, manualText) },
+                    enabled = manualText.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Импортировать список") }
+            }
+        }
+    }
+}

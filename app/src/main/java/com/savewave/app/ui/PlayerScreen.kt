@@ -1,0 +1,620 @@
+package com.savewave.app.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.audiofx.AudioEffect
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.savewave.app.player.SaveWaveMediaService
+import kotlin.math.abs
+
+private enum class PlayerViewMode(val label: String) {
+    COVER("Обложка"),
+    LYRICS("Текст"),
+    QUEUE("Очередь")
+}
+
+@Composable
+fun PlayerTab(viewModel: SaveWaveViewModel) {
+    val player by viewModel.playerState.collectAsState()
+    val coverBitmap by viewModel.coverBitmap.collectAsState()
+    val lyricsState by viewModel.lyricsState.collectAsState()
+    val eqState by viewModel.eqState.collectAsState()
+
+    var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
+    var dragPosMs by remember { mutableStateOf<Float?>(null) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var showEqDialog by remember { mutableStateOf(false) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+
+    val durationFloat = player.durationMs.coerceAtLeast(1L).toFloat()
+    val displayPosMs = (dragPosMs?.toLong() ?: player.positionMs).coerceIn(0L, player.durationMs.coerceAtLeast(0L))
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        ) {
+            PlayerViewMode.entries.forEach { mode ->
+                val text = if (mode == PlayerViewMode.QUEUE && player.queue.isNotEmpty()) {
+                    "${mode.label} (${player.queue.size})"
+                } else {
+                    mode.label
+                }
+                FilterChip(
+                    selected = viewMode == mode,
+                    onClick = { viewMode = mode },
+                    label = { Text(text) }
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            when (viewMode) {
+                PlayerViewMode.COVER -> CoverArtworkPane(player, coverBitmap)
+                PlayerViewMode.LYRICS -> LyricsPane(
+                    lyricsState = lyricsState,
+                    positionMs = displayPosMs,
+                    onSeekTo = { viewModel.seekTo(it) },
+                    onRetry = { viewModel.refreshLyrics(player.currentTrackId) }
+                )
+                PlayerViewMode.QUEUE -> QueuePane(
+                    player = player,
+                    onSelectIndex = { viewModel.seekToQueueIndex(it) }
+                )
+            }
+        }
+
+        GlassCard(cornerRadius = 24.dp, highlight = true, contentPadding = 12.dp) {
+            Slider(
+                value = displayPosMs.toFloat().coerceIn(0f, durationFloat),
+                onValueChange = { dragPosMs = it },
+                onValueChangeFinished = {
+                    dragPosMs?.let { viewModel.seekTo(it.toLong()) }
+                    dragPosMs = null
+                },
+                valueRange = 0f..durationFloat,
+                enabled = player.durationMs > 0L
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(formatMmSs(displayPosMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatMmSs(player.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { viewModel.toggleShuffle() }) {
+                    Icon(
+                        Icons.Default.Shuffle,
+                        contentDescription = "Перемешать",
+                        tint = if (player.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { viewModel.skipPrev() }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(32.dp))
+                }
+                FilledIconButton(
+                    onClick = { viewModel.togglePlayPause() },
+                    modifier = Modifier
+                        .size(64.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                    shape = CircleShape
+                ) {
+                    Icon(
+                        if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Старт/Пауза",
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+                IconButton(onClick = { viewModel.skipNext() }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(32.dp))
+                }
+                IconButton(onClick = { viewModel.toggleRepeat() }) {
+                    Icon(
+                        Icons.Default.Repeat,
+                        contentDescription = "Повтор",
+                        tint = if (player.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    val speedLabel = if (abs(player.playbackSpeed - 1.0f) < 0.01f) "1.0x" else "${player.playbackSpeed}x"
+                    TextButton(onClick = { showSpeedMenu = true }) {
+                        Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Скорость $speedLabel")
+                    }
+                    DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
+                        listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
+                            DropdownMenuItem(
+                                text = { Text("${spd}x") },
+                                onClick = {
+                                    showSpeedMenu = false
+                                    viewModel.setPlaybackSpeed(spd)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                TextButton(onClick = { showEqDialog = true }) {
+                    Icon(
+                        Icons.Default.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (eqState.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("EQ")
+                }
+
+                TextButton(onClick = { showSleepDialog = true }) {
+                    Icon(
+                        Icons.Default.Bedtime,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (player.sleepRemainingSec > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (player.sleepRemainingSec > 0L) "Сон ${formatMmSs(player.sleepRemainingSec * 1000L)}" else "Сон"
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSleepDialog) {
+        SleepTimerDialog(
+            activeSeconds = player.sleepRemainingSec,
+            onSelectMinutes = { mins ->
+                showSleepDialog = false
+                viewModel.setSleepTimer(mins)
+            },
+            onDismiss = { showSleepDialog = false }
+        )
+    }
+
+    if (showEqDialog) {
+        EqualizerDialog(
+            eqState = eqState,
+            onUpdate = { enabled, preset, bass, bands ->
+                viewModel.updateEqualizer(enabled, preset, bass, bands)
+            },
+            onDismiss = { showEqDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun CoverArtworkPane(player: PlayerUiState, coverBitmap: Bitmap?) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(28.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF2B2246), Color(0xFF1A2D42), Color(0xFF0E1322))
+                    )
+                )
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.40f), Color(0xFF67E8F9).copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                    ),
+                    shape = RoundedCornerShape(28.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (coverBitmap != null && !coverBitmap.isRecycled) {
+                Image(
+                    bitmap = coverBitmap.asImageBitmap(),
+                    contentDescription = player.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.45f),
+                    modifier = Modifier.size(84.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = player.title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = player.artist,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        if (!player.sourceLabel.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    text = player.sourceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+@Composable
+private fun LyricsPane(
+    lyricsState: LyricsUiState,
+    positionMs: Long,
+    onSeekTo: (Long) -> Unit,
+    onRetry: () -> Unit
+) {
+    when {
+        lyricsState.isLoading -> {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator()
+                Text("Ищем текст песни…", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        lyricsState.syncedLines.isNotEmpty() -> {
+            val lines = lyricsState.syncedLines
+            val activeIndex = remember(lines, positionMs) {
+                var idx = -1
+                for (i in lines.indices) {
+                    if (lines[i].timeMs <= positionMs) idx = i else break
+                }
+                idx
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(activeIndex) {
+                if (activeIndex >= 0) {
+                    listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(lines.size) { i ->
+                    val line = lines[i]
+                    val isActive = i == activeIndex
+                    Text(
+                        text = line.text,
+                        style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSeekTo(line.timeMs) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+        !lyricsState.plainText.isNullOrBlank() -> {
+            Text(
+                text = lyricsState.plainText,
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp)
+            )
+        }
+        else -> {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Text(
+                    lyricsState.error ?: "Текст для этого трека пока не загружен.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                OutlinedButton(onClick = onRetry) { Text("Найти текст") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
+    if (player.queue.isEmpty()) {
+        Text(
+            "Очередь воспроизведения пуста. Запустите любой плейлист.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        return
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(player.currentIndex) {
+        if (player.currentIndex >= 0) {
+            listState.scrollToItem((player.currentIndex - 2).coerceAtLeast(0))
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(player.queue, key = { "${it.index}_${it.trackId}" }) { item ->
+            val current = item.index == player.currentIndex
+            GlassCard(
+                cornerRadius = 16.dp,
+                highlight = current,
+                contentPadding = 12.dp,
+                onClick = { onSelectIndex(item.index) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "${item.index + 1}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            item.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (current) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerDialog(
+    activeSeconds: Long,
+    onSelectMinutes: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Таймер сна") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (activeSeconds > 0L) {
+                    Text("Осталось: ${formatMmSs(activeSeconds * 1000L)}", style = MaterialTheme.typography.bodySmall)
+                }
+                listOf(15, 30, 45, 60).forEach { mins ->
+                    OutlinedButton(onClick = { onSelectMinutes(mins) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Через $mins мин")
+                    }
+                }
+                if (activeSeconds > 0L) {
+                    TextButton(onClick = { onSelectMinutes(0) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Отключить таймер")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+@Composable
+private fun EqualizerDialog(
+    eqState: SaveWaveMediaService.EqUiState,
+    onUpdate: (Boolean, Int, Int, List<Int>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val presets = listOf(
+        "Ровно" to listOf(0, 0, 0, 0, 0),
+        "Бас" to listOf(650, 400, 0, 100, 200),
+        "Рок" to listOf(500, 250, -150, 350, 550),
+        "Вокал" to listOf(-200, 150, 550, 450, 100),
+        "Электро" to listOf(550, 350, 50, 300, 600)
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Эквалайзер")
+                Switch(
+                    checked = eqState.enabled,
+                    onCheckedChange = { onUpdate(it, eqState.presetIndex, eqState.bassStrength, eqState.bandLevelsMb) }
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEachIndexed { idx, (label, values) ->
+                        FilterChip(
+                            selected = eqState.presetIndex == idx + 1,
+                            onClick = {
+                                val resized = eqState.bandLevelsMb.indices.map { i -> values.getOrElse(i) { 0 }.coerceIn(eqState.minLevelMb, eqState.maxLevelMb) }
+                                onUpdate(true, idx + 1, eqState.bassStrength, resized)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Text("Bass Boost: ${eqState.bassStrength / 10}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = eqState.bassStrength.toFloat(),
+                    onValueChange = { onUpdate(eqState.enabled, eqState.presetIndex, it.toInt(), eqState.bandLevelsMb) },
+                    valueRange = 0f..1000f
+                )
+                eqState.bandLevelsMb.forEachIndexed { idx, levelMb ->
+                    val hz = eqState.bandCentersHz.getOrElse(idx) { 1000 }
+                    val freqLabel = if (hz >= 1000) "${hz / 1000} kHz" else "$hz Hz"
+                    Text("$freqLabel (${levelMb / 100} dB)", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = levelMb.toFloat().coerceIn(eqState.minLevelMb.toFloat(), eqState.maxLevelMb.toFloat()),
+                        onValueChange = { next ->
+                            val updated = eqState.bandLevelsMb.toMutableList()
+                            updated[idx] = next.toInt()
+                            onUpdate(eqState.enabled, 0, eqState.bassStrength, updated)
+                        },
+                        valueRange = eqState.minLevelMb.toFloat()..eqState.maxLevelMb.toFloat()
+                    )
+                }
+                if (eqState.audioSessionId > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, eqState.audioSessionId)
+                                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+                                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                                }
+                                ctx.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Системный эквалайзер") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Готово") }
+        }
+    )
+}
+
+private fun formatMmSs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "%d:%02d".format(min, sec)
+}

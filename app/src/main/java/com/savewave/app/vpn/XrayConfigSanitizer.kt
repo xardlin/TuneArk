@@ -1,0 +1,164 @@
+package com.savewave.app.vpn
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+data class VpnProfileEntry(
+    val index: Int,
+    val remarks: String,
+    val template: JsonObject
+)
+
+object XrayConfigSanitizer {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val privateIpCidrs = listOf(
+        "0.0.0.0/8", "100.64.0.0/10",
+        "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
+        "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"
+    )
+
+    fun parseSubscriptionProfiles(rawJson: String): List<VpnProfileEntry> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) return emptyList()
+        val parsed = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
+        val array = when (parsed) {
+            is JsonArray -> parsed
+            is JsonObject -> buildJsonArray { add(parsed) }
+            else -> return emptyList()
+        }
+        return array.mapIndexedNotNull { idx, elem ->
+            val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
+            val outbounds = obj["outbounds"] as? JsonArray ?: return@mapIndexedNotNull null
+            val hasProxyOutbound = outbounds.any { ob ->
+                val proto = (ob as? JsonObject)?.get("protocol")?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                proto.isNotBlank() && proto != "freedom" && proto != "blackhole" && proto != "dns"
+            }
+            if (!hasProxyOutbound) return@mapIndexedNotNull null
+            val remarks = obj["remarks"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                .ifBlank { "Сервер #${idx + 1}" }
+            VpnProfileEntry(index = idx, remarks = remarks, template = sanitizeProfileObject(obj))
+        }
+    }
+
+    fun renderConfigForPort(profile: VpnProfileEntry, socksPort: Int): String {
+        val rendered = buildJsonObject {
+            profile.template.forEach { (k, v) ->
+                if (k != "inbounds") put(k, v)
+            }
+            put("inbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("tag", "socks")
+                    put("port", socksPort)
+                    put("listen", "127.0.0.1")
+                    put("protocol", "socks")
+                    put("settings", buildJsonObject {
+                        put("udp", true)
+                        put("auth", "noauth")
+                    })
+                    put("sniffing", buildJsonObject {
+                        put("enabled", true)
+                        put("routeOnly", false)
+                        put("destOverride", buildJsonArray { add(JsonPrimitive("http")); add(JsonPrimitive("tls")); add(JsonPrimitive("quic")) })
+                    })
+                })
+            })
+        }
+        return rendered.toString()
+    }
+
+    private fun sanitizeProfileObject(obj: JsonObject): JsonObject {
+        val outbounds = sanitizeOutbounds(obj["outbounds"]!!.jsonArray)
+        val routing = sanitizeRouting(obj["routing"] as? JsonObject, outbounds)
+        val dns = sanitizeDns(obj["dns"] as? JsonObject)
+        return buildJsonObject {
+            put("log", buildJsonObject { put("loglevel", "warning"); put("access", ""); put("error", "") })
+            put("dns", dns)
+            put("outbounds", outbounds)
+            put("routing", routing)
+            obj["burstObservatory"]?.let { put("burstObservatory", it) }
+            obj["observatory"]?.let { put("observatory", it) }
+        }
+    }
+
+    private fun sanitizeOutbounds(raw: JsonArray): JsonArray {
+        val tags = raw.mapNotNull { (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull }.toMutableSet()
+        return buildJsonArray {
+            raw.forEach { add(it) }
+            if ("block" !in tags) add(buildJsonObject { put("tag", "block"); put("protocol", "blackhole"); put("settings", buildJsonObject {}) })
+            if ("direct" !in tags) add(buildJsonObject { put("tag", "direct"); put("protocol", "freedom"); put("settings", buildJsonObject {}) })
+        }
+    }
+
+    private fun sanitizeDns(raw: JsonObject?): JsonObject {
+        val cleanServers = (raw?.get("servers") as? JsonArray)?.mapNotNull { el ->
+            when (el) {
+                is JsonPrimitive -> el.contentOrNull?.takeUnless { hasGeoOrLocalRef(it) }?.let { JsonPrimitive(it) }
+                is JsonObject -> {
+                    val text = el.toString()
+                    if (hasGeoOrLocalRef(text)) null else el
+                }
+                else -> null
+            }
+        }.orEmpty().ifEmpty { listOf(JsonPrimitive("1.1.1.1"), JsonPrimitive("8.8.8.8")) }
+        return buildJsonObject {
+            put("servers", buildJsonArray { cleanServers.forEach { add(it) } })
+            put("queryStrategy", "UseIPv4")
+        }
+    }
+
+    private fun sanitizeRouting(raw: JsonObject?, outbounds: JsonArray): JsonObject {
+        val balancers = raw?.get("balancers") as? JsonArray
+        val ssrfRule = buildJsonObject {
+            put("type", "field")
+            put("ip", buildJsonArray { privateIpCidrs.forEach { add(JsonPrimitive(it)) } })
+            put("outboundTag", "block")
+        }
+        val keptRules = (raw?.get("rules") as? JsonArray)?.mapNotNull { el ->
+            val r = el as? JsonObject ?: return@mapNotNull null
+            val rawRuleText = r.toString()
+            if (rawRuleText.contains("geosite:", true) || rawRuleText.contains("geoip:", true) || rawRuleText.contains("ext:", true)) null else r
+        }.orEmpty()
+        val hasCatchAll = keptRules.any { r ->
+            r["domain"] == null && r["ip"] == null && (r["outboundTag"] != null || r["balancerTag"] != null)
+        }
+        val firstBalancerTag = (balancers?.firstOrNull() as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull
+        val firstProxyTag = outbounds.mapNotNull { it as? JsonObject }.firstOrNull {
+            val proto = it["protocol"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+            proto != "freedom" && proto != "blackhole" && proto != "dns"
+        }?.get("tag")?.jsonPrimitive?.contentOrNull ?: "proxy"
+
+        return buildJsonObject {
+            put("domainStrategy", "AsIs")
+            if (balancers != null && balancers.isNotEmpty()) put("balancers", balancers)
+            put("rules", buildJsonArray {
+                add(ssrfRule)
+                keptRules.forEach { add(it) }
+                if (!hasCatchAll) {
+                    add(buildJsonObject {
+                        put("type", "field")
+                        put("port", "0-65535")
+                        if (!firstBalancerTag.isNullOrBlank()) put("balancerTag", firstBalancerTag) else put("outboundTag", firstProxyTag)
+                    })
+                }
+            })
+        }
+    }
+
+    private fun hasGeoOrLocalRef(s: String): Boolean {
+        val low = s.trim().lowercase()
+        return low.contains("geosite:") || low.contains("geoip:") || low.contains("ext:") ||
+            low == "localhost" || low == "0.0.0.0" || low == "::1" ||
+            low == "127.0.0.1" || low.startsWith("127.")
+    }
+}

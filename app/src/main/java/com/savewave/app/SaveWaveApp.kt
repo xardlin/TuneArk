@@ -1,0 +1,109 @@
+package com.savewave.app
+
+import android.app.Application
+import com.savewave.app.data.TrackStore
+import com.savewave.app.media.ArtworkAndLyricsRepository
+import com.savewave.app.model.ProxyMode
+import com.savewave.app.network.OkHttpDownloader
+import com.savewave.app.vpn.BuiltInVpnManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.NewPipe
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+class SaveWaveApp : Application() {
+
+    lateinit var httpClient: OkHttpClient
+        private set
+
+    lateinit var trackStore: TrackStore
+        private set
+
+    lateinit var artworkLyricsRepo: ArtworkAndLyricsRepository
+        private set
+
+    lateinit var vpnManager: BuiltInVpnManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        trackStore = TrackStore(this)
+        vpnManager = BuiltInVpnManager(this, trackStore)
+
+        val smartProxySelector = object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> {
+                val cfg = trackStore.state.value.proxy
+                val reqHost = uri?.host?.lowercase().orEmpty()
+                if (reqHost == "localhost" || reqHost == "127.0.0.1" || reqHost == "::1") {
+                    return listOf(Proxy.NO_PROXY)
+                }
+                if (cfg.mode == ProxyMode.OFF) return listOf(Proxy.NO_PROXY)
+                if (cfg.foreignOnly && isDirectDomesticHost(reqHost)) {
+                    return listOf(Proxy.NO_PROXY)
+                }
+                return when (cfg.mode) {
+                    ProxyMode.BUILTIN_AUTO -> {
+                        val port = vpnManager.activeSocksPort
+                        if (port in 1..65535) {
+                            listOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+                        } else {
+                            listOf(Proxy.NO_PROXY)
+                        }
+                    }
+                    ProxyMode.BUILTIN_ALWAYS -> {
+                        val port = vpnManager.activeSocksPort
+                        // Fail closed when user selected Always-On VPN until the local Xray inbound is ready
+                        val targetPort = if (port in 1..65535) port else 9
+                        listOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", targetPort)))
+                    }
+                    ProxyMode.SOCKS5, ProxyMode.HTTP -> {
+                        val host = cfg.host.trim()
+                        if (host.isBlank() || cfg.port !in 1..65535) return listOf(Proxy.NO_PROXY)
+                        val type = if (cfg.mode == ProxyMode.SOCKS5) Proxy.Type.SOCKS else Proxy.Type.HTTP
+                        listOf(Proxy(type, InetSocketAddress(host, cfg.port)))
+                    }
+                    ProxyMode.OFF -> listOf(Proxy.NO_PROXY)
+                }
+            }
+
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {}
+        }
+
+        httpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .proxySelector(smartProxySelector)
+            .build()
+
+        NewPipe.init(OkHttpDownloader(httpClient))
+        artworkLyricsRepo = ArtworkAndLyricsRepository(this, httpClient)
+
+        if (trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                vpnManager.connect()
+            }
+        }
+    }
+
+    private fun isDirectDomesticHost(host: String): Boolean {
+        if (host.isBlank()) return true
+        val domesticSuffixes = listOf(
+            "vk.com", "vk.ru", "userapi.com", "okcdn.ru", "vkuseraudio.ru",
+            "vkuseraudio.net", "vk-cdn.net", "vkuser.net",
+            "yandex.ru", "yandex.net", "yandex.com", "yastatic.net",
+            "lrclib.net"
+        )
+        return domesticSuffixes.any { host == it || host.endsWith(".$it") }
+    }
+}
