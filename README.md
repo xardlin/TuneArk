@@ -59,7 +59,7 @@ Android-клиент для офлайн-музыки без рекламы, с 
 
 ```powershell
 $env:JAVA_HOME = 'H:\Android\jdk-17'
-gradle testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
 ```
 
 Готовый APK появится в `app/build/outputs/apk/debug/app-debug.apk`. Подробнее об устройстве модулей см. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

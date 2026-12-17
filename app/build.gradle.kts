@@ -11,6 +11,10 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.isFile) f.inputStream().use { load(it) }
 }
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
 
 fun quoteBuildConfig(v: String): String =
     "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -38,7 +42,29 @@ android {
     }
 
     buildTypes {
+        val releaseStorePath = System.getenv("KEYSTORE_FILE") ?: keystoreProps.getProperty("storeFile", "")
+        if (releaseStorePath.isNotBlank()) {
+            val releaseStoreFile = rootProject.file(releaseStorePath)
+            if (!releaseStoreFile.isFile) {
+                throw org.gradle.api.GradleException("Configured release keystore not found: ${releaseStoreFile.absolutePath}")
+            }
+            val storePass = System.getenv("KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword", "")
+            val alias = System.getenv("KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias", "")
+            val keyPass = System.getenv("KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword", "")
+            if (storePass.isBlank() || alias.isBlank() || keyPass.isBlank()) {
+                throw org.gradle.api.GradleException("Release keystore credentials (password/alias) must not be blank when storeFile is configured")
+            }
+            signingConfigs {
+                create("release") {
+                    storeFile = releaseStoreFile
+                    storePassword = storePass
+                    keyAlias = alias
+                    keyPassword = keyPass
+                }
+            }
+        }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
