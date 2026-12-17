@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -256,14 +257,11 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         label = { Text(mode.label) }
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("AMOLED-чёрный фон", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = db.amoledTheme, onCheckedChange = { viewModel.updateAmoledTheme(it) })
-                }
+                Text("Тема оформления", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                ThemeSwatchRow(
+                    selected = db.effectiveTheme,
+                    onSelect = { viewModel.updateTheme(it) }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

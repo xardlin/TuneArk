@@ -147,6 +147,7 @@ data class AppDatabaseState(
     val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
     val amoledTheme: Boolean = false,
+    val themeId: AppThemeId? = null,
     val proxy: ProxyConfig = ProxyConfig(),
     val vpnAutoDefaultMigrated: Boolean = false,
     val skipSilence: Boolean = false,
@@ -157,7 +158,20 @@ data class AppDatabaseState(
     val offlineOnly: Boolean = false,
     val librarySort: LibrarySort = LibrarySort.RECENT,
     val librarySortAscending: Boolean = false
-)
+) {
+    val effectiveTheme: AppThemeId
+        get() = themeId ?: if (amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA
+}
+
+@Serializable
+enum class AppThemeId(val label: String) {
+    AURORA("Аврора"),
+    AMOLED("AMOLED"),
+    MIDNIGHT("Синий неон"),
+    EMERALD("Изумруд"),
+    SUNSET("Закат"),
+    DAYLIGHT("Светлая")
+}
 
 enum class LibrarySort(val label: String) {
     RECENT("Недавние"),
@@ -232,6 +246,7 @@ data class TuneArkBackupDto(
     val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
     val amoledTheme: Boolean = false,
+    val themeId: AppThemeId? = null,
     val skipSilence: Boolean = false,
     val crossfadeSec: Int = 0,
     val replayGainEnabled: Boolean = true,

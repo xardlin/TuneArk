@@ -12,10 +12,13 @@ import com.savewave.app.importer.ResolvedLink
 import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
+import com.savewave.app.model.AppDatabaseState
+import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
 import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.PlaylistEntry
+import com.savewave.app.ui.LiquidGlassPalettes
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
@@ -593,5 +596,31 @@ class SaveWaveCoreTest {
         assertEquals(listOf("2", "3", "1"), TrackStore.sortTracks(tracks, LibrarySort.RECENT, ascending = false).map { it.id })
         assertEquals(listOf("2", "3", "1"), TrackStore.sortTracks(tracks, LibrarySort.DURATION, ascending = false).map { it.id })
         assertEquals("2", TrackStore.sortTracks(tracks, LibrarySort.OFFLINE_FIRST, ascending = false).first().id)
+    }
+
+    @Test
+    fun `theme id migrates legacy amoled flag cleanly and palettes define distinct styles`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val legacyAmoled = json.decodeFromString<AppDatabaseState>("""{"amoledTheme":true}""")
+        assertEquals(AppThemeId.AMOLED, legacyAmoled.effectiveTheme)
+
+        val legacyDefault = json.decodeFromString<AppDatabaseState>("""{"amoledTheme":false}""")
+        assertEquals(AppThemeId.AURORA, legacyDefault.effectiveTheme)
+
+        val explicit = json.decodeFromString<AppDatabaseState>("""{"amoledTheme":true,"themeId":"EMERALD"}""")
+        assertEquals(AppThemeId.EMERALD, explicit.effectiveTheme)
+
+        val palettes = AppThemeId.entries.map { LiquidGlassPalettes.of(it) }
+        assertEquals(6, palettes.size)
+        assertTrue(palettes.single { it.id == AppThemeId.DAYLIGHT }.isLight)
+        assertEquals(5, palettes.count { !it.isLight })
+
+        val (preservedTheme, preservedAmoled) = TrackStore.resolveThemeSettings(legacyAmoled, null, null)
+        assertEquals(AppThemeId.AMOLED, preservedTheme)
+        assertTrue(preservedAmoled)
+
+        val (switchedTheme, switchedAmoled) = TrackStore.resolveThemeSettings(legacyAmoled, null, AppThemeId.SUNSET)
+        assertEquals(AppThemeId.SUNSET, switchedTheme)
+        assertFalse(switchedAmoled)
     }
 }

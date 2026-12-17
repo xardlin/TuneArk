@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -67,12 +68,13 @@ import com.savewave.app.ui.CrossSearchTab
 import com.savewave.app.ui.ExportCloudTab
 import com.savewave.app.ui.ImportTab
 import com.savewave.app.ui.LiquidGlassBackdrop
+import com.savewave.app.ui.LiquidGlassTheme
+import com.savewave.app.ui.LocalLiquidPalette
 import com.savewave.app.ui.PlayerTab
 import com.savewave.app.ui.PlaylistsTab
 import com.savewave.app.ui.SaveWaveViewModel
 import com.savewave.app.ui.VkWebViewImportDialog
 import com.savewave.app.ui.YmWebViewImportDialog
-import com.savewave.app.ui.liquidGlassColorScheme
 import com.savewave.app.widget.SaveWaveWidgetProvider
 
 class MainActivity : ComponentActivity() {
@@ -89,7 +91,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: SaveWaveViewModel = viewModel()
             val db by vm.dbState.collectAsState()
-            MaterialTheme(colorScheme = liquidGlassColorScheme(db.amoledTheme)) {
+            val themeId = db.effectiveTheme
+            LaunchedEffect(themeId) {
+                val isLight = themeId == com.savewave.app.model.AppThemeId.DAYLIGHT
+                val style = if (isLight) {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            LiquidGlassTheme(themeId = themeId) {
                 val shareUrl = incomingShareUrl
                 LaunchedEffect(shareUrl) {
                     if (!shareUrl.isNullOrBlank()) {
@@ -97,7 +109,7 @@ class MainActivity : ComponentActivity() {
                         incomingShareUrl = null
                     }
                 }
-                LiquidGlassBackdrop(amoled = db.amoledTheme) {
+                LiquidGlassBackdrop {
                     SaveWaveRoot(vm, openPlayerSignal = openPlayerSignal)
                 }
             }
@@ -197,17 +209,14 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (player.currentTrackId != null && tabIndex != 3) {
+                    val pal = LocalLiquidPalette.current
                     val miniShape = RoundedCornerShape(20.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(miniShape)
-                            .background(Brush.horizontalGradient(listOf(Color(0x8A1A264A), Color(0x7A102138))))
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(listOf(Color.White.copy(0.46f), Color(0xFF67E8F9).copy(0.30f))),
-                                miniShape
-                            )
+                            .background(Brush.horizontalGradient(pal.navFill))
+                            .border(1.dp, Brush.linearGradient(pal.navBorder), miniShape)
                             .clickable { tabIndex = 3 }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -221,7 +230,7 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
                         ) {
                             Icon(
                                 if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -230,6 +239,7 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                         }
                     }
                 }
+                val pal = LocalLiquidPalette.current
                 val navShape = RoundedCornerShape(26.dp)
                 val navItems = listOf(
                     Triple(0, "Поиск", Icons.Default.Search),
@@ -242,12 +252,8 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(navShape)
-                        .background(Brush.verticalGradient(listOf(Color(0x8F1D2748), Color(0x8A0D1326))))
-                        .border(
-                            1.dp,
-                            Brush.linearGradient(listOf(Color.White.copy(0.44f), Color(0xFF67E8F9).copy(0.28f), Color.White.copy(0.14f))),
-                            navShape
-                        )
+                        .background(Brush.verticalGradient(pal.navFill))
+                        .border(1.dp, Brush.linearGradient(pal.navBorder), navShape)
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
@@ -258,8 +264,8 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                             Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0x4067E8F9), Color(0x3D7C3AED))))
-                                .border(1.dp, Color(0x6667E8F9), RoundedCornerShape(20.dp))
+                                .background(Brush.horizontalGradient(pal.pillSelectedFill))
+                                .border(1.dp, pal.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                         } else {
                             Modifier
                                 .weight(1f)
@@ -281,7 +287,7 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                         }

@@ -152,13 +152,14 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val pal = LocalLiquidPalette.current
             val segShape = RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier
                     .height(36.dp)
                     .clip(segShape)
-                    .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.11f), Color(0xFF131B36).copy(alpha = 0.44f))))
-                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.10f))), segShape)
+                    .background(Brush.horizontalGradient(pal.pillFill))
+                    .border(1.dp, Brush.linearGradient(pal.cardBorder), segShape)
                     .padding(2.dp)
                     .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -180,7 +181,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                             .fillMaxHeight()
                             .clip(itemShape)
                             .background(
-                                if (selected) Brush.horizontalGradient(listOf(Color(0xFF67E8F9).copy(alpha = 0.30f), Color(0xFF7C3AED).copy(alpha = 0.32f)))
+                                if (selected) Brush.horizontalGradient(pal.pillSelectedFill)
                                 else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
                             )
                             .clickable(role = Role.Tab) { viewMode = mode }
@@ -192,14 +193,14 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                             modeIcon,
                             contentDescription = mode.label,
                             modifier = Modifier.size(17.dp),
-                            tint = if (selected) Color(0xFF67E8F9) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                            tint = if (selected) pal.accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
                         )
                         if (badge != null) {
                             Text(
                                 badge,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -804,25 +805,10 @@ private fun PlayerGlassPill(
     contentDescription: String? = text,
     onClick: () -> Unit
 ) {
+    val pal = LocalLiquidPalette.current
     val shape = RoundedCornerShape(14.dp)
-    val fill = Brush.horizontalGradient(
-        if (selected) {
-            listOf(
-                Color(0xFF67E8F9).copy(alpha = 0.28f),
-                Color(0xFF7C3AED).copy(alpha = 0.30f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.11f),
-                Color(0xFF131B36).copy(alpha = 0.44f)
-            )
-        }
-    )
-    val border = if (selected) {
-        Brush.linearGradient(listOf(Color(0xFF67E8F9).copy(alpha = 0.65f), Color.White.copy(alpha = 0.35f)))
-    } else {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f)))
-    }
+    val fill = Brush.horizontalGradient(if (selected) pal.pillSelectedFill else pal.pillFill)
+    val border = Brush.linearGradient(if (selected) pal.cardHighlightBorder else pal.cardBorder)
     val hasText = !text.isNullOrBlank()
     Row(
         modifier = Modifier
@@ -840,7 +826,7 @@ private fun PlayerGlassPill(
                 icon,
                 contentDescription = contentDescription,
                 modifier = Modifier.size(17.dp),
-                tint = if (selected) Color(0xFF67E8F9) else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (selected) pal.accent else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (hasText) {
@@ -848,7 +834,7 @@ private fun PlayerGlassPill(
                 text = text!!,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

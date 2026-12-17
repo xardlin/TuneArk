@@ -8,6 +8,7 @@ import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.LocalScanResult
 import com.savewave.app.model.AppDatabaseState
+import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
 import com.savewave.app.model.DedupeResult
@@ -509,15 +510,18 @@ class TrackStore(private val context: Context) {
     fun updateSettings(
         qualityMode: AudioQualityMode? = null,
         exportTemplate: ExportFolderTemplate? = null,
-        amoledTheme: Boolean? = null
+        amoledTheme: Boolean? = null,
+        themeId: AppThemeId? = null
     ) {
         synchronized(lock) {
             val cur = _state.value
+            val (resolvedTheme, resolvedAmoled) = resolveThemeSettings(cur, amoledTheme, themeId)
             persistLocked(
                 cur.copy(
                     qualityMode = qualityMode ?: cur.qualityMode,
                     exportTemplate = exportTemplate ?: cur.exportTemplate,
-                    amoledTheme = amoledTheme ?: cur.amoledTheme
+                    amoledTheme = resolvedAmoled,
+                    themeId = resolvedTheme
                 )
             )
         }
@@ -812,6 +816,7 @@ class TrackStore(private val context: Context) {
             qualityMode = cur.qualityMode,
             exportTemplate = cur.exportTemplate,
             amoledTheme = cur.amoledTheme,
+            themeId = cur.effectiveTheme,
             skipSilence = cur.skipSilence,
             crossfadeSec = cur.crossfadeSec,
             replayGainEnabled = cur.replayGainEnabled,
@@ -889,6 +894,7 @@ class TrackStore(private val context: Context) {
                     qualityMode = dto.qualityMode,
                     exportTemplate = dto.exportTemplate,
                     amoledTheme = dto.amoledTheme,
+                    themeId = dto.themeId ?: if (dto.amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA,
                     skipSilence = dto.skipSilence,
                     crossfadeSec = dto.crossfadeSec,
                     replayGainEnabled = dto.replayGainEnabled,
@@ -969,6 +975,19 @@ class TrackStore(private val context: Context) {
                 )
             }
             return if (ascending) asc else asc.reversed()
+        }
+
+        fun resolveThemeSettings(
+            cur: AppDatabaseState,
+            amoledTheme: Boolean?,
+            themeId: AppThemeId?
+        ): Pair<AppThemeId, Boolean> {
+            val resolvedTheme = themeId ?: when (amoledTheme) {
+                true -> AppThemeId.AMOLED
+                false -> if (cur.effectiveTheme == AppThemeId.AMOLED) AppThemeId.AURORA else cur.effectiveTheme
+                null -> cur.effectiveTheme
+            }
+            return resolvedTheme to (resolvedTheme == AppThemeId.AMOLED)
         }
     }
 }

@@ -1293,6 +1293,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun updateAmoledTheme(amoled: Boolean) = store.updateSettings(amoledTheme = amoled)
 
+    fun updateTheme(themeId: AppThemeId) = store.updateSettings(themeId = themeId)
+
     fun updateProxyConfig(proxy: ProxyConfig) {
         store.updateProxyConfig(proxy)
         viewModelScope.launch {

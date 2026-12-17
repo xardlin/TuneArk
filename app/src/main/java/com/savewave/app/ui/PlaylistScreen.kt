@@ -5,16 +5,20 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,33 +26,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,9 +67,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.model.LibraryGrouping
@@ -132,6 +140,9 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
 
     var showClearDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showGroupingMenu by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var pendingGroupByFoldersScan by remember { mutableStateOf(false) }
@@ -269,26 +280,61 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(36.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                LibraryGrouping.entries.forEach { g ->
-                    FilterChip(
-                        selected = grouping == g,
-                        onClick = { viewModel.setLibraryGrouping(g) },
-                        label = { Text(g.label, maxLines = 1, softWrap = false) }
-                    )
+            Box(modifier = Modifier.weight(1f, fill = false)) {
+                val grpIcon = when (grouping) {
+                    LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+                    LibraryGrouping.FOLDERS -> Icons.Default.Folder
+                    LibraryGrouping.ARTISTS -> Icons.Default.Person
+                    LibraryGrouping.ALL_TRACKS -> Icons.Default.LibraryMusic
+                }
+                CompactGlassChip(
+                    label = grouping.label,
+                    selected = true,
+                    onClick = { showGroupingMenu = true },
+                    leadingIcon = grpIcon,
+                    trailingIcon = Icons.Default.ArrowDropDown
+                )
+                DropdownMenu(expanded = showGroupingMenu, onDismissRequest = { showGroupingMenu = false }) {
+                    LibraryGrouping.entries.forEach { g ->
+                        val gIcon = when (g) {
+                            LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+                            LibraryGrouping.FOLDERS -> Icons.Default.Folder
+                            LibraryGrouping.ARTISTS -> Icons.Default.Person
+                            LibraryGrouping.ALL_TRACKS -> Icons.Default.LibraryMusic
+                        }
+                        DropdownMenuItem(
+                            text = { Text(g.label) },
+                            leadingIcon = { Icon(gIcon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = if (grouping == g) ({ Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }) else null,
+                            onClick = {
+                                showGroupingMenu = false
+                                viewModel.setLibraryGrouping(g)
+                            }
+                        )
+                    }
                 }
             }
-            Box {
-                IconButton(onClick = { showSortMenu = true }) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Сортировка")
+            Spacer(Modifier.weight(1f))
+            CompactGlassIcon(
+                icon = Icons.Default.Search,
+                contentDescription = "Поиск",
+                active = showSearchBar || searchQuery.isNotEmpty(),
+                onClick = {
+                    if (showSearchBar && searchQuery.isNotEmpty()) viewModel.setSearchQuery("")
+                    showSearchBar = !showSearchBar
                 }
+            )
+            Box {
+                CompactGlassIcon(
+                    icon = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = "Сортировка",
+                    active = db.librarySort != LibrarySort.RECENT || db.librarySortAscending,
+                    onClick = { showSortMenu = true }
+                )
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     LibrarySort.entries.forEach { s ->
                         val active = db.librarySort == s
@@ -304,20 +350,24 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     }
                 }
             }
-            IconButton(onClick = { showCreatePlaylistDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Создать плейлист")
-            }
+            CompactGlassIcon(
+                icon = Icons.Default.Add,
+                contentDescription = "Создать плейлист",
+                onClick = { showCreatePlaylistDialog = true }
+            )
             Box {
-                IconButton(onClick = { showMoreMenu = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Действия")
-                }
+                CompactGlassIcon(
+                    icon = Icons.Default.MoreVert,
+                    contentDescription = "Действия",
+                    onClick = { showMoreMenu = true }
+                )
                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("Сканировать телефон") },
                         onClick = { showMoreMenu = false; triggerScan(false) }
                     )
                     DropdownMenuItem(
-                        text = { Text("Импорт по папкам (плейлисты)") },
+                        text = { Text("Импорт по папкам") },
                         onClick = { showMoreMenu = false; triggerScan(true) }
                     )
                     if (selectedId != null && grouping == LibraryGrouping.PLAYLISTS) {
@@ -335,6 +385,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         onClick = { showMoreMenu = false; viewModel.selectTracks(filteredTracks.map { it.id }) }
                     )
                     DropdownMenuItem(
+                        text = { Text("Тема оформления…") },
+                        leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { showMoreMenu = false; showThemeDialog = true }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Очистить список…", color = MaterialTheme.colorScheme.error) },
                         onClick = { showMoreMenu = false; showClearDialog = true }
                     )
@@ -342,75 +397,80 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         }
 
+        Spacer(Modifier.height(6.dp))
+
         if (grouping == LibraryGrouping.PLAYLISTS) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilterChip(
+                CompactGlassChip(
+                    label = "Все (${db.tracks.size})",
                     selected = selectedId == null,
-                    onClick = { viewModel.selectPlaylist(null) },
-                    label = { Text("Все (${db.tracks.size})") }
+                    onClick = { viewModel.selectPlaylist(null) }
                 )
                 db.playlists.forEach { pl ->
                     val cnt = trackCountsByPlaylist[pl.id] ?: 0
-                    FilterChip(
+                    CompactGlassChip(
+                        label = "${pl.name} ($cnt)",
                         selected = selectedId == pl.id,
-                        onClick = { viewModel.selectPlaylist(pl.id) },
-                        label = { Text("${pl.name} ($cnt)") }
+                        onClick = { viewModel.selectPlaylist(pl.id) }
                     )
                 }
             }
         } else if (grouping == LibraryGrouping.FOLDERS && selectedFolder != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { viewModel.selectFolder(null) }) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                TextButton(onClick = { viewModel.selectFolder(null) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Все папки")
+                    Text("Папки")
                 }
                 Text(selectedFolder!!, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }) {
+                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text("В плейлист")
                 }
             }
         } else if (grouping == LibraryGrouping.ARTISTS && selectedArtist != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { viewModel.selectArtist(null) }) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(34.dp)) {
+                TextButton(onClick = { viewModel.selectArtist(null) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Все артисты")
+                    Text("Артисты")
                 }
                 Text(selectedArtist!!, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }) {
+                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text("В плейлист")
                 }
             }
         }
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { viewModel.setSearchQuery(it) },
-            placeholder = { Text("Поиск по названию или артисту") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                        Icon(Icons.Default.Close, contentDescription = "Очистить поиск")
+        AnimatedVisibility(visible = showSearchBar || searchQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { viewModel.setSearchQuery(it) },
+                placeholder = { Text("Поиск трека или артиста") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    IconButton(onClick = {
+                        viewModel.setSearchQuery("")
+                        showSearchBar = false
+                    }) {
+                        Icon(Icons.Default.Close, contentDescription = "Закрыть поиск")
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            )
+        }
 
         val showBucketOverview = (grouping == LibraryGrouping.FOLDERS && selectedFolder == null) ||
             (grouping == LibraryGrouping.ARTISTS && selectedArtist == null)
         if (showBucketOverview) {
             val qLower = searchQuery.trim().lowercase()
-            val buckets = remember(db.tracks, grouping, qLower) {
+            val buckets = remember(db.tracks, grouping, qLower, db.librarySort, db.librarySortAscending) {
                 val grouped = if (grouping == LibraryGrouping.FOLDERS) {
                     db.tracks.groupBy { it.folderName?.takeIf { f -> f.isNotBlank() } ?: "Без папки" }
                 } else {
@@ -449,128 +509,107 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     TrackFilter.ERRORS -> errorCount
                     TrackFilter.NEEDS_CONFIRMATION -> confirmCount
                 }
-                val essential = f in setOf(TrackFilter.ALL, TrackFilter.NOT_DOWNLOADED, TrackFilter.READY_OFFLINE)
+                val essential = f == TrackFilter.ALL || f == TrackFilter.NOT_DOWNLOADED || f == TrackFilter.READY_OFFLINE
                 if (essential || count > 0 || statusFilter == f) {
-                    FilterChip(
+                    CompactGlassChip(
+                        label = "${f.label} ($count)",
                         selected = statusFilter == f,
-                        onClick = { viewModel.setStatusFilter(f) },
-                        label = { Text("${f.label} ($count)") }
+                        onClick = { viewModel.setStatusFilter(f) }
                     )
                 }
             }
         }
 
         GlassCard(
-            cornerRadius = 22.dp,
-            contentPadding = 12.dp,
+            cornerRadius = 16.dp,
+            contentPadding = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
+                .padding(vertical = 6.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selectedTrackIds.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Оффлайн: $readyCount из ${playlistTracks.size}",
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = { showClearDialog = true },
-                        enabled = playlistTracks.isNotEmpty() || db.playlists.isNotEmpty()
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (selectedId == null) "Очистить всё" else "Очистить",
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Text(
-                    "Сортировка: ${db.librarySort.label} ${if (db.librarySortAscending) "↑" else "↓"}" +
-                        (if (blockedCount > 0 || errorCount > 0 || confirmCount > 0) " • ВК уд.: $blockedCount • Ош.: $errorCount" else "") +
-                        if (healingCount > 0) " • Качается: $healingCount" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (selectedTrackIds.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = { viewModel.downloadSelected(selectedId) },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Скачать (${selectedTrackIds.size})", maxLines = 1) }
-                        IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }) {
-                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(
-                            onClick = {
-                                pendingDeleteIds = selectedTrackIds.toList()
-                                pendingDeleteLabel = ""
-                            }
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
-                        }
-                        IconButton(onClick = { viewModel.clearSelection() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Снять выделение")
-                        }
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (notDownloadedCount > 0) {
-                            Button(
-                                onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("Скачать ($notDownloadedCount)", maxLines = 1) }
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.playTracks(filteredTracks) },
-                            enabled = readyCount > 0,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Играть всё", maxLines = 1) }
-                    }
-                }
-                if (blockedCount > 0 && selectedTrackIds.isEmpty()) {
-                    OutlinedButton(
-                        onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = false) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Восстановить удалённые ВК ($blockedCount)") }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val selectableVisible = filteredTracks.filter { !it.isPlayableOffline }.map { it.id }
-                    TextButton(
+                    Text(
+                        "Выбрано: ${selectedTrackIds.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp)
+                    )
+                    CompactGlassChip(
+                        label = "Скачать",
+                        selected = true,
+                        onClick = { viewModel.downloadSelected(selectedId) }
+                    )
+                    IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(
                         onClick = {
-                            if (selectableVisible.isNotEmpty()) viewModel.selectTracks(selectableVisible)
-                            else viewModel.selectTracks(filteredTracks.map { it.id })
+                            pendingDeleteIds = selectedTrackIds.toList()
+                            pendingDeleteLabel = ""
                         },
-                        enabled = filteredTracks.isNotEmpty()
-                    ) { Text("Выбрать видимые (${selectableVisible.ifEmpty { filteredTracks }.size})") }
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                    }
+                    IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Снять выделение")
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(
+                            "Оффлайн: $readyCount/${playlistTracks.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            "${db.librarySort.label} ${if (db.librarySortAscending) "↑" else "↓"}" +
+                                (if (blockedCount > 0) " • ВК: $blockedCount" else "") +
+                                if (errorCount > 0) " • Ош.: $errorCount" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (notDownloadedCount > 0) {
+                        CompactGlassChip(
+                            label = "Скачать ($notDownloadedCount)",
+                            selected = true,
+                            onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) }
+                        )
+                    }
+                    if (blockedCount > 0) {
+                        CompactGlassChip(
+                            label = "ВК ($blockedCount)",
+                            selected = false,
+                            onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = false) }
+                        )
+                    }
                     if (errorCount > 0) {
-                        TextButton(onClick = { viewModel.retryFailed(selectedId) }) {
-                            Text("Повтор ошибок ($errorCount)")
-                        }
+                        CompactGlassChip(
+                            label = "Повтор",
+                            selected = false,
+                            onClick = { viewModel.retryFailed(selectedId) }
+                        )
                     }
-                    if (healingCount > 0) {
-                        TextButton(onClick = { viewModel.stopHealing() }) {
-                            Text("Стоп", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
+                    CompactGlassChip(
+                        label = "Играть",
+                        selected = readyCount > 0,
+                        leadingIcon = Icons.Default.PlayArrow,
+                        onClick = { if (readyCount > 0) viewModel.playTracks(filteredTracks) }
+                    )
                 }
             }
         }
@@ -624,6 +663,14 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         }
         }
+    }
+
+    if (showThemeDialog) {
+        ThemePickerDialog(
+            selectedTheme = db.effectiveTheme,
+            onSelect = { viewModel.updateTheme(it) },
+            onDismiss = { showThemeDialog = false }
+        )
     }
 
     if (showCreatePlaylistDialog) {
