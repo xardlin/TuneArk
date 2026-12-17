@@ -6,6 +6,7 @@ import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
+import com.savewave.app.station.YandexStationCastManager
 import com.savewave.app.vpn.BuiltInVpnManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,9 @@ class SaveWaveApp : Application() {
         private set
 
     lateinit var vpnManager: BuiltInVpnManager
+        private set
+
+    lateinit var stationCastManager: YandexStationCastManager
         private set
 
     fun isNetworkAllowed(): Boolean = !trackStore.state.value.offlineOnly
@@ -100,6 +104,7 @@ class SaveWaveApp : Application() {
 
         NewPipe.init(OkHttpDownloader(httpClient))
         artworkLyricsRepo = ArtworkAndLyricsRepository(this, httpClient)
+        stationCastManager = YandexStationCastManager(this, trackStore, httpClient)
 
         if (isNetworkAllowed() && trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

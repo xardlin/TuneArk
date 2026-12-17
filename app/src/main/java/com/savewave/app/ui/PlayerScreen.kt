@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
@@ -82,6 +84,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.savewave.app.player.SaveWaveMediaService
+import com.savewave.app.station.DiscoveredStation
+import com.savewave.app.station.StationCastUiState
+import com.savewave.app.station.StationConnStatus
 import kotlin.math.abs
 
 private enum class PlayerViewMode(val label: String) {
@@ -97,6 +102,8 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     val lyricsState by viewModel.lyricsState.collectAsState()
     val eqState by viewModel.eqState.collectAsState()
     val stopAfterCurrent by viewModel.stopAfterCurrent.collectAsState()
+    val stationCast by viewModel.stationCastState.collectAsState()
+    val isStationConnected = stationCast.status == StationConnStatus.CONNECTED
 
     var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
     var dragPosMs by remember { mutableStateOf<Float?>(null) }
@@ -104,9 +111,23 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     var showEqDialog by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showCarMode by rememberSaveable { mutableStateOf(false) }
+    var showStationDialog by rememberSaveable { mutableStateOf(false) }
+    var showYandexOAuth by rememberSaveable { mutableStateOf(false) }
 
-    val durationFloat = player.durationMs.coerceAtLeast(1L).toFloat()
-    val displayPosMs = (dragPosMs?.toLong() ?: player.positionMs).coerceIn(0L, player.durationMs.coerceAtLeast(0L))
+    val castActiveTrack = stationCast.activeQueue.getOrNull(stationCast.activeIndex)
+    val effectivePlayer = if (isStationConnected) {
+        player.copy(
+            isPlaying = stationCast.playerState.status == "playing",
+            title = castActiveTrack?.title ?: stationCast.playerState.title.ifBlank { player.title },
+            artist = castActiveTrack?.artist ?: stationCast.playerState.artist.ifBlank { player.artist },
+            sourceLabel = "Станция: ${stationCast.connectedStation?.name ?: "Яндекс"}",
+            positionMs = (stationCast.playerState.progressSec * 1000.0).toLong().coerceAtLeast(0L),
+            durationMs = (stationCast.playerState.durationSec * 1000.0).toLong().coerceAtLeast((castActiveTrack?.durationSec ?: 0L) * 1000L)
+        )
+    } else player
+
+    val durationFloat = effectivePlayer.durationMs.coerceAtLeast(1L).toFloat()
+    val displayPosMs = (dragPosMs?.toLong() ?: effectivePlayer.positionMs).coerceIn(0L, effectivePlayer.durationMs.coerceAtLeast(0L))
 
     Column(
         modifier = Modifier
@@ -136,6 +157,21 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("Авто") }
             )
+            FilterChip(
+                selected = isStationConnected,
+                onClick = {
+                    showStationDialog = true
+                    if (!isStationConnected) viewModel.discoverStations()
+                },
+                leadingIcon = {
+                    Icon(
+                        if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text(if (isStationConnected) "Станция" else "Колонка") }
+            )
         }
 
         Box(
@@ -145,7 +181,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             contentAlignment = Alignment.Center
         ) {
             when (viewMode) {
-                PlayerViewMode.COVER -> CoverArtworkPane(player, coverBitmap)
+                PlayerViewMode.COVER -> CoverArtworkPane(effectivePlayer, coverBitmap)
                 PlayerViewMode.LYRICS -> LyricsPane(
                     lyricsState = lyricsState,
                     positionMs = displayPosMs,
@@ -170,14 +206,14 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     dragPosMs = null
                 },
                 valueRange = 0f..durationFloat,
-                enabled = player.durationMs > 0L
+                enabled = effectivePlayer.durationMs > 0L
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(formatMmSs(displayPosMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(formatMmSs(player.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatMmSs(effectivePlayer.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Row(
@@ -203,7 +239,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     shape = CircleShape
                 ) {
                     Icon(
-                        if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (effectivePlayer.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Старт/Пауза",
                         modifier = Modifier.size(36.dp)
                     )
@@ -282,7 +318,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
 
     if (showCarMode) {
         CarModeDialog(
-            player = player,
+            player = effectivePlayer,
             stopAfterCurrent = stopAfterCurrent,
             onTogglePlayPause = { viewModel.togglePlayPause() },
             onPrev = { viewModel.skipPrev() },
@@ -290,6 +326,31 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             onSeekRelative = { viewModel.seekRelative(it) },
             onToggleStopAfterCurrent = { viewModel.toggleStopAfterCurrent() },
             onDismiss = { showCarMode = false }
+        )
+    }
+
+    if (showStationDialog) {
+        StationCastDialog(
+            castState = stationCast,
+            hasYandexToken = viewModel.getYmToken().isNotBlank(),
+            onLoginYandex = { showYandexOAuth = true },
+            onDiscover = { viewModel.discoverStations() },
+            onConnect = { st -> viewModel.connectStation(st) },
+            onResetPin = { st -> viewModel.resetStationPinAndConnect(st) },
+            onVolumeChange = { v -> viewModel.setStationVolume(v) },
+            onSwitchBluetooth = { viewModel.switchStationToBluetooth() },
+            onDisconnect = { viewModel.disconnectStation() },
+            onDismiss = { showStationDialog = false }
+        )
+    }
+
+    if (showYandexOAuth) {
+        YandexOAuthDialog(
+            onDismiss = { showYandexOAuth = false },
+            onTokenCaptured = { token ->
+                showYandexOAuth = false
+                viewModel.saveYmOAuthToken(token)
+            }
         )
     }
 
@@ -769,4 +830,102 @@ private fun CarModeDialog(
             }
         }
     }
+}
+
+@Composable
+private fun StationCastDialog(
+    castState: StationCastUiState,
+    hasYandexToken: Boolean,
+    onLoginYandex: () -> Unit,
+    onDiscover: () -> Unit,
+    onConnect: (DiscoveredStation) -> Unit,
+    onResetPin: (DiscoveredStation) -> Unit,
+    onVolumeChange: (Double) -> Unit,
+    onSwitchBluetooth: () -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var volSlider by remember(castState.playerState.volume) { mutableStateOf(castState.playerState.volume.toFloat().coerceIn(0f, 1f)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Яндекс Станция (без взлома и HA)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (!hasYandexToken) {
+                    Text(
+                        "Войдите в Яндекс-аккаунт (к которому привязана Станция), чтобы получить локальный ключ Glagol.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(onClick = onLoginYandex, modifier = Modifier.fillMaxWidth()) {
+                        Text("Войти в Яндекс (OAuth)")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onDiscover,
+                        enabled = !castState.isDiscovering,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (castState.isDiscovering) "Ищем в Wi-Fi…" else "Найти в Wi-Fi")
+                    }
+                    if (hasYandexToken) {
+                        OutlinedButton(onClick = onLoginYandex) { Text("Аккаунт") }
+                    }
+                }
+                castState.lastError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                val connected = castState.connectedStation
+                if (connected != null && castState.status == StationConnStatus.CONNECTED) {
+                    Text(
+                        "Подключено: ${connected.name} (${connected.lanIp})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text("Громкость Станции: ${(volSlider * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = volSlider,
+                        onValueChange = { volSlider = it },
+                        onValueChangeFinished = { onVolumeChange(volSlider.toDouble()) }
+                    )
+                    if (connected.supportsBluetoothSink) {
+                        OutlinedButton(onClick = onSwitchBluetooth, modifier = Modifier.fillMaxWidth()) {
+                            Text("Включить Bluetooth на Станции (для Opus / без Плюса)")
+                        }
+                    } else {
+                        Text("У Станции Лайт 1 нет классического Bluetooth — передача только MP3/M4A/FLAC по Wi-Fi.", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
+                        Text("Отключиться", color = MaterialTheme.colorScheme.error)
+                    }
+                } else if (connected != null && castState.status == StationConnStatus.PIN_MISMATCH) {
+                    OutlinedButton(onClick = { onResetPin(connected) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Сбросить ключ и переподключиться к ${connected.name}")
+                    }
+                }
+                if (castState.stations.isEmpty() && !castState.isDiscovering) {
+                    Text(
+                        "Станции в текущей Wi-Fi сети не найдены. Убедитесь, что телефон и колонка в одном роутере (без гостевой изоляции).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    castState.stations.forEach { st ->
+                        val isSel = connected?.deviceId == st.deviceId && castState.status == StationConnStatus.CONNECTED
+                        OutlinedButton(
+                            onClick = { onConnect(st) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (isSel) "✓ ${st.name} (${st.lanIp})" else "${st.name} • ${st.platform.ifBlank { "Glagol" }} (${st.lanIp})")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Готово") }
+        }
+    )
 }

@@ -41,6 +41,9 @@ import com.savewave.app.network.NetworkDiagnostics
 import com.savewave.app.network.NetworkDiagnosticsReport
 import com.savewave.app.network.ReleaseUpdateInfo
 import com.savewave.app.player.SaveWaveMediaService
+import com.savewave.app.station.DiscoveredStation
+import com.savewave.app.station.StationCastUiState
+import com.savewave.app.station.StationConnStatus
 import java.io.File
 import com.savewave.app.recognize.ShazamMatchResult
 import com.savewave.app.recognize.ShazamRecognizer
@@ -128,6 +131,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val batchStatus: StateFlow<HealWorker.BatchDownloadStatus?> = HealWorker.batchStatus
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
     val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
+    val stationCastState: StateFlow<StationCastUiState> = app.stationCastManager.state
     val diagnosticsLogs: StateFlow<List<String>> = DiagnosticsLog.logs
 
     private val _diagnosticsReport = MutableStateFlow<NetworkDiagnosticsReport?>(null)
@@ -1050,19 +1054,27 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun playTracks(tracks: List<TrackItem>, startTrackId: String? = null) {
-        val mc = controller ?: run {
-            _bannerMessage.value = "Плеер ещё подключается, попробуйте через секунду"
-            return
-        }
-        val mediaItems = tracks.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
-        if (mediaItems.isEmpty()) {
+        val playableTracks = tracks.filter { it.isPlayableOffline }
+        if (playableTracks.isEmpty()) {
             _bannerMessage.value = "Сначала скачайте треки для оффлайна"
             return
         }
         val startIndex = if (startTrackId != null) {
-            mediaItems.indexOfFirst { it.mediaId == startTrackId }.coerceAtLeast(0)
-        } else {
-            0
+            playableTracks.indexOfFirst { it.id == startTrackId }.coerceAtLeast(0)
+        } else 0
+        if (stationCastState.value.status == StationConnStatus.CONNECTED) {
+            controller?.pause()
+            app.stationCastManager.playQueue(playableTracks, startIndex)
+            return
+        }
+        val mc = controller ?: run {
+            _bannerMessage.value = "Плеер ещё подключается, попробуйте через секунду"
+            return
+        }
+        val mediaItems = playableTracks.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
+        if (mediaItems.isEmpty()) {
+            _bannerMessage.value = "Сначала скачайте треки для оффлайна"
+            return
         }
         mc.setMediaItems(mediaItems, startIndex, 0L)
         mc.prepare()
@@ -1072,6 +1084,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePlayPause() {
+        val stCast = stationCastState.value
+        if (stCast.status == StationConnStatus.CONNECTED) {
+            if (stCast.playerState.status == "playing") app.stationCastManager.sendPause()
+            else app.stationCastManager.sendPlay()
+            return
+        }
         val mc = controller ?: return
         if (mc.isPlaying) {
             mc.pause()
@@ -1088,6 +1106,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun skipNext() {
+        if (stationCastState.value.status == StationConnStatus.CONNECTED) {
+            app.stationCastManager.sendNext()
+            return
+        }
         controller?.let {
             if (it.hasNextMediaItem()) it.seekToNextMediaItem()
             syncPlayerUi()
@@ -1095,6 +1117,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun skipPrev() {
+        if (stationCastState.value.status == StationConnStatus.CONNECTED) {
+            app.stationCastManager.sendPrev()
+            return
+        }
         controller?.let {
             if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem()
             syncPlayerUi()
@@ -1102,6 +1128,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun seekTo(positionMs: Long) {
+        if (stationCastState.value.status == StationConnStatus.CONNECTED) {
+            app.stationCastManager.sendSeekSec((positionMs / 1000L).coerceAtLeast(0L))
+            return
+        }
         controller?.seekTo(positionMs.coerceAtLeast(0L))
         syncPlayerUi()
     }
@@ -1550,6 +1580,51 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             res.onSuccess(onApkReady)
                 .onFailure { err -> _bannerMessage.value = "Ошибка обновления: ${err.message}" }
         }
+    }
+
+    fun saveYmOAuthToken(token: String) {
+        store.saveYmToken(token)
+        _bannerMessage.value = "Яндекс-аккаунт подключён для Станций и ЯМ"
+        discoverStations()
+    }
+
+    fun discoverStations() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим для поиска Станций"
+            return
+        }
+        viewModelScope.launch {
+            val res = app.stationCastManager.discoverStations()
+            res.onFailure { err -> _bannerMessage.value = err.message ?: "Станции не найдены" }
+        }
+    }
+
+    fun connectStation(station: DiscoveredStation) {
+        controller?.pause()
+        val stateTracks = store.state.value.tracks
+        val curId = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId
+        val curTrack = curId?.let { id -> stateTracks.firstOrNull { it.id == id && it.isPlayableOffline } }
+        val pid = curTrack?.playlistId ?: _selectedPlaylistId.value
+        val queue = stateTracks.filter { (pid == null || it.playlistId == pid) && it.isPlayableOffline }
+        if (queue.isNotEmpty()) {
+            val idx = curTrack?.let { ct -> queue.indexOfFirst { it.id == ct.id }.coerceAtLeast(0) } ?: 0
+            app.stationCastManager.playQueue(queue, idx)
+        }
+        app.stationCastManager.connect(station)
+    }
+
+    fun resetStationPinAndConnect(station: DiscoveredStation) {
+        controller?.pause()
+        app.stationCastManager.resetPinAndConnect(station)
+    }
+
+    fun disconnectStation() = app.stationCastManager.disconnect()
+
+    fun setStationVolume(volume01: Double) = app.stationCastManager.sendVolume(volume01)
+
+    fun switchStationToBluetooth() {
+        app.stationCastManager.enableStationBluetooth()
+        _bannerMessage.value = "Отправлена команда Bluetooth на Станцию. Выберите Станцию в Bluetooth телефона"
     }
 
     override fun onCleared() {

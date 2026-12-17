@@ -442,6 +442,18 @@ class TrackStore(private val context: Context) {
 
     fun getVkCookieHeader(): String = secretPrefs.getString("vk_cookie_header", "") ?: ""
 
+    fun saveStationSpkiPin(deviceId: String, spkiSha256Hex: String) {
+        if (deviceId.isBlank() || spkiSha256Hex.isBlank()) return
+        secretPrefs.edit().putString("station_pin_$deviceId", spkiSha256Hex.lowercase()).commit()
+    }
+
+    fun getStationSpkiPin(deviceId: String): String? =
+        secretPrefs.getString("station_pin_$deviceId", null)?.takeIf { it.isNotBlank() }
+
+    fun clearStationSpkiPin(deviceId: String) {
+        secretPrefs.edit().remove("station_pin_$deviceId").commit()
+    }
+
     fun updateProxyConfig(proxy: ProxyConfig) {
         synchronized(lock) {
             persistLocked(_state.value.copy(proxy = proxy, vpnAutoDefaultMigrated = true))

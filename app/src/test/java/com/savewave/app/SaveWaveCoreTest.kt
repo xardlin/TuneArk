@@ -20,6 +20,9 @@ import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.recognize.ShazamRecognizer
+import com.savewave.app.station.HttpRangeSpec
+import com.savewave.app.station.StationLocalHttpServer
+import com.savewave.app.station.StationProtocol
 import com.savewave.app.vpn.BuiltInVpnManager
 import com.savewave.app.vpn.XrayConfigSanitizer
 import kotlinx.serialization.encodeToString
@@ -508,5 +511,47 @@ class SaveWaveCoreTest {
         assertFalse(raw.contains("password"))
         assertFalse(raw.contains("cookie"))
         assertTrue(raw.contains("\"lyricsOffsetMs\":-500"))
+    }
+
+    @Test
+    fun `station protocol glagol protobuf utf8 and range parser behave strictly`() {
+        val pb = StationProtocol.encodeExternalCommandProtobuf("audio_play", """{"title":"Привет"}""")
+        // tag 1 + len(10) + "audio_play"(10) + tag 2 + len(24 UTF-8 bytes) + 24 bytes = 38 bytes
+        assertEquals(38, pb.size)
+
+        assertTrue(StationProtocol.isStationNativeFormat("mp3"))
+        assertTrue(StationProtocol.isStationNativeFormat("flac"))
+        assertFalse(StationProtocol.isStationNativeFormat("webm"))
+        assertFalse(StationProtocol.supportsClassicBluetooth("yandexmicro"))
+        assertTrue(StationProtocol.supportsClassicBluetooth("yandexstation_2"))
+
+        val env = StationProtocol.buildEnvelope(
+            conversationToken = "tok1",
+            requestId = "req1",
+            sentTimeMs = StationProtocol.monotonicSentTime(1000L, 1000L),
+            payloadJsonObj = StationProtocol.buildAudioPlayPayload("http://192.168.1.5:1234/t/sec/a.mp3", "mp3", "id1", "Привет", "Исполнитель")
+        )
+        assertTrue(env.contains("\"conversationToken\":\"tok1\""))
+        assertTrue(env.contains("\"sentTime\":1001"))
+        assertTrue(env.contains("\"command\":\"externalCommandBypass\""))
+
+        val (ps, invalid) = StationProtocol.parseStationStateMessage(
+            """{"state":{"aliceState":"IDLE","volume":0.6,"playerState":{"status":"playing","progress":12.5,"duration":200.0,"title":"Track"}}}"""
+        )
+        assertFalse(invalid)
+        assertEquals("playing", ps?.status)
+        assertEquals(12.5, ps?.progressSec ?: 0.0, 0.01)
+        assertEquals(200.0, ps?.durationSec ?: 0.0, 0.01)
+
+        val (_, tokenBad) = StationProtocol.parseStationStateMessage("""{"status":"AUTH_TOKEN_INVALID"}""")
+        assertTrue(tokenBad)
+
+        assertEquals(HttpRangeSpec.Full, StationLocalHttpServer.parseHttpRange(null, 1000L))
+        assertEquals(HttpRangeSpec.Full, StationLocalHttpServer.parseHttpRange("items=0-5", 1000L))
+        assertEquals(HttpRangeSpec.Partial(100L, 999L), StationLocalHttpServer.parseHttpRange("bytes=100-", 1000L))
+        assertEquals(HttpRangeSpec.Partial(800L, 999L), StationLocalHttpServer.parseHttpRange("bytes=-200", 1000L))
+        assertEquals(HttpRangeSpec.Partial(0L, 999L), StationLocalHttpServer.parseHttpRange("bytes=0-5000", 1000L))
+        assertEquals(HttpRangeSpec.Unsatisfiable, StationLocalHttpServer.parseHttpRange("bytes=0-10,20-30", 1000L))
+        assertEquals(HttpRangeSpec.Unsatisfiable, StationLocalHttpServer.parseHttpRange("bytes=1000-1100", 1000L))
     }
 }
