@@ -1,9 +1,11 @@
 package com.savewave.app
 
+import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.healer.YoutubeMediaDownloader
 import com.savewave.app.importer.LinkResolver
+import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.MultiPlatformImporter
 import com.savewave.app.importer.PlaylistParsers
 import com.savewave.app.importer.ResolvedLink
@@ -12,6 +14,7 @@ import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
@@ -553,5 +556,42 @@ class SaveWaveCoreTest {
         assertEquals(HttpRangeSpec.Partial(0L, 999L), StationLocalHttpServer.parseHttpRange("bytes=0-5000", 1000L))
         assertEquals(HttpRangeSpec.Unsatisfiable, StationLocalHttpServer.parseHttpRange("bytes=0-10,20-30", 1000L))
         assertEquals(HttpRangeSpec.Unsatisfiable, StationLocalHttpServer.parseHttpRange("bytes=1000-1100", 1000L))
+    }
+
+    @Test
+    fun `local audio importer parses unknown artists excludes noise and sortTracks orders cleanly`() {
+        val (a1, t1) = LocalAudioImporter.parseArtistAndTitle(
+            rawArtist = "<unknown>",
+            rawTitle = "I Am Abomination – Dirty Diana (Cover)",
+            displayName = "01. I Am Abomination - Dirty Diana.mp3"
+        )
+        assertEquals("I Am Abomination", a1)
+        assertEquals("Dirty Diana (Cover)", t1)
+
+        val (a2, t2) = LocalAudioImporter.parseArtistAndTitle(
+            rawArtist = "",
+            rawTitle = "",
+            displayName = "05 - Wildways - Мрак.flac"
+        )
+        assertEquals("Wildways", a2)
+        assertEquals("Мрак", t2)
+
+        assertTrue(LocalAudioImporter.isExcludedFolder("Music/TuneArk/Rock/", "TuneArk"))
+        assertTrue(LocalAudioImporter.isExcludedFolder("Recordings/Voice Notes/", "Voice Notes"))
+        assertTrue(LocalAudioImporter.isExcludedFolder("WhatsApp/Media/WhatsApp Audio/", "WhatsApp Audio"))
+        assertFalse(LocalAudioImporter.isExcludedFolder("Music/Rock/", "Rock"))
+        assertFalse(LocalAudioImporter.isExcludedFolder("Music/Callum/", "Callum"))
+        assertEquals("Rock", LocalAudioImporter.extractFolderName("Music/Rock/", "Music"))
+
+        val tracks = listOf(
+            TrackItem("1", "p", "Zebra", "Beta", durationSec = 120, sourcePlatform = SourcePlatform.LOCAL_FILE, addedAtEpochMs = 100L),
+            TrackItem("2", "p", "Alpha", "Zulu", durationSec = 240, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = "/tmp/2.mp3", addedAtEpochMs = 300L),
+            TrackItem("3", "p", "Middle", "Alpha", durationSec = 180, sourcePlatform = SourcePlatform.LOCAL_FILE, addedAtEpochMs = 200L)
+        )
+        assertEquals(listOf("3", "1", "2"), TrackStore.sortTracks(tracks, LibrarySort.TITLE, ascending = true).map { it.id })
+        assertEquals(listOf("2", "3", "1"), TrackStore.sortTracks(tracks, LibrarySort.ARTIST, ascending = true).map { it.id })
+        assertEquals(listOf("2", "3", "1"), TrackStore.sortTracks(tracks, LibrarySort.RECENT, ascending = false).map { it.id })
+        assertEquals(listOf("2", "3", "1"), TrackStore.sortTracks(tracks, LibrarySort.DURATION, ascending = false).map { it.id })
+        assertEquals("2", TrackStore.sortTracks(tracks, LibrarySort.OFFLINE_FIRST, ascending = false).first().id)
     }
 }

@@ -102,7 +102,9 @@ data class TrackItem(
     val lastError: String? = null,
     val lyricsOffsetMs: Int = 0,
     val replayGainDb: Float? = null,
-    val userEdited: Boolean = false
+    val userEdited: Boolean = false,
+    val folderName: String? = null,
+    val addedAtEpochMs: Long = 0L
 ) {
     val isPlayableOffline: Boolean
         get() = status == TrackStatus.READY_OFFLINE && !localPath.isNullOrBlank()
@@ -152,8 +154,26 @@ data class AppDatabaseState(
     val replayGainEnabled: Boolean = true,
     val autoResumeBluetooth: Boolean = false,
     val wifiOnlyDownloads: Boolean = false,
-    val offlineOnly: Boolean = false
+    val offlineOnly: Boolean = false,
+    val librarySort: LibrarySort = LibrarySort.RECENT,
+    val librarySortAscending: Boolean = false
 )
+
+enum class LibrarySort(val label: String) {
+    RECENT("Недавние"),
+    TITLE("По названию"),
+    ARTIST("По артисту"),
+    ALBUM("По альбому"),
+    DURATION("По длительности"),
+    OFFLINE_FIRST("Сначала оффлайн")
+}
+
+enum class LibraryGrouping(val label: String) {
+    PLAYLISTS("Плейлисты"),
+    FOLDERS("Папки"),
+    ARTISTS("Артисты"),
+    ALL_TRACKS("Все треки")
+}
 
 enum class TrackFilter(val label: String) {
     ALL("Все"),
@@ -200,7 +220,9 @@ data class BackupTrackDto(
     val matchConfidence: Double = 0.0,
     val lyricsOffsetMs: Int = 0,
     val replayGainDb: Float? = null,
-    val userEdited: Boolean = false
+    val userEdited: Boolean = false,
+    val folderName: String? = null,
+    val addedAtEpochMs: Long = 0L
 )
 
 @Serializable

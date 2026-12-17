@@ -11,15 +11,19 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +56,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -137,26 +142,39 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayerViewMode.entries.forEach { mode ->
-                val text = if (mode == PlayerViewMode.QUEUE && player.queue.isNotEmpty()) {
-                    "${mode.label} (${player.queue.size})"
-                } else {
-                    mode.label
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlayerViewMode.entries.forEach { mode ->
+                    val text = if (mode == PlayerViewMode.QUEUE && player.queue.isNotEmpty()) {
+                        "${mode.label} (${player.queue.size})"
+                    } else {
+                        mode.label
+                    }
+                    FilterChip(
+                        selected = viewMode == mode,
+                        onClick = { viewMode = mode },
+                        label = { Text(text, maxLines = 1, softWrap = false) }
+                    )
                 }
-                FilterChip(
-                    selected = viewMode == mode,
-                    onClick = { viewMode = mode },
-                    label = { Text(text) }
+            }
+            FilledTonalIconButton(
+                onClick = { showCarMode = true },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    Icons.Default.DirectionsCar,
+                    contentDescription = "Режим авто",
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            FilterChip(
-                selected = showCarMode,
-                onClick = { showCarMode = true },
-                leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Авто") }
-            )
             FilterChip(
                 selected = isStationConnected,
                 onClick = {
@@ -170,7 +188,13 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                         modifier = Modifier.size(16.dp)
                     )
                 },
-                label = { Text(if (isStationConnected) "Станция" else "Колонка") }
+                label = {
+                    Text(
+                        if (isStationConnected) "Станция" else "Колонка",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             )
         }
 
@@ -750,14 +774,18 @@ private fun CarModeDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color(0xFF060911)
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -769,6 +797,7 @@ private fun CarModeDialog(
                     Text("Режим авто", style = MaterialTheme.typography.titleMedium, color = Color(0xFF67E8F9))
                     OutlinedButton(onClick = onDismiss) { Text("Закрыть") }
                 }
+                Spacer(Modifier.height(16.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         player.title,
@@ -788,43 +817,62 @@ private fun CarModeDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledIconButton(onClick = onPrev, modifier = Modifier.size(72.dp)) {
-                        Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(40.dp))
+                    FilledIconButton(onClick = onPrev, modifier = Modifier.size(68.dp)) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(38.dp))
                     }
-                    FilledIconButton(onClick = onTogglePlayPause, modifier = Modifier.size(96.dp), shape = CircleShape) {
+                    FilledIconButton(onClick = onTogglePlayPause, modifier = Modifier.size(92.dp), shape = CircleShape) {
                         Icon(
                             if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = "Старт/Пауза",
-                            modifier = Modifier.size(54.dp)
+                            modifier = Modifier.size(50.dp)
                         )
                     }
-                    FilledIconButton(onClick = onNext, modifier = Modifier.size(72.dp)) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(40.dp))
+                    FilledIconButton(onClick = onNext, modifier = Modifier.size(68.dp)) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(38.dp))
                     }
                 }
+                Spacer(Modifier.height(20.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(onClick = { onSeekRelative(-15_000L) }, modifier = Modifier.height(54.dp)) {
-                        Icon(Icons.Default.Replay10, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("-15с", fontSize = 18.sp)
+                    OutlinedButton(
+                        onClick = { onSeekRelative(-15_000L) },
+                        modifier = Modifier.weight(1f).height(54.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Replay10, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("-15с", fontSize = 15.sp, maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = onToggleStopAfterCurrent, modifier = Modifier.height(54.dp)) {
-                        Icon(Icons.Default.StopCircle, contentDescription = null, tint = if (stopAfterCurrent) Color(0xFF67E8F9) else Color.White)
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (stopAfterCurrent) "Стоп: ВКЛ" else "Стоп после")
+                    OutlinedButton(
+                        onClick = onToggleStopAfterCurrent,
+                        modifier = Modifier.weight(1.25f).height(54.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.StopCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (stopAfterCurrent) Color(0xFF67E8F9) else Color.White
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (stopAfterCurrent) "Стоп: ВКЛ" else "Стоп трек", fontSize = 14.sp, maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = { onSeekRelative(15_000L) }, modifier = Modifier.height(54.dp)) {
-                        Icon(Icons.Default.Forward10, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("+15с", fontSize = 18.sp)
+                    OutlinedButton(
+                        onClick = { onSeekRelative(15_000L) },
+                        modifier = Modifier.weight(1f).height(54.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Forward10, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("+15с", fontSize = 15.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }

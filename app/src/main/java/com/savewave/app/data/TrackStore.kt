@@ -5,16 +5,19 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.importer.LocalScanResult
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.BackupTrackDto
 import com.savewave.app.model.DedupeResult
 import com.savewave.app.model.ExportFolderTemplate
+import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.PlaybackSnapshot
 import com.savewave.app.model.PlaylistAuditSummary
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
+import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.SyncResult
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
@@ -322,7 +325,8 @@ class TrackStore(private val context: Context) {
             val doomedIds = doomedTracks.map { it.id }.toSet()
             val nextQueue = if (playlistId == null) emptyList() else cur.healQueueIds.filterNot { it in doomedIds }
             persistLocked(cur.copy(playlists = nextPlaylists, tracks = nextTracks, healQueueIds = nextQueue), withBackup = true)
-            doomedTracks.mapNotNull { it.localPath } to doomedIds
+            val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
+            doomedTracks.mapNotNull { it.localPath }.filter { it !in remainingPaths } to doomedIds
         }
         pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
         if (playlistId == null) {
@@ -344,7 +348,8 @@ class TrackStore(private val context: Context) {
             val nextTracks = cur.tracks.filterNot { it.id in doomedIds }
             val nextQueue = cur.healQueueIds.filterNot { it in doomedIds }
             persistLocked(cur.copy(tracks = nextTracks, healQueueIds = nextQueue), withBackup = true)
-            doomedTracks.mapNotNull { it.localPath } to doomedIds
+            val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
+            doomedTracks.mapNotNull { it.localPath }.filter { it !in remainingPaths } to doomedIds
         }
         pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
         return removedIds
@@ -375,7 +380,8 @@ class TrackStore(private val context: Context) {
                 }
             }
             persistLocked(cur.copy(tracks = nextTracks), withBackup = true)
-            targets.mapNotNull { it.localPath } to resetSet
+            val keptPaths = nextTracks.mapNotNull { it.localPath }.toSet()
+            targets.mapNotNull { it.localPath }.filter { it !in keptPaths } to resetSet
         }
         pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
         return resetIds
@@ -543,6 +549,94 @@ class TrackStore(private val context: Context) {
         }
     }
 
+    fun updateLibrarySort(sort: LibrarySort, ascending: Boolean) {
+        synchronized(lock) {
+            val cur = _state.value
+            persistLocked(cur.copy(librarySort = sort, librarySortAscending = ascending), withBackup = false)
+        }
+    }
+
+    fun createUserPlaylist(name: String): PlaylistEntry? {
+        val cleanName = name.trim().take(80)
+        if (cleanName.isBlank()) return null
+        return synchronized(lock) {
+            val cur = _state.value
+            val existing = cur.playlists.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+            if (existing != null) return@synchronized existing
+            val id = "usr_${System.currentTimeMillis()}_${cleanName.hashCode().toUInt().toString(16)}"
+            val entry = PlaylistEntry(
+                id = id,
+                name = cleanName,
+                sourcePlatform = SourcePlatform.LOCAL_FILE
+            )
+            persistLocked(cur.copy(playlists = cur.playlists + entry), withBackup = true)
+            entry
+        }
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String): Boolean {
+        val cleanName = newName.trim().take(80)
+        if (cleanName.isBlank()) return false
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.playlists.none { it.id == playlistId }) return@synchronized false
+            val next = cur.playlists.map { if (it.id == playlistId) it.copy(name = cleanName) else it }
+            persistLocked(cur.copy(playlists = next), withBackup = true)
+            true
+        }
+    }
+
+    fun assignTracksToPlaylist(
+        trackIds: Collection<String>,
+        targetPlaylistId: String,
+        copy: Boolean
+    ): SyncResult {
+        val targetSet = trackIds.toSet()
+        if (targetSet.isEmpty()) return SyncResult(0, 0)
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.playlists.none { it.id == targetPlaylistId }) return@synchronized SyncResult(0, 0)
+            val existingKeysInTarget = cur.tracks
+                .filter { it.playlistId == targetPlaylistId }
+                .map { trackMatchKey(it) }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            var addedOrMoved = 0
+            var skipped = 0
+            val nextTracks = if (!copy) {
+                cur.tracks.map { t ->
+                    if (t.id !in targetSet) t
+                    else if (t.playlistId == targetPlaylistId) { skipped++; t }
+                    else {
+                        val k = trackMatchKey(t)
+                        if (k.isNotBlank() && !existingKeysInTarget.add(k)) { skipped++; t }
+                        else { addedOrMoved++; t.copy(playlistId = targetPlaylistId) }
+                    }
+                }
+            } else {
+                val clones = mutableListOf<TrackItem>()
+                cur.tracks.forEach { t ->
+                    if (t.id in targetSet) {
+                        val k = trackMatchKey(t)
+                        if (t.playlistId == targetPlaylistId || (k.isNotBlank() && !existingKeysInTarget.add(k))) {
+                            skipped++
+                        } else {
+                            addedOrMoved++
+                            clones += t.copy(
+                                id = "${t.id}_cp_${java.util.UUID.randomUUID().toString().take(8)}",
+                                playlistId = targetPlaylistId,
+                                addedAtEpochMs = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                }
+                cur.tracks + clones
+            }
+            if (addedOrMoved > 0) persistLocked(cur.copy(tracks = nextTracks), withBackup = true)
+            SyncResult(added = addedOrMoved, kept = skipped)
+        }
+    }
+
     fun updateTrackMetadata(
         trackId: String,
         artist: String,
@@ -627,42 +721,82 @@ class TrackStore(private val context: Context) {
         return result
     }
 
-    /** Adopts scanned local audio files and also relinks missing tracks matching artist + title. */
-    fun adoptLocalTracks(localPlaylist: PlaylistEntry, scannedTracks: List<TrackItem>): SyncResult {
-        return synchronized(lock) {
+    /** Adopts scanned local audio files (flat or folder playlists), repairs un-edited tags & cleans stale scan noise. */
+    fun adoptLocalScan(scan: LocalScanResult, replaceStaleLocal: Boolean = true): SyncResult {
+        val (pathsToDelete, result) = synchronized(lock) {
             val cur = _state.value
-            val byKeyScanned = scannedTracks.associateBy { trackMatchKey(it) }
+            val byKeyScanned = scan.tracks.associateBy { trackMatchKey(it) }
+            val byIdScanned = scan.tracks.associateBy { it.id }
             var relinked = 0
-            val updatedExisting = cur.tracks.map { t ->
+            val doomedLocalPaths = mutableListOf<String>()
+
+            val updatedExisting = cur.tracks.mapNotNull { t ->
+                val isLocalBucket = t.playlistId == "local_library" || t.playlistId.startsWith("local_dir_")
+                val scannedMatch = byIdScanned[t.id]
+                if (isLocalBucket && replaceStaleLocal && scannedMatch == null && !t.userEdited) {
+                    t.localPath?.let { doomedLocalPaths += it }
+                    return@mapNotNull null
+                }
+                if (scannedMatch != null) {
+                    return@mapNotNull if (t.userEdited) {
+                        t.copy(folderName = scannedMatch.folderName ?: t.folderName)
+                    } else {
+                        t.copy(
+                            playlistId = if (isLocalBucket) scannedMatch.playlistId else t.playlistId,
+                            artist = scannedMatch.artist,
+                            title = scannedMatch.title,
+                            albumName = scannedMatch.albumName ?: t.albumName,
+                            folderName = scannedMatch.folderName ?: t.folderName,
+                            addedAtEpochMs = if (t.addedAtEpochMs > 0L) t.addedAtEpochMs else scannedMatch.addedAtEpochMs,
+                            localPath = scannedMatch.localPath ?: t.localPath,
+                            localExt = scannedMatch.localExt ?: t.localExt,
+                            replayGainDb = scannedMatch.replayGainDb ?: t.replayGainDb
+                        )
+                    }
+                }
                 if (!t.isPlayableOffline) {
                     val matched = byKeyScanned[trackMatchKey(t)]
                     if (matched != null && !matched.localPath.isNullOrBlank()) {
                         relinked++
-                        t.copy(
+                        return@mapNotNull t.copy(
                             localPath = matched.localPath,
                             localExt = matched.localExt,
                             status = TrackStatus.READY_OFFLINE,
                             healedSource = "Локальный файл",
                             durationSec = if (t.durationSec > 0) t.durationSec else matched.durationSec,
                             replayGainDb = matched.replayGainDb ?: t.replayGainDb,
+                            folderName = matched.folderName ?: t.folderName,
                             lastError = null
                         )
-                    } else t
-                } else t
+                    }
+                }
+                t
             }
+
+            val existingIds = updatedExisting.map { it.id }.toSet()
             val existingKeys = updatedExisting.map { trackMatchKey(it) }.toSet()
-            val newLocalOnly = scannedTracks.filter { trackMatchKey(it) !in existingKeys }
-            val hasPlaylist = cur.playlists.any { it.id == localPlaylist.id }
-            val nextPlaylists = if (newLocalOnly.isNotEmpty() || hasPlaylist) {
-                cur.playlists.filterNot { it.id == localPlaylist.id } + localPlaylist.copy(lastSyncedMs = System.currentTimeMillis())
-            } else cur.playlists
+            val newLocalOnly = scan.tracks.filter { it.id !in existingIds && trackMatchKey(it) !in existingKeys }
+            val finalTracks = updatedExisting + newLocalOnly
+            val activePlaylistIds = finalTracks.map { it.playlistId }.toSet()
+            val scannedPlMap = scan.playlists.associateBy { it.id }
+            val basePlaylists = cur.playlists
+                .filterNot { it.id in scannedPlMap || ((it.id == "local_library" || it.id.startsWith("local_dir_")) && it.id !in activePlaylistIds) }
+            val syncedScanPlaylists = scan.playlists.filter { it.id in activePlaylistIds || scan.playlists.size == 1 }
+                .map { it.copy(lastSyncedMs = System.currentTimeMillis()) }
+
             persistLocked(
-                cur.copy(playlists = nextPlaylists, tracks = updatedExisting + newLocalOnly),
+                cur.copy(playlists = basePlaylists + syncedScanPlaylists, tracks = finalTracks),
                 withBackup = true
             )
-            SyncResult(added = newLocalOnly.size, kept = relinked)
+            val keptPaths = finalTracks.mapNotNull { it.localPath }.toSet()
+            doomedLocalPaths.filter { it !in keptPaths } to SyncResult(added = newLocalOnly.size, kept = relinked)
         }
+        pathsToDelete.forEach { p -> runCatching { File(p).delete() } }
+        return result
     }
+
+    fun adoptLocalTracks(localPlaylist: PlaylistEntry, scannedTracks: List<TrackItem>): SyncResult =
+        adoptLocalScan(LocalScanResult(listOf(localPlaylist), scannedTracks), replaceStaleLocal = false)
 
     fun exportBackupJson(): String {
         val cur = _state.value
@@ -800,5 +934,33 @@ class TrackStore(private val context: Context) {
             needsConfirmation = list.count { it.status == TrackStatus.NEEDS_CONFIRMATION },
             unresolved = list.count { it.status == TrackStatus.UNRESOLVED || it.status == TrackStatus.METADATA_UNKNOWN }
         )
+    }
+
+    companion object {
+        fun sortTracks(tracks: List<TrackItem>, sort: LibrarySort, ascending: Boolean): List<TrackItem> {
+            val asc = when (sort) {
+                LibrarySort.RECENT -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.addedAtEpochMs }.thenBy { it.title.lowercase() }
+                )
+                LibrarySort.TITLE -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.title.lowercase() }.thenBy { it.artist.lowercase() }
+                )
+                LibrarySort.ARTIST -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+                )
+                LibrarySort.ALBUM -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.albumName.isNullOrBlank() }
+                        .thenBy { it.albumName?.lowercase().orEmpty() }
+                        .thenBy { it.title.lowercase() }
+                )
+                LibrarySort.DURATION -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.durationSec }.thenBy { it.title.lowercase() }
+                )
+                LibrarySort.OFFLINE_FIRST -> tracks.sortedWith(
+                    compareBy<TrackItem> { it.isPlayableOffline }.thenBy { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+                )
+            }
+            return if (ascending) asc else asc.reversed()
+        }
     }
 }

@@ -23,13 +23,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
@@ -56,7 +67,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.model.LibraryGrouping
+import com.savewave.app.model.LibrarySort
 import com.savewave.app.model.TrackFilter
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
@@ -65,14 +79,27 @@ import com.savewave.app.model.TrackStatus
 fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val db by viewModel.dbState.collectAsState()
     val selectedId by viewModel.selectedPlaylistId.collectAsState()
+    val grouping by viewModel.libraryGrouping.collectAsState()
+    val selectedFolder by viewModel.selectedFolder.collectAsState()
+    val selectedArtist by viewModel.selectedArtist.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
     val batchStatus by viewModel.batchStatus.collectAsState()
 
-    val playlistTracks = remember(db.tracks, selectedId) {
-        db.tracks.filter { selectedId == null || it.playlistId == selectedId }
+    val playlistTracks = remember(db.tracks, selectedId, grouping, selectedFolder, selectedArtist) {
+        when (grouping) {
+            LibraryGrouping.ALL_TRACKS -> db.tracks
+            LibraryGrouping.PLAYLISTS -> db.tracks.filter { selectedId == null || it.playlistId == selectedId }
+            LibraryGrouping.FOLDERS -> db.tracks.filter {
+                selectedFolder == null || (it.folderName ?: "Без папки") == selectedFolder
+            }
+            LibraryGrouping.ARTISTS -> db.tracks.filter {
+                selectedArtist == null || it.artist == selectedArtist
+            }
+        }
     }
+    val trackCountsByPlaylist = remember(db.tracks) { db.tracks.groupingBy { it.playlistId }.eachCount() }
     val readyCount = playlistTracks.count { it.isPlayableOffline }
     val blockedCount = playlistTracks.count { !it.originalAvailable }
     val confirmCount = playlistTracks.count { it.status == TrackStatus.NEEDS_CONFIRMATION }
@@ -81,9 +108,9 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val notDownloadedCount = playlistTracks.count { !it.isPlayableOffline && it.status != TrackStatus.HEALING }
 
     val normQuery = remember(searchQuery) { TrackMatcher.normalize(searchQuery) }
-    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery, db.offlineOnly) {
+    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery, db.offlineOnly, db.librarySort, db.librarySortAscending) {
         val rawLower = searchQuery.trim().lowercase()
-        playlistTracks.filter { t ->
+        val matched = playlistTracks.filter { t ->
             if (db.offlineOnly && !t.isPlayableOffline) return@filter false
             val okFilter = when (statusFilter) {
                 TrackFilter.ALL -> true
@@ -97,11 +124,18 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             if (rawLower.isBlank()) return@filter true
             t.artist.lowercase().contains(rawLower) ||
                 t.title.lowercase().contains(rawLower) ||
+                (t.albumName?.lowercase()?.contains(rawLower) == true) ||
                 (normQuery.isNotBlank() && TrackMatcher.normalize("${t.artist} ${t.title}").contains(normQuery))
         }
+        TrackStore.sortTracks(matched, db.librarySort, db.librarySortAscending)
     }
 
     var showClearDialog by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var pendingGroupByFoldersScan by remember { mutableStateOf(false) }
+    var pendingAssignIds by remember { mutableStateOf<List<String>?>(null) }
     var pendingDeleteIds by remember { mutableStateOf<List<String>?>(null) }
     var pendingDeleteLabel by remember { mutableStateOf("") }
     var editingTrack by remember { mutableStateOf<TrackItem?>(null) }
@@ -113,7 +147,15 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
     val localAudioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) viewModel.scanLocalAudioLibrary()
+        if (granted) viewModel.scanLocalAudioLibrary(groupByFolders = pendingGroupByFoldersScan)
+    }
+    val triggerScan: (Boolean) -> Unit = { byFolders ->
+        pendingGroupByFoldersScan = byFolders
+        if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.scanLocalAudioLibrary(groupByFolders = byFolders)
+        } else {
+            localAudioPermLauncher.launch(audioPerm)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -200,66 +242,148 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         if (db.playlists.isEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 24.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 20.dp)) {
                 Text(
-                    "Пока нет ни одного плейлиста. Загрузите из ВК/ЯМ во вкладке «Импорт» или добавьте аудио с телефона.",
+                    "Пока нет плейлистов. Импортируйте из ВК/ЯМ или просканируйте музыку на телефоне.",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                OutlinedButton(
-                    onClick = {
-                        if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
-                            viewModel.scanLocalAudioLibrary()
-                        } else {
-                            localAudioPermLauncher.launch(audioPerm)
-                        }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { triggerScan(false) }, modifier = Modifier.weight(1f)) {
+                        Text("С телефона")
                     }
-                ) { Text("Найти локальные треки на телефоне") }
+                    OutlinedButton(onClick = { triggerScan(true) }, modifier = Modifier.weight(1f)) {
+                        Text("По папкам")
+                    }
+                }
+                OutlinedButton(onClick = { showCreatePlaylistDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("+ Создать плейлист")
+                }
+            }
+            if (showCreatePlaylistDialog) {
+                CreatePlaylistDialog(
+                    onDismiss = { showCreatePlaylistDialog = false },
+                    onCreate = { name -> showCreatePlaylistDialog = false; viewModel.createUserPlaylist(name) }
+                )
             }
             return
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            FilterChip(
-                selected = selectedId == null,
-                onClick = { viewModel.selectPlaylist(null) },
-                label = { Text("Все (${db.tracks.size})") }
-            )
-            db.playlists.forEach { pl ->
-                FilterChip(
-                    selected = selectedId == pl.id,
-                    onClick = { viewModel.selectPlaylist(pl.id) },
-                    label = { Text(pl.name) }
-                )
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LibraryGrouping.entries.forEach { g ->
+                    FilterChip(
+                        selected = grouping == g,
+                        onClick = { viewModel.setLibraryGrouping(g) },
+                        label = { Text(g.label, maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { showSortMenu = true }) {
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Сортировка")
+                }
+                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                    LibrarySort.entries.forEach { s ->
+                        val active = db.librarySort == s
+                        val arrow = if (active) (if (db.librarySortAscending) " ↑" else " ↓") else ""
+                        DropdownMenuItem(
+                            text = { Text("${s.label}$arrow") },
+                            trailingIcon = if (active) ({ Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }) else null,
+                            onClick = {
+                                showSortMenu = false
+                                viewModel.setLibrarySort(s)
+                            }
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = { showCreatePlaylistDialog = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Создать плейлист")
+            }
+            Box {
+                IconButton(onClick = { showMoreMenu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Действия")
+                }
+                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Сканировать телефон") },
+                        onClick = { showMoreMenu = false; triggerScan(false) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Импорт по папкам (плейлисты)") },
+                        onClick = { showMoreMenu = false; triggerScan(true) }
+                    )
+                    if (selectedId != null && grouping == LibraryGrouping.PLAYLISTS) {
+                        DropdownMenuItem(
+                            text = { Text("Обновить плейлист") },
+                            onClick = { showMoreMenu = false; viewModel.syncPlaylistByUrl(selectedId!!) }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Убрать дубли") },
+                        onClick = { showMoreMenu = false; viewModel.dedupeLibrary(selectedId) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Выбрать видимые (${filteredTracks.size})") },
+                        onClick = { showMoreMenu = false; viewModel.selectTracks(filteredTracks.map { it.id }) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Очистить список…", color = MaterialTheme.colorScheme.error) },
+                        onClick = { showMoreMenu = false; showClearDialog = true }
+                    )
+                }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (selectedId != null) {
-                OutlinedButton(onClick = { viewModel.syncPlaylistByUrl(selectedId!!) }) {
-                    Text("Обновить плейлист")
-                }
-            }
-            OutlinedButton(onClick = { viewModel.dedupeLibrary(selectedId) }) {
-                Text("Убрать дубли")
-            }
-            OutlinedButton(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED) {
-                        viewModel.scanLocalAudioLibrary()
-                    } else {
-                        localAudioPermLauncher.launch(audioPerm)
-                    }
-                }
+        if (grouping == LibraryGrouping.PLAYLISTS) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("С телефона")
+                FilterChip(
+                    selected = selectedId == null,
+                    onClick = { viewModel.selectPlaylist(null) },
+                    label = { Text("Все (${db.tracks.size})") }
+                )
+                db.playlists.forEach { pl ->
+                    val cnt = trackCountsByPlaylist[pl.id] ?: 0
+                    FilterChip(
+                        selected = selectedId == pl.id,
+                        onClick = { viewModel.selectPlaylist(pl.id) },
+                        label = { Text("${pl.name} ($cnt)") }
+                    )
+                }
+            }
+        } else if (grouping == LibraryGrouping.FOLDERS && selectedFolder != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { viewModel.selectFolder(null) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Все папки")
+                }
+                Text(selectedFolder!!, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }) {
+                    Text("В плейлист")
+                }
+            }
+        } else if (grouping == LibraryGrouping.ARTISTS && selectedArtist != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { viewModel.selectArtist(null) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Все артисты")
+                }
+                Text(selectedArtist!!, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = { pendingAssignIds = filteredTracks.map { it.id } }) {
+                    Text("В плейлист")
+                }
             }
         }
 
@@ -282,6 +406,33 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 .padding(top = 6.dp)
         )
 
+        val showBucketOverview = (grouping == LibraryGrouping.FOLDERS && selectedFolder == null) ||
+            (grouping == LibraryGrouping.ARTISTS && selectedArtist == null)
+        if (showBucketOverview) {
+            val qLower = searchQuery.trim().lowercase()
+            val buckets = remember(db.tracks, grouping, qLower) {
+                val grouped = if (grouping == LibraryGrouping.FOLDERS) {
+                    db.tracks.groupBy { it.folderName?.takeIf { f -> f.isNotBlank() } ?: "Без папки" }
+                } else {
+                    db.tracks.groupBy { it.artist.takeIf { a -> a.isNotBlank() } ?: "Неизвестный" }
+                }
+                grouped.entries
+                    .filter { qLower.isBlank() || it.key.lowercase().contains(qLower) }
+                    .map { (name, items) -> LibraryBucket(name, TrackStore.sortTracks(items, db.librarySort, db.librarySortAscending)) }
+                    .sortedWith(compareByDescending<LibraryBucket> { it.tracks.size }.thenBy { it.name.lowercase() })
+            }
+            LibraryBucketList(
+                buckets = buckets,
+                bucketIcon = if (grouping == LibraryGrouping.FOLDERS) Icons.Default.Folder else Icons.Default.Person,
+                modifier = Modifier.weight(1f).padding(top = 8.dp),
+                onOpenBucket = { name ->
+                    if (grouping == LibraryGrouping.FOLDERS) viewModel.selectFolder(name)
+                    else viewModel.selectArtist(name)
+                },
+                onPlayBucket = { tracks -> viewModel.playTracks(tracks) },
+                onAddBucketToPlaylist = { tracks -> pendingAssignIds = tracks.map { it.id } }
+            )
+        } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -298,11 +449,14 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     TrackFilter.ERRORS -> errorCount
                     TrackFilter.NEEDS_CONFIRMATION -> confirmCount
                 }
-                FilterChip(
-                    selected = statusFilter == f,
-                    onClick = { viewModel.setStatusFilter(f) },
-                    label = { Text("${f.label} ($count)") }
-                )
+                val essential = f in setOf(TrackFilter.ALL, TrackFilter.NOT_DOWNLOADED, TrackFilter.READY_OFFLINE)
+                if (essential || count > 0 || statusFilter == f) {
+                    FilterChip(
+                        selected = statusFilter == f,
+                        onClick = { viewModel.setStatusFilter(f) },
+                        label = { Text("${f.label} ($count)") }
+                    )
+                }
             }
         }
 
@@ -342,47 +496,57 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     }
                 }
                 Text(
-                    "Удалены в ВК: $blockedCount • Ошибки: $errorCount • Выбор версии: $confirmCount" +
+                    "Сортировка: ${db.librarySort.label} ${if (db.librarySortAscending) "↑" else "↓"}" +
+                        (if (blockedCount > 0 || errorCount > 0 || confirmCount > 0) " • ВК уд.: $blockedCount • Ош.: $errorCount" else "") +
                         if (healingCount > 0) " • Качается: $healingCount" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (selectedTrackIds.isNotEmpty()) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Button(
                             onClick = { viewModel.downloadSelected(selectedId) },
                             modifier = Modifier.weight(1f)
-                        ) { Text("Скачать (${selectedTrackIds.size})") }
-                        OutlinedButton(
+                        ) { Text("Скачать (${selectedTrackIds.size})", maxLines = 1) }
+                        IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
                             onClick = {
                                 pendingDeleteIds = selectedTrackIds.toList()
                                 pendingDeleteLabel = ""
                             }
-                        ) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-                        OutlinedButton(onClick = { viewModel.clearSelection() }) {
-                            Text("Снять")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                        }
+                        IconButton(onClick = { viewModel.clearSelection() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Снять выделение")
                         }
                     }
                 } else {
-                    Button(
-                        onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Скачать все треки") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (notDownloadedCount > 0) {
+                            Button(
+                                onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Скачать ($notDownloadedCount)", maxLines = 1) }
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.playTracks(filteredTracks) },
+                            enabled = readyCount > 0,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Играть всё", maxLines = 1) }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (blockedCount > 0 && selectedTrackIds.isEmpty()) {
                     OutlinedButton(
                         onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = false) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Только удалённые") }
-                    OutlinedButton(
-                        onClick = { viewModel.playTracks(filteredTracks) },
-                        enabled = readyCount > 0,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Играть всё") }
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Восстановить удалённые ВК ($blockedCount)") }
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -448,6 +612,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     isSelected = track.id in selectedTrackIds,
                     onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
                     onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                    onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
                     onEdit = { editingTrack = track },
                     onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
                     onDelete = {
@@ -458,6 +623,31 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 )
             }
         }
+        }
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name -> showCreatePlaylistDialog = false; viewModel.createUserPlaylist(name) }
+        )
+    }
+
+    pendingAssignIds?.let { idsToAssign ->
+        AssignToPlaylistDialog(
+            trackCount = idsToAssign.size,
+            playlists = db.playlists,
+            trackCountsByPlaylist = trackCountsByPlaylist,
+            onDismiss = { pendingAssignIds = null },
+            onAssign = { targetPid, copy ->
+                pendingAssignIds = null
+                viewModel.assignTracksToPlaylist(idsToAssign, targetPid, copy)
+            },
+            onCreateAndAssign = { newName, copy ->
+                pendingAssignIds = null
+                viewModel.createPlaylistWithTracks(newName, idsToAssign, copy)
+            }
+        )
     }
 
     editingTrack?.let { tr ->
@@ -478,15 +668,21 @@ private fun TrackRowCard(
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onPlay: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onEdit: () -> Unit,
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
     onConfirm: (com.savewave.app.model.MatchCandidate) -> Unit
 ) {
+    var showRowMenu by remember { mutableStateOf(false) }
     val (badge, badgeColor) = when (track.status) {
-        TrackStatus.READY_OFFLINE -> "✓ Оффлайн (${track.healedSource ?: "локально"})" to Color(0xFF34D399)
+        TrackStatus.READY_OFFLINE -> {
+            val dur = formatTrackDuration(track.durationSec)
+            val meta = listOfNotNull(dur.takeIf { it.isNotBlank() }, track.folderName).joinToString(" • ")
+            (if (meta.isNotBlank()) "✓ $meta" else "✓ Оффлайн") to Color(0xFF34D399)
+        }
         TrackStatus.BLOCKED_NEEDS_HEAL -> "Удалён — ждёт замены" to Color(0xFFFBBF24)
-        TrackStatus.AVAILABLE_ORIGINAL -> "Не скачан (готов)" to MaterialTheme.colorScheme.onSurfaceVariant
+        TrackStatus.AVAILABLE_ORIGINAL -> "Не скачан" to MaterialTheme.colorScheme.onSurfaceVariant
         TrackStatus.HEALING -> "Ищем и качаем…" to MaterialTheme.colorScheme.primary
         TrackStatus.NEEDS_CONFIRMATION -> "Выберите совпадение" to MaterialTheme.colorScheme.secondary
         TrackStatus.UNRESOLVED -> "Ошибка: ${track.lastError ?: "не найдено"}" to MaterialTheme.colorScheme.error
@@ -509,7 +705,12 @@ private fun TrackRowCard(
                     onCheckedChange = { onToggleSelect() }
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${track.artist} — ${track.title}", fontWeight = FontWeight.Medium)
+                    Text(
+                        "${track.artist} — ${track.title}",
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 3.dp)) {
                         if (track.status == TrackStatus.HEALING) {
                             CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp)
@@ -518,6 +719,8 @@ private fun TrackRowCard(
                             badge,
                             style = MaterialTheme.typography.labelSmall,
                             color = badgeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(badgeColor.copy(alpha = 0.14f))
@@ -535,15 +738,24 @@ private fun TrackRowCard(
                         Icon(Icons.Default.PlayArrow, contentDescription = "Слушать")
                     }
                 }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Исправить / теги", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Удалить трек",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Box {
+                    IconButton(onClick = { showRowMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Опции трека", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("В плейлист…") },
+                            onClick = { showRowMenu = false; onAddToPlaylist() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Правка / теги") },
+                            onClick = { showRowMenu = false; onEdit() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showRowMenu = false; onDelete() }
+                        )
+                    }
                 }
             }
             if (track.status == TrackStatus.NEEDS_CONFIRMATION && track.pendingCandidates.isNotEmpty()) {

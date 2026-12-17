@@ -167,6 +167,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val _selectedPlaylistId = MutableStateFlow<String?>(null)
     val selectedPlaylistId: StateFlow<String?> = _selectedPlaylistId.asStateFlow()
 
+    private val _libraryGrouping = MutableStateFlow(LibraryGrouping.PLAYLISTS)
+    val libraryGrouping: StateFlow<LibraryGrouping> = _libraryGrouping.asStateFlow()
+
+    private val _selectedFolder = MutableStateFlow<String?>(null)
+    val selectedFolder: StateFlow<String?> = _selectedFolder.asStateFlow()
+
+    private val _selectedArtist = MutableStateFlow<String?>(null)
+    val selectedArtist: StateFlow<String?> = _selectedArtist.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -338,6 +347,84 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun selectPlaylist(playlistId: String?) {
         _selectedPlaylistId.value = playlistId
         _selectedTrackIds.value = emptySet()
+    }
+
+    fun setLibraryGrouping(grouping: LibraryGrouping) {
+        _libraryGrouping.value = grouping
+        _selectedTrackIds.value = emptySet()
+    }
+
+    fun selectFolder(folder: String?) {
+        _selectedFolder.value = folder
+        _selectedTrackIds.value = emptySet()
+    }
+
+    fun selectArtist(artist: String?) {
+        _selectedArtist.value = artist
+        _selectedTrackIds.value = emptySet()
+    }
+
+    fun setLibrarySort(sort: LibrarySort) {
+        val cur = store.state.value
+        val nextAsc = if (cur.librarySort == sort) {
+            !cur.librarySortAscending
+        } else {
+            sort in setOf(LibrarySort.TITLE, LibrarySort.ARTIST, LibrarySort.ALBUM)
+        }
+        store.updateLibrarySort(sort, nextAsc)
+    }
+
+    fun createUserPlaylist(name: String, selectAfterCreate: Boolean = true): PlaylistEntry? {
+        val entry = store.createUserPlaylist(name) ?: return null
+        if (selectAfterCreate) {
+            _libraryGrouping.value = LibraryGrouping.PLAYLISTS
+            _selectedPlaylistId.value = entry.id
+            _selectedTrackIds.value = emptySet()
+        }
+        _bannerMessage.value = "Плейлист «${entry.name}» создан"
+        return entry
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        if (store.renamePlaylist(playlistId, newName)) {
+            _bannerMessage.value = "Плейлист переименован"
+        }
+    }
+
+    fun assignTracksToPlaylist(trackIds: Collection<String>, targetPlaylistId: String, copy: Boolean) {
+        if (trackIds.isEmpty()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                store.assignTracksToPlaylist(trackIds, targetPlaylistId, copy)
+            }
+            if (!copy) _selectedTrackIds.value = emptySet()
+            queueDirty = true
+            val targetName = store.state.value.playlists.firstOrNull { it.id == targetPlaylistId }?.name ?: "плейлист"
+            _bannerMessage.value = if (res.added > 0) {
+                val verb = if (copy) "Скопировано" else "Перенесено"
+                "$verb в «$targetName»: ${res.added}"
+            } else {
+                "Треки уже находятся в «$targetName»"
+            }
+        }
+    }
+
+    fun createPlaylistWithTracks(name: String, trackIds: Collection<String>, copy: Boolean) {
+        viewModelScope.launch {
+            val entry = withContext(Dispatchers.IO) { store.createUserPlaylist(name) } ?: return@launch
+            if (trackIds.isNotEmpty()) {
+                val res = withContext(Dispatchers.IO) {
+                    store.assignTracksToPlaylist(trackIds, entry.id, copy)
+                }
+                if (!copy) _selectedTrackIds.value = emptySet()
+                queueDirty = true
+                _bannerMessage.value = "Создан «${entry.name}» (${res.added} трек.)"
+            } else {
+                _bannerMessage.value = "Плейлист «${entry.name}» создан"
+            }
+            _libraryGrouping.value = LibraryGrouping.PLAYLISTS
+            _selectedPlaylistId.value = entry.id
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -1405,15 +1492,21 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun scanLocalAudioLibrary() {
+    fun scanLocalAudioLibrary(groupByFolders: Boolean = false) {
         viewModelScope.launch {
-            _busyMessage.value = "Сканируем аудио на устройстве…"
-            val scanRes = LocalAudioImporter.scanAndAdoptMediaStore(app, store.audioDir)
+            _busyMessage.value = "Сканируем музыку на устройстве…"
+            val scanRes = LocalAudioImporter.scanAndAdoptMediaStore(app, store.audioDir, groupByFolders = groupByFolders)
             _busyMessage.value = null
-            scanRes.onSuccess { (pl, tracks) ->
-                val adoptRes = withContext(Dispatchers.IO) { store.adoptLocalTracks(pl, tracks) }
-                _selectedPlaylistId.value = pl.id
-                _bannerMessage.value = "Локальные треки: новых ${adoptRes.added}, привязано к плейлистам ${adoptRes.kept}"
+            scanRes.onSuccess { scan ->
+                val adoptRes = withContext(Dispatchers.IO) { store.adoptLocalScan(scan, replaceStaleLocal = true) }
+                if (groupByFolders) {
+                    _libraryGrouping.value = LibraryGrouping.FOLDERS
+                    _selectedFolder.value = null
+                } else {
+                    _selectedPlaylistId.value = scan.playlists.firstOrNull()?.id ?: LocalAudioImporter.LOCAL_PLAYLIST_ID
+                }
+                queueDirty = true
+                _bannerMessage.value = "Сканирование: найдено ${scan.tracks.size}, новых ${adoptRes.added}, пропущено шума ${scan.skippedCount}"
             }.onFailure { err ->
                 _bannerMessage.value = "Ошибка сканирования: ${err.message}"
             }
