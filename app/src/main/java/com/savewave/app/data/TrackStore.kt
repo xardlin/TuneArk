@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.LocalScanResult
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.AudioQualityMode
@@ -393,16 +394,23 @@ class TrackStore(private val context: Context) {
             var changed = 0
             val fixed = cur.tracks.map { t ->
                 val path = t.localPath
-                if (t.status == TrackStatus.READY_OFFLINE && (path.isNullOrBlank() || !File(path).isFile)) {
+                var next = t
+                if (next.status == TrackStatus.READY_OFFLINE && (path.isNullOrBlank() || !File(path).isFile)) {
                     changed++
-                    t.copy(
+                    next = next.copy(
                         localPath = null,
                         localExt = null,
-                        status = if (t.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL
+                        status = if (next.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL
                     )
-                } else {
-                    t
                 }
+                if (next.sourcePlatform == SourcePlatform.LOCAL_FILE && !next.userEdited && next.artist == "Неизвестный") {
+                    val (parsedArtist, parsedTitle) = LocalAudioImporter.parseArtistAndTitle(next.artist, next.title, null)
+                    if (parsedArtist != next.artist || parsedTitle != next.title) {
+                        changed++
+                        next = next.copy(artist = parsedArtist, title = parsedTitle)
+                    }
+                }
+                next
             }
             if (changed > 0) {
                 persistLocked(cur.copy(tracks = fixed), withBackup = false)

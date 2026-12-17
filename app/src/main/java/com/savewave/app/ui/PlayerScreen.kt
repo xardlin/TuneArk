@@ -56,7 +56,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -140,16 +140,16 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PlayerViewMode.entries.forEach { mode ->
@@ -158,44 +158,34 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     } else {
                         mode.label
                     }
-                    FilterChip(
+                    PlayerGlassPill(
+                        text = text,
                         selected = viewMode == mode,
-                        onClick = { viewMode = mode },
-                        label = { Text(text, maxLines = 1, softWrap = false) }
+                        onClick = { viewMode = mode }
                     )
                 }
             }
-            FilledTonalIconButton(
-                onClick = { showCarMode = true },
-                modifier = Modifier.size(38.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.DirectionsCar,
-                    contentDescription = "Режим авто",
-                    modifier = Modifier.size(19.dp)
+                PlayerGlassPill(
+                    text = "Режим авто",
+                    icon = Icons.Default.DirectionsCar,
+                    selected = showCarMode,
+                    onClick = { showCarMode = true }
+                )
+                PlayerGlassPill(
+                    text = if (isStationConnected) "Станция" else "Колонка",
+                    icon = if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                    selected = isStationConnected,
+                    onClick = {
+                        showStationDialog = true
+                        if (!isStationConnected) viewModel.discoverStations()
+                    }
                 )
             }
-            FilterChip(
-                selected = isStationConnected,
-                onClick = {
-                    showStationDialog = true
-                    if (!isStationConnected) viewModel.discoverStations()
-                },
-                leadingIcon = {
-                    Icon(
-                        if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        if (isStationConnected) "Станция" else "Колонка",
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            )
         }
 
         Box(
@@ -752,6 +742,62 @@ private fun EqualizerDialog(
             TextButton(onClick = onDismiss) { Text("Готово") }
         }
     )
+}
+
+@Composable
+private fun PlayerGlassPill(
+    text: String,
+    selected: Boolean,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val fill = Brush.horizontalGradient(
+        if (selected) {
+            listOf(
+                Color(0xFF67E8F9).copy(alpha = 0.28f),
+                Color(0xFF7C3AED).copy(alpha = 0.30f)
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.11f),
+                Color(0xFF131B36).copy(alpha = 0.44f)
+            )
+        }
+    )
+    val border = if (selected) {
+        Brush.linearGradient(listOf(Color(0xFF67E8F9).copy(alpha = 0.65f), Color.White.copy(alpha = 0.35f)))
+    } else {
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f)))
+    }
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(shape)
+            .background(fill)
+            .border(1.dp, border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = if (selected) Color(0xFF67E8F9) else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }
 
 private fun formatMmSs(ms: Long): String {
