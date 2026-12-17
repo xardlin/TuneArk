@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -71,6 +74,10 @@ class SaveWaveMediaService : MediaLibraryService() {
     private var replayGainBoostMb: Int = 0
     private var suppressZeroResetOnce: Boolean = false
     private var btReceiverRegistered: Boolean = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    @Volatile
+    private var activeOutputKey: String? = null
+    private var activeOutputLabel: String = "Динамик / по умолчанию"
     @Volatile
     private var playerReleased: Boolean = false
 
@@ -185,6 +192,8 @@ class SaveWaveMediaService : MediaLibraryService() {
             snap.playbackPitch.coerceIn(0.5f, 2.0f)
         )
         player.skipSilenceEnabled = store.state.value.skipSilence
+        refreshActiveAudioOutput(applyProfile = true)
+        registerAudioRouteCallback()
         attachAudioEffects(player.audioSessionId)
         val btFilter = IntentFilter().apply {
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
@@ -307,6 +316,10 @@ class SaveWaveMediaService : MediaLibraryService() {
             runCatching { unregisterReceiver(btReceiver) }
             btReceiverRegistered = false
         }
+        audioDeviceCallback?.let { cb ->
+            runCatching { (getSystemService(AUDIO_SERVICE) as? AudioManager)?.unregisterAudioDeviceCallback(cb) }
+            audioDeviceCallback = null
+        }
         widgetCoverJob?.cancel()
         serviceScope.cancel()
         val app = applicationContext as? SaveWaveApp
@@ -363,18 +376,83 @@ class SaveWaveMediaService : MediaLibraryService() {
             val minMb = range.getOrNull(0)?.toInt() ?: -1500
             val maxMb = range.getOrNull(1)?.toInt() ?: 1500
             val centers = (0 until bands).map { b -> (eq.getCenterFreq(b.toShort()) / 1000).coerceAtLeast(20) }
-            val cur = _eqState.value
-            val levels = if (cur.bandLevelsMb.size == bands) cur.bandLevelsMb else List(bands) { 0 }
-            _eqState.value = cur.copy(
+            val app = applicationContext as? SaveWaveApp
+            val stored = app?.trackStore?.getEqProfile(activeOutputKey)
+            val baseCfg = _eqState.value
+            val levels = if (stored != null) {
+                resampleBands(stored.bandLevelsMb, bands, minMb, maxMb)
+            } else if (baseCfg.bandLevelsMb.size == bands) {
+                baseCfg.bandLevelsMb
+            } else {
+                List(bands) { 0 }
+            }
+            _eqState.value = baseCfg.copy(
+                enabled = stored?.enabled ?: baseCfg.enabled,
+                presetIndex = stored?.presetIndex ?: baseCfg.presetIndex,
+                bassStrength = (stored?.bassStrength ?: baseCfg.bassStrength).coerceIn(0, 1000),
                 bandLevelsMb = levels,
-                bandCentersHz = if (centers.isNotEmpty()) centers else cur.bandCentersHz,
+                bandCentersHz = if (centers.isNotEmpty()) centers else baseCfg.bandCentersHz,
                 minLevelMb = minMb,
                 maxLevelMb = maxMb,
-                audioSessionId = sessionId
+                audioSessionId = sessionId,
+                activeDeviceKey = activeOutputKey,
+                activeDeviceLabel = activeOutputLabel
             )
             applyCurrentEqToHardware()
         } else {
-            _eqState.value = _eqState.value.copy(audioSessionId = sessionId)
+            val app = applicationContext as? SaveWaveApp
+            val stored = app?.trackStore?.getEqProfile(activeOutputKey)
+            val baseCfg = _eqState.value
+            _eqState.value = baseCfg.copy(
+                enabled = stored?.enabled ?: baseCfg.enabled,
+                presetIndex = stored?.presetIndex ?: baseCfg.presetIndex,
+                bassStrength = (stored?.bassStrength ?: baseCfg.bassStrength).coerceIn(0, 1000),
+                bandLevelsMb = stored?.bandLevelsMb ?: baseCfg.bandLevelsMb,
+                audioSessionId = sessionId,
+                activeDeviceKey = activeOutputKey,
+                activeDeviceLabel = activeOutputLabel
+            )
+        }
+    }
+
+    private fun registerAudioRouteCallback() {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                refreshActiveAudioOutput(applyProfile = true)
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                refreshActiveAudioOutput(applyProfile = true)
+            }
+        }
+        audioDeviceCallback = cb
+        am.registerAudioDeviceCallback(cb, mainHandler)
+    }
+
+    private fun refreshActiveAudioOutput(applyProfile: Boolean) {
+        if (playerReleased) return
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val (newKey, newLabel) = resolveActiveAudioOutput(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+        val changed = newKey != activeOutputKey || newLabel != activeOutputLabel
+        activeOutputKey = newKey
+        activeOutputLabel = newLabel
+        if (changed && applyProfile) {
+            val app = applicationContext as? SaveWaveApp ?: return
+            val cur = _eqState.value
+            val profile = app.trackStore.getEqProfile(newKey)
+            val targetBands = cur.bandLevelsMb.size.coerceAtLeast(1)
+            val resampled = resampleBands(profile.bandLevelsMb, targetBands, cur.minLevelMb, cur.maxLevelMb)
+            _eqState.value = cur.copy(
+                enabled = profile.enabled,
+                presetIndex = profile.presetIndex,
+                bassStrength = profile.bassStrength.coerceIn(0, 1000),
+                bandLevelsMb = resampled,
+                activeDeviceKey = newKey,
+                activeDeviceLabel = newLabel
+            )
+            applyCurrentEqToHardware()
+        } else if (changed) {
+            _eqState.value = _eqState.value.copy(activeDeviceKey = newKey, activeDeviceLabel = newLabel)
         }
     }
 
@@ -382,15 +460,33 @@ class SaveWaveMediaService : MediaLibraryService() {
         enabled: Boolean,
         presetIndex: Int,
         bassStrength: Int,
-        bandLevelsMb: List<Int>
+        bandLevelsMb: List<Int>,
+        targetDeviceKey: String?
     ) {
-        _eqState.value = _eqState.value.copy(
-            enabled = enabled,
-            presetIndex = presetIndex,
-            bassStrength = bassStrength.coerceIn(0, 1000),
-            bandLevelsMb = bandLevelsMb
+        val cur = _eqState.value
+        val clampedBass = bassStrength.coerceIn(0, 1000)
+        val clampedBands = bandLevelsMb.map { it.coerceIn(cur.minLevelMb, cur.maxLevelMb) }
+        val app = applicationContext as? SaveWaveApp
+        app?.trackStore?.saveEqProfile(
+            deviceKey = targetDeviceKey,
+            config = com.savewave.app.model.EqProfileConfig(
+                enabled = enabled,
+                presetIndex = presetIndex,
+                bassStrength = clampedBass,
+                bandLevelsMb = clampedBands,
+                bandCentersHz = cur.bandCentersHz
+            ),
+            activeDeviceKey = activeOutputKey
         )
-        applyCurrentEqToHardware()
+        if (targetDeviceKey == activeOutputKey) {
+            _eqState.value = cur.copy(
+                enabled = enabled,
+                presetIndex = presetIndex,
+                bassStrength = clampedBass,
+                bandLevelsMb = clampedBands
+            )
+            applyCurrentEqToHardware()
+        }
     }
 
     private fun applyCurrentEqToHardware() {
@@ -561,7 +657,12 @@ class SaveWaveMediaService : MediaLibraryService() {
                     val preset = args.getInt(EXTRA_EQ_PRESET, 0)
                     val bass = args.getInt(EXTRA_EQ_BASS, 0)
                     val bands = args.getIntArray(EXTRA_EQ_BANDS)?.toList() ?: _eqState.value.bandLevelsMb
-                    applyEqConfig(enabled, preset, bass, bands)
+                    val targetDeviceKey = if (args.containsKey(EXTRA_EQ_DEVICE_KEY)) {
+                        args.getString(EXTRA_EQ_DEVICE_KEY)?.takeIf { it.isNotBlank() }
+                    } else {
+                        activeOutputKey
+                    }
+                    applyEqConfig(enabled, preset, bass, bands, targetDeviceKey)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 ACTION_TOGGLE_STOP_AFTER_CURRENT -> {
@@ -623,6 +724,39 @@ class SaveWaveMediaService : MediaLibraryService() {
             return Futures.immediateFuture(LibraryResult.ofItem(root, params))
         }
 
+        @OptIn(UnstableApi::class)
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val state = app.trackStore.state.value
+            val item: MediaItem? = when {
+                mediaId == ROOT_ID -> browsableFolder(ROOT_ID, "TuneArk Оффлайн", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                mediaId == ALL_OFFLINE_ID -> browsableFolder(ALL_OFFLINE_ID, "Вся оффлайн-музыка")
+                mediaId == LIKED_AUTO_ID -> browsableFolder(LIKED_AUTO_ID, "Любимое")
+                mediaId == DAILY_MIX_AUTO_ID -> browsableFolder(DAILY_MIX_AUTO_ID, "Микс дня")
+                mediaId == SMART_ROOT_ID -> browsableFolder(SMART_ROOT_ID, "Умные подборки")
+                mediaId.startsWith("smart:") -> {
+                    val kind = com.savewave.app.model.SmartPlaylistKind.entries.firstOrNull {
+                        it.name == mediaId.removePrefix("smart:")
+                    }
+                    kind?.let { browsableFolder(mediaId, it.label) }
+                }
+                mediaId.startsWith("pl:") -> {
+                    val pid = mediaId.removePrefix("pl:")
+                    state.playlists.firstOrNull { it.id == pid }?.let { browsableFolder(mediaId, it.name) }
+                }
+                else -> state.tracks.firstOrNull { it.id == mediaId }?.let { toPlayableMediaItem(it) }
+            }
+            return if (item != null) {
+                Futures.immediateFuture(LibraryResult.ofItem(item, null))
+            } else {
+                Futures.immediateFuture(LibraryResult.ofError(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
+            }
+        }
+
+        @OptIn(UnstableApi::class)
         override fun onGetChildren(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -632,23 +766,56 @@ class SaveWaveMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             val state = app.trackStore.state.value
-            val children = when (parentId) {
-                ROOT_ID -> {
+            val children: List<MediaItem> = when {
+                parentId == ROOT_ID -> {
                     val items = mutableListOf(
-                        browsableFolder(ALL_OFFLINE_ID, "Вся оффлайн-музыка")
+                        browsableFolder(ALL_OFFLINE_ID, "Вся оффлайн-музыка"),
+                        browsableFolder(LIKED_AUTO_ID, "Любимое"),
+                        browsableFolder(DAILY_MIX_AUTO_ID, "Микс дня"),
+                        browsableFolder(SMART_ROOT_ID, "Умные подборки")
                     )
                     state.playlists.forEach { pl ->
                         items += browsableFolder("pl:${pl.id}", pl.name)
                     }
                     items
                 }
-                ALL_OFFLINE_ID -> playableItems(state.tracks)
-                else -> {
+                parentId == ALL_OFFLINE_ID -> playableItems(state.tracks)
+                parentId == LIKED_AUTO_ID -> playableItems(
+                    state.tracks.filter { t ->
+                        t.isPlayableOffline && (
+                            t.playlistId == state.likedPlaylistId ||
+                                com.savewave.app.mix.DailyMixEngine.trackKey(t.artist, t.title) in state.likedTrackKeys
+                            )
+                    }
+                )
+                parentId == DAILY_MIX_AUTO_ID -> {
+                    val offlineByKey = state.tracks
+                        .filter { it.isPlayableOffline }
+                        .associateBy { com.savewave.app.mix.DailyMixEngine.trackKey(it.artist, it.title) }
+                    val resolved = state.dailyMix.items.mapNotNull { item ->
+                        offlineByKey[com.savewave.app.mix.DailyMixEngine.trackKey(item.artist, item.title)]
+                    }.distinctBy { it.id }
+                    playableItems(resolved)
+                }
+                parentId == SMART_ROOT_ID -> com.savewave.app.model.SmartPlaylistKind.entries.map { kind ->
+                    browsableFolder("smart:${kind.name}", kind.label)
+                }
+                parentId.startsWith("smart:") -> {
+                    val kind = com.savewave.app.model.SmartPlaylistKind.entries.firstOrNull {
+                        it.name == parentId.removePrefix("smart:")
+                    } ?: return Futures.immediateFuture(LibraryResult.ofError(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
+                    playableItems(com.savewave.app.mix.LibraryInsightsEngine.filterSmartPlaylist(state.tracks, kind))
+                }
+                parentId.startsWith("pl:") -> {
                     val pid = parentId.removePrefix("pl:")
+                    if (state.playlists.none { it.id == pid }) {
+                        return Futures.immediateFuture(LibraryResult.ofError(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
+                    }
                     playableItems(state.tracks.filter { it.playlistId == pid })
                 }
+                else -> return Futures.immediateFuture(LibraryResult.ofError(androidx.media3.session.SessionError.ERROR_BAD_VALUE))
             }
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(children), params))
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(slicePage(children, page, pageSize)), params))
         }
 
         override fun onSearch(
@@ -671,9 +838,15 @@ class SaveWaveMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             val matches = findMatchingOfflineTracks(query)
-            val from = (page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)).coerceAtMost(matches.size)
-            val slice = matches.drop(from).take(pageSize.coerceAtLeast(1))
+            val slice = slicePage(matches, page, pageSize)
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(playableItems(slice)), params))
+        }
+
+        private fun <T> slicePage(items: List<T>, page: Int, pageSize: Int): List<T> {
+            val safePage = page.coerceAtLeast(0)
+            val safeSize = pageSize.coerceAtLeast(1)
+            val from = (safePage.toLong() * safeSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+            return items.drop(from).take(safeSize)
         }
 
         private fun findMatchingOfflineTracks(rawQuery: String): List<TrackItem> {
@@ -725,7 +898,11 @@ class SaveWaveMediaService : MediaLibraryService() {
             )
         }
 
-        private fun browsableFolder(id: String, title: String): MediaItem =
+        private fun browsableFolder(
+            id: String,
+            title: String,
+            mediaType: Int = MediaMetadata.MEDIA_TYPE_PLAYLIST
+        ): MediaItem =
             MediaItem.Builder()
                 .setMediaId(id)
                 .setMediaMetadata(
@@ -733,7 +910,7 @@ class SaveWaveMediaService : MediaLibraryService() {
                         .setTitle(title)
                         .setIsBrowsable(true)
                         .setIsPlayable(false)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
+                        .setMediaType(mediaType)
                         .build()
                 )
                 .build()
@@ -750,12 +927,17 @@ class SaveWaveMediaService : MediaLibraryService() {
         val bandCentersHz: List<Int> = listOf(60, 230, 910, 3600, 14000),
         val minLevelMb: Int = -1500,
         val maxLevelMb: Int = 1500,
-        val audioSessionId: Int = 0
+        val audioSessionId: Int = 0,
+        val activeDeviceKey: String? = null,
+        val activeDeviceLabel: String = "Динамик / по умолчанию"
     )
 
     companion object {
         private const val ROOT_ID = "savewave_root"
         private const val ALL_OFFLINE_ID = "savewave_all_offline"
+        private const val LIKED_AUTO_ID = "savewave_liked"
+        private const val DAILY_MIX_AUTO_ID = "savewave_daily_mix"
+        private const val SMART_ROOT_ID = "savewave_smart_root"
         const val ACTION_SLEEP_TIMER = "com.savewave.app.ACTION_SLEEP_TIMER"
         const val EXTRA_SLEEP_MINUTES = "minutes"
         const val ACTION_SET_EQ = "com.savewave.app.ACTION_SET_EQ"
@@ -763,6 +945,7 @@ class SaveWaveMediaService : MediaLibraryService() {
         const val EXTRA_EQ_PRESET = "eq_preset"
         const val EXTRA_EQ_BASS = "eq_bass"
         const val EXTRA_EQ_BANDS = "eq_bands"
+        const val EXTRA_EQ_DEVICE_KEY = "eq_device_key"
         const val ACTION_TOGGLE_STOP_AFTER_CURRENT = "com.savewave.app.ACTION_STOP_AFTER_CURRENT"
         const val EXTRA_STOP_AFTER_CURRENT = "stop_after_current"
         const val ACTION_APPLY_DSP = "com.savewave.app.ACTION_APPLY_DSP"
@@ -795,6 +978,43 @@ class SaveWaveMediaService : MediaLibraryService() {
             val tokens = q.split(Regex("""\s+""")).filter { it.isNotBlank() }
             val hay = "${track.artist} ${track.title} ${track.albumName.orEmpty()} ${track.folderName.orEmpty()}".lowercase()
             return tokens.all { tok -> hay.contains(tok) }
+        }
+
+        internal fun resampleBands(stored: List<Int>, targetBands: Int, minMb: Int, maxMb: Int): List<Int> {
+            if (targetBands <= 0) return emptyList()
+            if (stored.isEmpty()) return List(targetBands) { 0 }
+            if (stored.size == targetBands) return stored.map { it.coerceIn(minMb, maxMb) }
+            if (stored.size == 1) return List(targetBands) { stored[0].coerceIn(minMb, maxMb) }
+            return List(targetBands) { i ->
+                val fPos = if (targetBands == 1) 0f else i.toFloat() * (stored.size - 1).toFloat() / (targetBands - 1).toFloat()
+                val lo = fPos.toInt().coerceIn(0, stored.lastIndex)
+                val hi = (lo + 1).coerceIn(0, stored.lastIndex)
+                val frac = fPos - lo
+                val interp = stored[lo] + (stored[hi] - stored[lo]) * frac
+                interp.toInt().coerceIn(minMb, maxMb)
+            }
+        }
+
+        private fun resolveActiveAudioOutput(devices: Array<AudioDeviceInfo>): Pair<String?, String> {
+            val btTypes = setOf(
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_HEARING_AID
+            )
+            val wiredTypes = setOf(
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_DEVICE
+            )
+            val preferred = devices.firstOrNull { it.type in btTypes }
+                ?: devices.firstOrNull { it.type in wiredTypes }
+                ?: return null to "Динамик / по умолчанию"
+            val name = preferred.productName?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "unnamed"
+            val key = "${preferred.type}:${name.lowercase().take(48)}"
+            val label = if (preferred.type in btTypes) "Bluetooth: $name" else "Провод / USB: $name"
+            return key to label
         }
 
         fun shouldSkipAfterPlaybackError(

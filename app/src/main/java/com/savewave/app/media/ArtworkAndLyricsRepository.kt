@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -73,6 +74,11 @@ class ArtworkAndLyricsRepository(
         readTimeoutSec = 10L,
         callTimeoutSec = 15L
     )
+
+    fun clearMemCache() {
+        memCache.evictAll()
+        missingEmbeddedCache.evictAll()
+    }
 
     suspend fun loadCoverBitmap(
         coverUrl: String?,
@@ -288,14 +294,14 @@ class ArtworkAndLyricsRepository(
             val arr = runCatching { json.parseToJsonElement(rawArr).jsonArray }.getOrNull() ?: return@withContext emptyList()
             arr.take(8).mapNotNull { el ->
                 val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
-                val plain = obj["plainLyrics"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it != "null" }
-                val synced = obj["syncedLyrics"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it != "null" }
+                val plain = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+                val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
                 if (plain == null && synced == null) return@mapNotNull null
-                val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { sha256("${plain.orEmpty()}|${synced.orEmpty()}") }
-                val trackName = obj["trackName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Без названия" }
-                val artistName = obj["artistName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Неизвестный" }
-                val albumName = obj["albumName"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() && it != "null" }
-                val dur = obj["duration"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toLong()?.coerceAtLeast(0L) ?: 0L
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { sha256("${plain.orEmpty()}|${synced.orEmpty()}") }
+                val trackName = obj["trackName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Без названия" }
+                val artistName = obj["artistName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Неизвестный" }
+                val albumName = obj["albumName"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                val dur = obj["duration"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong()?.coerceAtLeast(0L) ?: 0L
                 LyricsSearchOption(id, trackName, artistName, albumName, dur, plain, synced)
             }
         } catch (ce: CancellationException) {
@@ -319,6 +325,10 @@ class ArtworkAndLyricsRepository(
             AtomicFiles.writeTextAtomic(cacheFile, json.encodeToString(cached))
         }
         cached
+    }
+
+    suspend fun saveCustomLyrics(artist: String, title: String, rawText: String): CachedLyrics = withContext(Dispatchers.IO) {
+        saveCustomLyricsToDir(lyricsDir, artist, title, rawText)
     }
 
     private fun fetchFromLrcLib(artist: String, title: String, durationSec: Long, fallbackQuery: String): CachedLyrics? {
@@ -398,6 +408,28 @@ class ArtworkAndLyricsRepository(
         private const val MAX_COVER_BYTES = 2 * 1024 * 1024
         private val LRC_TIME_RE = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
         private val LRC_OFFSET_RE = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
+        private val companionJson = Json { ignoreUnknownKeys = true }
+
+        internal fun saveCustomLyricsToDir(lyricsDir: File, artist: String, title: String, rawText: String): CachedLyrics {
+            val cleanText = rawText.trim()
+            val isSynced = cleanText.contains('[') && LRC_TIME_RE.containsMatchIn(cleanText)
+            val cached = CachedLyrics(
+                plainLyrics = if (isSynced) null else cleanText.ifBlank { null },
+                syncedLyrics = if (isSynced) cleanText else null,
+                source = "custom"
+            )
+            val cleanArtist = TrackMatcher.normalize(artist)
+            val cleanTitle = TrackMatcher.normalize(title)
+            val bytes = MessageDigest.getInstance("SHA-256").digest("$cleanArtist|$cleanTitle".toByteArray(Charsets.UTF_8))
+            val key = bytes.take(12).joinToString("") { "%02x".format(it) }
+            runCatching {
+                lyricsDir.mkdirs()
+                val cacheFile = File(lyricsDir, "$key.json")
+                if (cleanText.isBlank()) cacheFile.delete()
+                else AtomicFiles.writeTextAtomic(cacheFile, companionJson.encodeToString(cached))
+            }
+            return cached
+        }
 
         fun parseLrc(lrc: String): List<LyricLine> {
             val offsetMs = LRC_OFFSET_RE.find(lrc)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L

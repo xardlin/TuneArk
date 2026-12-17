@@ -424,8 +424,10 @@ fun ThemePickerDialog(
                         }
                         Slider(
                             value = localSpeed,
-                            onValueChange = { localSpeed = it },
-                            onValueChangeFinished = { onUpdateAtmosphere(localSpeed, null, null) },
+                            onValueChange = {
+                                localSpeed = it
+                                onUpdateAtmosphere(it, null, null)
+                            },
                             valueRange = 0f..1.5f
                         )
                     }
@@ -444,8 +446,10 @@ fun ThemePickerDialog(
                     }
                     Slider(
                         value = localIntensity,
-                        onValueChange = { localIntensity = it },
-                        onValueChangeFinished = { onUpdateAtmosphere(null, localIntensity, null) },
+                        onValueChange = {
+                            localIntensity = it
+                            onUpdateAtmosphere(null, it, null)
+                        },
                         valueRange = 0f..1.4f
                     )
                 }
@@ -484,8 +488,10 @@ fun ThemePickerDialog(
                         }
                         Slider(
                             value = localBgDim,
-                            onValueChange = { localBgDim = it },
-                            onValueChangeFinished = { onUpdateCustomBackground(localBgDim, null, null) },
+                            onValueChange = {
+                                localBgDim = it
+                                onUpdateCustomBackground(it, null, null)
+                            },
                             valueRange = 0f..0.90f
                         )
                     }
@@ -503,8 +509,10 @@ fun ThemePickerDialog(
                         }
                         Slider(
                             value = localBgBlur,
-                            onValueChange = { localBgBlur = it },
-                            onValueChangeFinished = { onUpdateCustomBackground(null, localBgBlur, null) },
+                            onValueChange = {
+                                localBgBlur = it
+                                onUpdateCustomBackground(null, it, null)
+                            },
                             valueRange = 0f..28f
                         )
                     }

@@ -4,28 +4,39 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.savewave.app.media.LyricsSearchOption
 import com.savewave.app.mix.ListeningStatsSummary
+import com.savewave.app.model.TrackItem
+import com.savewave.app.recognize.AudioDuplicateGroup
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun BatchEditTagsDialog(
@@ -206,6 +217,187 @@ fun LyricsPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+@Composable
+fun AudioDuplicatesReviewDialog(
+    groups: List<AudioDuplicateGroup>,
+    onConfirmDelete: (List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val keptByGroup = remember(groups) {
+        mutableStateMapOf<Int, String>().apply {
+            groups.forEachIndexed { idx, g -> put(idx, g.keep.id) }
+        }
+    }
+    val skippedGroups = remember(groups) { mutableStateMapOf<Int, Boolean>() }
+
+    fun describeTrack(t: TrackItem): String {
+        val ext = t.localExt?.uppercase() ?: "AUDIO"
+        val sizeMb = t.localPath?.takeIf { !it.startsWith("content://") }?.let {
+            val len = File(it).length()
+            if (len > 0L) String.format(Locale.US, "%.1f МБ", len / (1024.0 * 1024.0)) else null
+        }
+        val dur = if (t.durationSec > 0L) "${t.durationSec / 60}:${"%02d".format(t.durationSec % 60)}" else ""
+        return listOfNotNull(ext, dur.takeIf { it.isNotBlank() }, sizeMb, t.healedSource).joinToString(" • ")
+    }
+
+    val totalToDelete = groups.indices.sumOf { idx ->
+        if (skippedGroups[idx] == true) 0
+        else {
+            val all = listOf(groups[idx].keep) + groups[idx].duplicates
+            val keptId = keptByGroup[idx] ?: groups[idx].keep.id
+            all.count { it.id != keptId }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Аудиодубликаты (${groups.size} групп)") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    "Выберите копию, которую нужно оставить в каждой группе. Остальные будут удалены (с возможностью Отменить).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                groups.forEachIndexed { idx, g ->
+                    val all = remember(g) { listOf(g.keep) + g.duplicates }
+                    val isSkipped = skippedGroups[idx] == true
+                    val keepId = keptByGroup[idx] ?: g.keep.id
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Группа #${idx + 1} (${(g.similarity * 100).toInt()}% сходства)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = !isSkipped,
+                                onCheckedChange = { checked -> skippedGroups[idx] = !checked }
+                            )
+                            Text("Объединить", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    all.forEach { t ->
+                        val selected = !isSkipped && t.id == keepId
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = !isSkipped,
+                                onClick = { keptByGroup[idx] = t.id }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${t.artist} — ${t.title}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    describeTrack(t),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+        confirmButton = {
+            Button(
+                enabled = totalToDelete > 0,
+                onClick = {
+                    val removeIds = mutableListOf<String>()
+                    groups.forEachIndexed { idx, g ->
+                        if (skippedGroups[idx] != true) {
+                            val keepId = keptByGroup[idx] ?: g.keep.id
+                            (listOf(g.keep) + g.duplicates)
+                                .filter { it.id != keepId }
+                                .forEach { removeIds += it.id }
+                        }
+                    }
+                    onConfirmDelete(removeIds)
+                }
+            ) { Text("Удалить ($totalToDelete)") }
+        }
+    )
+}
+
+@Composable
+fun LyricsEditorDialog(
+    initialText: String,
+    currentPositionMs: Long,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var field by remember(initialText) {
+        mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length)))
+    }
+    fun formatLrcTag(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val mins = safe / 60_000L
+        val secs = (safe % 60_000L) / 1000L
+        val cs = (safe % 1000L) / 10L
+        return String.format(Locale.US, "[%02d:%02d.%02d]", mins, secs, cs)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Редактор текста / LRC") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Обычный текст или формат [mm:ss.xx] Строка. Сохраняется в кэш (и в файл, если трек на паузе).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        val stamp = formatLrcTag(currentPositionMs) + " "
+                        val txt = field.text
+                        val start = field.selection.start.coerceIn(0, txt.length)
+                        val end = field.selection.end.coerceIn(start, txt.length)
+                        val next = txt.substring(0, start) + stamp + txt.substring(end)
+                        val cursor = start + stamp.length
+                        field = TextFieldValue(next, TextRange(cursor))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("+ Вставить таймкод ${formatLrcTag(currentPositionMs)}") }
+                OutlinedTextField(
+                    value = field,
+                    onValueChange = { field = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp),
+                    placeholder = { Text("[00:12.50] Первая строка…") }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(field.text) }) { Text("Сохранить") }
         }
     )
 }

@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -451,8 +455,7 @@ val LocalLiquidPalette = compositionLocalOf { LiquidGlassPalettes.of(AppThemeId.
 val LocalLiquidPhase = staticCompositionLocalOf<State<Float>?> { null }
 val LocalSubtleAnimations = staticCompositionLocalOf { true }
 
-private const val LIVING_FOG_PERIOD_MS = 56_000L
-private const val LIVING_FOG_FRAME_STEP_NS = 32_000_000L
+private const val LIVING_FOG_PERIOD_MS = 64_000L
 private const val TWO_PI_F = (2.0 * PI).toFloat()
 
 private const val LIVING_FOG_AGSL = """
@@ -476,7 +479,12 @@ float2 hashGrad(float2 p) {
     return float2(cos(a), sin(a));
 }
 
-// 2D Simplex noise with isotropic radial quartic kernel -> no lattice ridges.
+float smoother5(float edge0, float edge1, float x) {
+    float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// 2D Simplex noise with isotropic radial quartic kernel.
 float snoise2D(float2 v) {
     const float K1 = 0.366025404;
     const float K2 = 0.211324865;
@@ -498,17 +506,18 @@ float snoise2D(float2 v) {
     return clamp(36.0 * dot(m, g) * 0.5 + 0.5, 0.0, 1.0);
 }
 
-float fbm4(float2 p) {
-    float2x2 rot = float2x2(0.7986355, -0.6018150, 0.6018150, 0.7986355);
+// 3 low-frequency silky octaves with soft gain -> organic atmospheric clouding.
+float fbm3(float2 p) {
+    float2x2 rot = float2x2(0.80, -0.60, 0.60, 0.80);
     float sum = 0.0;
-    float amp = 0.5;
+    float amp = 0.56;
     float norm = 0.0;
     float2 q = p;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         sum += amp * snoise2D(q);
         norm += amp;
-        q = rot * (q * 2.02) + float2(11.3, 7.7);
-        amp *= 0.5;
+        q = rot * (q * 1.85) + float2(11.3, 7.7);
+        amp *= 0.42;
     }
     return sum / norm;
 }
@@ -518,58 +527,60 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / safeSize;
     float aspect = safeSize.x / safeSize.y;
 
-    float3 bg = (uv.y < 0.5)
-        ? mix(uBgTop, uBgMid, uv.y * 2.0)
-        : mix(uBgMid, uBgBot, (uv.y - 0.5) * 2.0);
+    // C-infinity quadratic Bezier vertical blend (no derivative kink at uv.y == 0.5).
+    float sy = clamp(uv.y, 0.0, 1.0);
+    float3 bg = mix(mix(uBgTop, uBgMid, sy), mix(uBgMid, uBgBot, sy), sy);
 
     float t = uPhase * 6.2831853;
-    float2 drift1 = float2(cos(t), sin(t)) * 0.20;
-    float2 drift2 = float2(cos(t + 2.094395), sin(t + 2.094395)) * 0.16;
-    float2 drift3 = float2(cos(t + 4.188790), sin(t + 4.188790)) * 0.12;
+    float2 drift1 = float2(cos(t) + 0.35 * sin(2.0 * t + 0.7), sin(t) + 0.35 * cos(2.0 * t - 0.5)) * 0.16;
+    float2 drift2 = float2(cos(t + 2.094395), sin(t + 2.094395)) * 0.13;
+    float2 drift3 = float2(cos(t + 4.188790), sin(t + 4.188790)) * 0.10;
 
-    float2 p = float2(uv.x * aspect, uv.y) * 2.4;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 1.35 + float2(1.8, 2.2);
     float2 q = float2(
-        fbm4(p + drift1),
-        fbm4(p + float2(5.2, 1.3) - drift1)
+        fbm3(p + drift1),
+        fbm3(p + float2(4.7, 1.9) - drift1)
     );
-    // Moderate warp amplitudes (< 1.0) keep domain folding minimal for soft organic mist.
     float2 r = float2(
-        fbm4(p + 0.90 * (q - 0.5) + float2(1.7, 6.1) + drift2),
-        fbm4(p + 0.90 * (q - 0.5) + float2(8.3, 2.8) - drift2)
+        fbm3(p + 0.46 * (q - 0.5) + float2(2.1, 5.4) + drift2),
+        fbm3(p + 0.46 * (q - 0.5) + float2(7.3, 3.1) - drift2)
     );
-    float dens = fbm4(p + 0.62 * (r - 0.5) + drift3);
+    float dens = fbm3(p + 0.30 * (r - 0.5) + drift3);
 
-    float mist = smoothstep(0.20, 0.86, dens);
-    float wisp = smoothstep(0.30, 0.92, 0.55 * r.x + 0.45 * dens);
+    float mist = smoother5(0.14, 0.88, dens);
+    float wisp = smoother5(0.24, 0.94, 0.55 * r.x + 0.45 * dens);
 
-    float m1 = smoothstep(0.22, 0.80, q.x);
-    float m2 = smoothstep(0.24, 0.84, r.y);
-    float3 fogColor = mix(mix(uGlow1, uGlow2, m1), uGlow3, m2 * 0.65);
+    float m1 = smoother5(0.16, 0.84, q.x);
+    float m2 = smoother5(0.18, 0.86, r.y);
+    float3 fogColor = mix(mix(uGlow1, uGlow2, m1), uGlow3, m2 * 0.62);
 
     float2 vuv = (uv - 0.5) * float2(aspect, 1.0);
-    float vig = max(0.0, 1.0 - 0.28 * dot(vuv, vuv));
+    float vig = smoother5(1.15, 0.0, length(vuv)) * 0.32 + 0.68;
 
     float alpha = clamp(uAlphaScale, 0.0, 1.8);
     if (uOverlayOnly > 0.5) {
-        float hazeA = clamp((0.36 * mist + 0.16 * wisp) * alpha * vig, 0.0, 0.48);
+        float hazeA = clamp((0.30 * mist + 0.12 * wisp) * alpha * vig, 0.0, 0.44);
         float3 premulRgb = clamp(fogColor, float3(0.0), float3(1.0)) * hazeA;
         return half4(half3(premulRgb), hazeA);
     }
 
-    float3 finalRgb;
-    if (uIsLight > 0.5) {
-        float3 pearl = mix(fogColor, bg, 0.32);
-        float k = clamp((0.06 + 0.22 * mist + 0.08 * wisp) * alpha * 1.25, 0.0, 0.32);
-        finalRgb = mix(bg, pearl, k * vig);
-    } else if (uAmoled > 0.5) {
-        float3 haze = fogColor * (0.09 * mist + 0.04 * wisp) * alpha;
-        finalRgb = bg + haze * vig;
-    } else {
-        float3 fog = fogColor * (0.32 * mist + 0.14 * wisp) * alpha * vig;
-        finalRgb = bg + fog;
-    }
+    float3 pearl = mix(fogColor, bg, 0.36);
+    float lightK = clamp((0.05 + 0.20 * mist + 0.07 * wisp) * alpha * 1.18, 0.0, 0.30);
+    float3 lightRgb = mix(bg, pearl, lightK * vig);
 
-    return half4(half3(clamp(finalRgb, float3(0.0), float3(1.0))), 1.0);
+    float3 amoledHaze = fogColor * (0.08 * mist + 0.03 * wisp) * alpha;
+    float3 amoledRgb = bg + amoledHaze * vig * (1.0 - bg * 0.70);
+
+    float3 darkFog = fogColor * (0.28 * mist + 0.12 * wisp) * alpha * vig;
+    float3 darkRgb = bg + darkFog * (1.0 - bg * 0.82);
+
+    float3 nonLightRgb = mix(darkRgb, amoledRgb, clamp(uAmoled, 0.0, 1.0));
+    float3 finalRgb = mix(nonLightRgb, lightRgb, clamp(uIsLight, 0.0, 1.0));
+
+    // Interleaved Gradient Noise dithering prevents 8-bit OLED gradient banding.
+    float ign = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+    finalRgb = clamp(finalRgb + (ign - 0.5) * (1.5 / 255.0), float3(0.0), float3(1.0));
+    return half4(half3(finalRgb), 1.0);
 }
 """
 
@@ -596,9 +607,11 @@ private fun rememberLiquidPhaseState(speed: Float): State<Float>? {
     LaunchedEffect(owner, isStarted, inInspection) {
         if (!isStarted || inInspection) return@LaunchedEffect
         var lastTickNanos = 0L
+        var smoothSpeed = latestSpeed
         while (true) {
-            val curSpeed = latestSpeed
-            if (curSpeed <= 0.01f || !ValueAnimator.areAnimatorsEnabled()) {
+            val targetSpeed = latestSpeed
+            if (targetSpeed <= 0.01f && smoothSpeed <= 0.005f || !ValueAnimator.areAnimatorsEnabled()) {
+                smoothSpeed = 0f
                 lastTickNanos = 0L
                 delay(220L)
                 continue
@@ -609,10 +622,12 @@ private fun rememberLiquidPhaseState(speed: Float): State<Float>? {
                     return@withFrameNanos
                 }
                 val dt = (frameNanos - lastTickNanos).coerceIn(0L, 100_000_000L)
-                if (dt >= LIVING_FOG_FRAME_STEP_NS) {
-                    lastTickNanos = frameNanos
-                    val periodNs = LIVING_FOG_PERIOD_MS * 1_000_000f
-                    val next = phaseState.floatValue + (dt.toFloat() * curSpeed) / periodNs
+                lastTickNanos = frameNanos
+                val dtSec = dt / 1_000_000_000f
+                smoothSpeed += (targetSpeed - smoothSpeed) * (1f - exp(-dtSec * 4.5f))
+                if (smoothSpeed > 0.003f) {
+                    val periodSec = LIVING_FOG_PERIOD_MS / 1000f
+                    val next = phaseState.floatValue + (dtSec * smoothSpeed) / periodSec
                     phaseState.floatValue = next - kotlin.math.floor(next)
                 }
             }
@@ -663,41 +678,63 @@ private fun Modifier.livingFogShader(
     val shader = remember { RuntimeShader(LIVING_FOG_AGSL) }
     val brush = remember(shader) { ShaderBrush(shader) }
     val top = pal.backdrop.first()
-    val mid = pal.backdrop[pal.backdrop.size / 2]
+    val mid = pal.backdrop.getOrNull(pal.backdrop.size / 2) ?: top
     val bot = pal.backdrop.last()
-    val isLightFlag = if (pal.isLight) 1f else 0f
-    val isAmoledFlag = if (pal.id == AppThemeId.AMOLED) 1f else 0f
+    val animTopState = animateColorAsState(top, tween(650), label = "fogBgTop")
+    val animMidState = animateColorAsState(mid, tween(650), label = "fogBgMid")
+    val animBotState = animateColorAsState(bot, tween(650), label = "fogBgBot")
+    val animGlow1State = animateColorAsState(pal.glow1, tween(650), label = "fogGlow1")
+    val animGlow2State = animateColorAsState(pal.glow2, tween(650), label = "fogGlow2")
+    val animGlow3State = animateColorAsState(pal.glow3, tween(650), label = "fogGlow3")
+    val animAlphaScaleState = animateFloatAsState(effectiveScale, tween(550), label = "fogAlpha")
+    val animIsLightState = animateFloatAsState(if (pal.isLight) 1f else 0f, tween(550), label = "fogLight")
+    val animAmoledState = animateFloatAsState(if (pal.id == AppThemeId.AMOLED) 1f else 0f, tween(550), label = "fogAmoled")
     val overlayFlag = if (overlayOnly) 1f else 0f
     return this.drawWithCache {
         shader.setFloatUniform("uSize", size.width, size.height)
-        shader.setFloatUniform("uAlphaScale", effectiveScale)
-        shader.setFloatUniform("uIsLight", isLightFlag)
-        shader.setFloatUniform("uAmoled", isAmoledFlag)
         shader.setFloatUniform("uOverlayOnly", overlayFlag)
-        shader.setFloatUniform("uBgTop", top.red, top.green, top.blue)
-        shader.setFloatUniform("uBgMid", mid.red, mid.green, mid.blue)
-        shader.setFloatUniform("uBgBot", bot.red, bot.green, bot.blue)
-        shader.setFloatUniform("uGlow1", pal.glow1.red, pal.glow1.green, pal.glow1.blue)
-        shader.setFloatUniform("uGlow2", pal.glow2.red, pal.glow2.green, pal.glow2.blue)
-        shader.setFloatUniform("uGlow3", pal.glow3.red, pal.glow3.green, pal.glow3.blue)
         onDrawBehind {
+            val animTop = animTopState.value
+            val animMid = animMidState.value
+            val animBot = animBotState.value
+            val animGlow1 = animGlow1State.value
+            val animGlow2 = animGlow2State.value
+            val animGlow3 = animGlow3State.value
+            shader.setFloatUniform("uAlphaScale", animAlphaScaleState.value)
+            shader.setFloatUniform("uIsLight", animIsLightState.value)
+            shader.setFloatUniform("uAmoled", animAmoledState.value)
+            shader.setFloatUniform("uBgTop", animTop.red, animTop.green, animTop.blue)
+            shader.setFloatUniform("uBgMid", animMid.red, animMid.green, animMid.blue)
+            shader.setFloatUniform("uBgBot", animBot.red, animBot.green, animBot.blue)
+            shader.setFloatUniform("uGlow1", animGlow1.red, animGlow1.green, animGlow1.blue)
+            shader.setFloatUniform("uGlow2", animGlow2.red, animGlow2.green, animGlow2.blue)
+            shader.setFloatUniform("uGlow3", animGlow3.red, animGlow3.green, animGlow3.blue)
             shader.setFloatUniform("uPhase", phaseState?.value ?: 0f)
             drawRect(brush = brush, size = size)
         }
     }
 }
 
+private fun gaussianStops(color: Color, peak: Float): List<Color> = listOf(
+    color.copy(alpha = peak),
+    color.copy(alpha = peak * 0.78f),
+    color.copy(alpha = peak * 0.50f),
+    color.copy(alpha = peak * 0.26f),
+    color.copy(alpha = peak * 0.09f),
+    Color.Transparent
+)
+
 private fun Modifier.livingFogFallback(
     pal: LiquidPalette,
     effectiveScale: Float,
     phaseState: State<Float>?
 ): Modifier = drawWithCache {
-    val a1 = (0.18f * effectiveScale).coerceAtMost(0.28f)
-    val a2 = (0.15f * effectiveScale).coerceAtMost(0.24f)
-    val a3 = (0.11f * effectiveScale).coerceAtMost(0.18f)
-    val c1 = listOf(pal.glow1.copy(alpha = a1), pal.glow1.copy(alpha = a1 * 0.35f), Color.Transparent)
-    val c2 = listOf(pal.glow2.copy(alpha = a2), pal.glow2.copy(alpha = a2 * 0.35f), Color.Transparent)
-    val c3 = listOf(pal.glow3.copy(alpha = a3), pal.glow3.copy(alpha = a3 * 0.35f), Color.Transparent)
+    val a1 = (0.16f * effectiveScale).coerceAtMost(0.26f)
+    val a2 = (0.13f * effectiveScale).coerceAtMost(0.22f)
+    val a3 = (0.10f * effectiveScale).coerceAtMost(0.16f)
+    val c1 = gaussianStops(pal.glow1, a1)
+    val c2 = gaussianStops(pal.glow2, a2)
+    val c3 = gaussianStops(pal.glow3, a3)
     onDrawBehind {
         val t = (phaseState?.value ?: 0f) * TWO_PI_F
         val p1 = Offset(size.width * (0.20f + 0.04f * cos(t)), size.height * (0.22f + 0.04f * sin(t)))
@@ -731,8 +768,10 @@ fun Modifier.livingIridescentSheen(
     return this.drawWithCache {
         val colors = listOf(
             pal.glow1.copy(alpha = baseAlpha),
-            pal.glow2.copy(alpha = baseAlpha * 0.80f),
-            pal.glow3.copy(alpha = baseAlpha * 0.45f),
+            pal.glow1.copy(alpha = baseAlpha * 0.85f),
+            pal.glow2.copy(alpha = baseAlpha * 0.65f),
+            pal.glow2.copy(alpha = baseAlpha * 0.38f),
+            pal.glow3.copy(alpha = baseAlpha * 0.16f),
             Color.Transparent
         )
         onDrawBehind {
@@ -775,6 +814,7 @@ fun LiquidGlassBackdrop(
         } else null
     }
     val hasCustomPhoto = customBitmap != null && !customBitmap!!.isRecycled
+    val photoAlpha by animateFloatAsState(if (hasCustomPhoto) 1f else 0f, tween(450), label = "customBgFade")
 
     Box(
         modifier = Modifier
@@ -786,10 +826,10 @@ fun LiquidGlassBackdrop(
             val cleanDim = customBgDim.coerceIn(0f, 0.90f)
             val photoMod = when {
                 cleanBlur > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                    Modifier.fillMaxSize().blur(cleanBlur.dp)
+                    Modifier.fillMaxSize().blur(cleanBlur.dp).alpha(photoAlpha)
                 cleanBlur > 0.5f ->
-                    Modifier.fillMaxSize().alpha(0.84f)
-                else -> Modifier.fillMaxSize()
+                    Modifier.fillMaxSize().alpha(0.84f * photoAlpha)
+                else -> Modifier.fillMaxSize().alpha(photoAlpha)
             }
             Image(
                 bitmap = customBitmap!!.asImageBitmap(),

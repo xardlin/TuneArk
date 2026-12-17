@@ -1,6 +1,8 @@
 package com.savewave.app.ui.coordinators
 
 import com.savewave.app.SaveWaveApp
+import com.savewave.app.data.StorageBreakdown
+import com.savewave.app.data.StorageInspector
 import com.savewave.app.data.TrackStore
 import com.savewave.app.export.AutoBackupWorker
 import com.savewave.app.media.ArtworkAndLyricsRepository
@@ -8,6 +10,7 @@ import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.media.LyricsSearchOption
 import com.savewave.app.model.ScrobbleConfig
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.recognize.AudioDuplicateGroup
 import com.savewave.app.recognize.AudioFingerprintEngine
 import com.savewave.app.recognize.ShazamRecognizer
 import kotlinx.coroutines.CoroutineScope
@@ -27,14 +30,21 @@ internal class LibraryToolsCoordinator(
     private val onBusy: (String?) -> Unit,
     private val onBanner: (String) -> Unit,
     private val onClearSelection: () -> Unit,
-    private val onLyricsUpdated: (trackId: String, syncedLines: List<com.savewave.app.media.LyricLine>, plainText: String?) -> Unit,
-    private val onDeleteWithUndo: (Collection<String>) -> Unit = {}
+    private val onLyricsUpdated: (trackId: String, syncedLines: List<com.savewave.app.media.LyricLine>, plainText: String?, rawText: String?) -> Unit,
+    private val onDeleteWithUndo: (Collection<String>) -> Unit = {},
+    private val activeExcludedPaths: () -> Set<String> = { emptySet() }
 ) {
     private val _lyricsOptions = MutableStateFlow<List<LyricsSearchOption>>(emptyList())
     val lyricsOptions: StateFlow<List<LyricsSearchOption>> = _lyricsOptions.asStateFlow()
 
     private val _isSearchingLyrics = MutableStateFlow(false)
     val isSearchingLyrics: StateFlow<Boolean> = _isSearchingLyrics.asStateFlow()
+
+    private val _duplicateGroups = MutableStateFlow<List<AudioDuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<AudioDuplicateGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _storageBreakdown = MutableStateFlow<StorageBreakdown?>(null)
+    val storageBreakdown: StateFlow<StorageBreakdown?> = _storageBreakdown.asStateFlow()
 
     fun batchEditTags(trackIds: Collection<String>, artist: String?, album: String?, coverUrl: String?) {
         if (trackIds.isEmpty()) return
@@ -87,8 +97,29 @@ internal class LibraryToolsCoordinator(
         scope.launch {
             val saved = app.artworkLyricsRepo.saveManualLyrics(tr.artist, tr.title, option)
             val synced = saved.syncedLyrics?.let { ArtworkAndLyricsRepository.parseLrc(it) }.orEmpty()
-            onLyricsUpdated(trackId, synced, saved.plainLyrics)
+            val raw = saved.syncedLyrics ?: saved.plainLyrics
+            onLyricsUpdated(trackId, synced, saved.plainLyrics, raw)
             onBanner("Выбран текст: ${option.artistName} — ${option.trackName}")
+        }
+    }
+
+    fun saveCustomLyrics(trackId: String?, rawText: String, isCurrentlyOpenInPlayer: Boolean) {
+        if (trackId == null) return
+        val tr = store.state.value.tracks.firstOrNull { it.id == trackId } ?: return
+        scope.launch {
+            val saved = app.artworkLyricsRepo.saveCustomLyrics(tr.artist, tr.title, rawText)
+            val synced = saved.syncedLyrics?.let { ArtworkAndLyricsRepository.parseLrc(it) }.orEmpty()
+            val raw = saved.syncedLyrics ?: saved.plainLyrics
+            onLyricsUpdated(trackId, synced, saved.plainLyrics, raw)
+            if (!isCurrentlyOpenInPlayer && !tr.localPath.isNullOrBlank() && !tr.localPath.startsWith("content://")) {
+                val file = File(tr.localPath)
+                if (file.isFile) {
+                    withContext(Dispatchers.IO) {
+                        AudioTagWriter.writeLyricsIfSupported(file, tr.localExt ?: file.extension, raw.orEmpty())
+                    }
+                }
+            }
+            onBanner(if (raw.isNullOrBlank()) "Текст удалён" else "Текст песни сохранён")
         }
     }
 
@@ -155,16 +186,61 @@ internal class LibraryToolsCoordinator(
             val groups = AudioFingerprintEngine.findAudioDuplicates(app, pool) { done, total ->
                 onBusy("Аудиоотпечатки: $done/$total…")
             }
+            onBusy(null)
             if (groups.isEmpty()) {
-                onBusy(null)
+                _duplicateGroups.value = emptyList()
                 onBanner("Аудиодубликаты по звуку не найдены")
                 return@launch
             }
-            val toRemove = groups.flatMap { it.duplicates }.map { it.id }
-            onBusy(null)
-            onDeleteWithUndo(toRemove)
-            onBanner("Аудиодубликаты: найдено групп ${groups.size}, убрано копий ${toRemove.size}")
+            _duplicateGroups.value = groups
         }
+    }
+
+    fun confirmMergeAudioDuplicates(selectedRemoveIds: Collection<String>) {
+        _duplicateGroups.value = emptyList()
+        if (selectedRemoveIds.isEmpty()) {
+            onBanner("Удаление дубликатов отменено")
+            return
+        }
+        onDeleteWithUndo(selectedRemoveIds.distinct())
+    }
+
+    fun dismissAudioDuplicates() {
+        _duplicateGroups.value = emptyList()
+    }
+
+    fun refreshStorageBreakdown() {
+        scope.launch {
+            val excluded = activeExcludedPaths()
+            _storageBreakdown.value = StorageInspector.inspect(store, app.cacheDir, app.filesDir, excluded)
+        }
+    }
+
+    fun clearAppCaches() {
+        scope.launch {
+            onBusy("Очищаем кэш обложек и миксов…")
+            val excluded = activeExcludedPaths()
+            val freed = StorageInspector.clearCaches(store, app.cacheDir, app.filesDir, app.artworkLyricsRepo, excluded)
+            _storageBreakdown.value = StorageInspector.inspect(store, app.cacheDir, app.filesDir, excluded)
+            onBusy(null)
+            onBanner("Кэш очищен: освобождено ${formatMb(freed)}")
+        }
+    }
+
+    fun pruneOrphanAudioFiles() {
+        scope.launch {
+            onBusy("Проверяем непривязанные файлы…")
+            val excluded = activeExcludedPaths()
+            val removed = StorageInspector.pruneOrphanAudio(store, excluded)
+            _storageBreakdown.value = StorageInspector.inspect(store, app.cacheDir, app.filesDir, excluded)
+            onBusy(null)
+            onBanner(if (removed > 0) "Удалено бесхозных файлов: $removed" else "Лишних файлов не найдено")
+        }
+    }
+
+    private fun formatMb(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(java.util.Locale.US, "%.1f МБ", mb)
     }
 
     fun updateScrobbleSettings(

@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,8 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val diagReport by viewModel.diagnosticsReport.collectAsState()
     val diagLogs by viewModel.diagnosticsLogs.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
+    val storage by viewModel.storageBreakdown.collectAsState()
+    LaunchedEffect(Unit) { viewModel.refreshStorageBreakdown() }
 
     val ctx = LocalContext.current
     val ioScope = rememberCoroutineScope()
@@ -676,6 +679,42 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     diagLogs.take(6).forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            val fmtMb: (Long) -> String = { bytes ->
+                String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Память и кэш", style = MaterialTheme.typography.titleMedium)
+                if (storage == null) {
+                    Text("Подсчёт места…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val s = storage!!
+                    Text(
+                        "Всего в приложении: ${fmtMb(s.totalAllBytes)} • Треки: ${fmtMb(s.audioTracksBytes)} • Тексты/бэкапы: ${fmtMb(s.lyricsCacheBytes + s.backupsBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Кэш (обложки, микс дня, APK): ${fmtMb(s.totalCacheBytes)} • Лишние аудиофайлы: ${s.orphanAudioCount} (${fmtMb(s.orphanAudioBytes)})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.clearAppCaches() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Очистить кэш") }
+                    OutlinedButton(
+                        onClick = { viewModel.pruneOrphanAudioFiles() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Убрать лишнее") }
                 }
             }
         }

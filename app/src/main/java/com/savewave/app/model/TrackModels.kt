@@ -157,6 +157,15 @@ data class PlaybackSnapshot(
 )
 
 @Serializable
+data class EqProfileConfig(
+    val enabled: Boolean = false,
+    val presetIndex: Int = 0,
+    val bassStrength: Int = 0,
+    val bandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
+    val bandCentersHz: List<Int> = emptyList()
+)
+
+@Serializable
 data class AppDatabaseState(
     val playlists: List<PlaylistEntry> = emptyList(),
     val tracks: List<TrackItem> = emptyList(),
@@ -192,7 +201,11 @@ data class AppDatabaseState(
     val perTrackPositionsMs: Map<String, Long> = emptyMap(),
     val scrobble: ScrobbleConfig = ScrobbleConfig(),
     val pendingScrobbles: List<PendingScrobbleEvent> = emptyList(),
-    val autoBackup: AutoBackupConfig = AutoBackupConfig()
+    val autoBackup: AutoBackupConfig = AutoBackupConfig(),
+    val defaultEq: EqProfileConfig = EqProfileConfig(),
+    val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap(),
+    @kotlinx.serialization.Transient
+    val eqOrderSeq: Long = 0L
 ) {
     val effectiveTheme: AppThemeId
         get() = themeId ?: if (amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA
@@ -427,5 +440,7 @@ data class TuneArkBackupDto(
     val subtleAnimations: Boolean = true,
     val customBgDim: Float = 0.45f,
     val customBgBlurDp: Float = 0f,
-    val customBgFogOverlay: Boolean = true
+    val customBgFogOverlay: Boolean = true,
+    val defaultEq: EqProfileConfig? = null,
+    val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap()
 )

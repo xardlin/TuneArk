@@ -77,6 +77,7 @@ data class LyricsUiState(
     val isLoading: Boolean = false,
     val syncedLines: List<LyricLine> = emptyList(),
     val plainText: String? = null,
+    val rawText: String? = null,
     val offsetMs: Int = 0,
     val error: String? = null
 )
@@ -199,17 +200,27 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         onBusy = { _busyMessage.value = it },
         onBanner = { _bannerMessage.value = it },
         onClearSelection = { _selectedTrackIds.value = emptySet() },
-        onLyricsUpdated = { tid, synced, plain ->
+        onLyricsUpdated = { tid, synced, plain, raw ->
             if (_lyricsState.value.trackId == tid) {
                 _lyricsState.value = _lyricsState.value.copy(
                     isLoading = false,
                     syncedLines = synced,
                     plainText = plain,
+                    rawText = raw,
                     error = null
                 )
             }
         },
-        onDeleteWithUndo = { ids -> deleteTracks(ids) }
+        onDeleteWithUndo = { ids -> deleteTracks(ids) },
+        activeExcludedPaths = {
+            val activePaths = HashSet<String>()
+            _pendingUndoTracks.value.mapNotNullTo(activePaths) { it.localPath }
+            val playingId = _playerState.value.currentTrackId
+            if (playingId != null) {
+                store.state.value.tracks.firstOrNull { it.id == playingId }?.localPath?.let { activePaths += it }
+            }
+            activePaths
+        }
     )
 
     val dbState: StateFlow<AppDatabaseState> = store.state
@@ -237,6 +248,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val isSearchingCross: StateFlow<Boolean> = importSearch.isSearchingCross
     val lyricsOptions: StateFlow<List<com.savewave.app.media.LyricsSearchOption>> = libraryTools.lyricsOptions
     val isSearchingLyricsOptions: StateFlow<Boolean> = libraryTools.isSearchingLyrics
+    val duplicateGroups: StateFlow<List<com.savewave.app.recognize.AudioDuplicateGroup>> = libraryTools.duplicateGroups
+    val storageBreakdown: StateFlow<com.savewave.app.data.StorageBreakdown?> = libraryTools.storageBreakdown
 
     private val _sharedUrl = MutableStateFlow<String?>(null)
     val sharedUrl: StateFlow<String?> = _sharedUrl.asStateFlow()
@@ -503,6 +516,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                     isLoading = false,
                     syncedLines = synced,
                     plainText = lyrics?.plainLyrics,
+                    rawText = lyrics?.syncedLyrics ?: lyrics?.plainLyrics,
                     offsetMs = track?.lyricsOffsetMs ?: 0,
                     error = if (synced.isEmpty() && lyrics?.plainLyrics.isNullOrBlank()) "Текст не найден (нужен интернет при первом поиске)" else null
                 )
@@ -1108,9 +1122,27 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         syncPlayerUi()
     }
 
-    fun updateEqualizer(enabled: Boolean, presetIndex: Int, bassStrength: Int, bandLevelsMb: List<Int>) {
-        val mc = controller ?: run {
-            _bannerMessage.value = "Запустите любой трек, чтобы включить эквалайзер"
+    fun updateEqualizer(
+        enabled: Boolean,
+        presetIndex: Int,
+        bassStrength: Int,
+        bandLevelsMb: List<Int>,
+        deviceKey: String? = eqState.value.activeDeviceKey
+    ) {
+        val mc = controller
+        if (mc == null) {
+            store.saveEqProfile(
+                deviceKey = deviceKey,
+                config = EqProfileConfig(
+                    enabled = enabled,
+                    presetIndex = presetIndex,
+                    bassStrength = bassStrength,
+                    bandLevelsMb = bandLevelsMb,
+                    bandCentersHz = eqState.value.bandCentersHz
+                ),
+                activeDeviceKey = eqState.value.activeDeviceKey
+            )
+            _bannerMessage.value = "Профиль эквалайзера сохранён для устройства"
             return
         }
         val args = Bundle().apply {
@@ -1118,6 +1150,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             putInt(SaveWaveMediaService.EXTRA_EQ_PRESET, presetIndex)
             putInt(SaveWaveMediaService.EXTRA_EQ_BASS, bassStrength)
             putIntArray(SaveWaveMediaService.EXTRA_EQ_BANDS, bandLevelsMb.toIntArray())
+            if (!deviceKey.isNullOrBlank()) putString(SaveWaveMediaService.EXTRA_EQ_DEVICE_KEY, deviceKey)
+            else putString(SaveWaveMediaService.EXTRA_EQ_DEVICE_KEY, "")
         }
         mc.sendCustomCommand(SessionCommand(SaveWaveMediaService.ACTION_SET_EQ, Bundle.EMPTY), args)
     }
@@ -1430,6 +1464,22 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun findAndMergeAudioDuplicates(playlistId: String?) =
         libraryTools.findAndMergeAudioDuplicates(playlistId)
+
+    fun confirmMergeAudioDuplicates(removeIds: Collection<String>) =
+        libraryTools.confirmMergeAudioDuplicates(removeIds)
+
+    fun dismissAudioDuplicates() = libraryTools.dismissAudioDuplicates()
+
+    fun saveCustomLyrics(trackId: String?, rawText: String) {
+        val isOpen = controller?.currentMediaItem?.mediaId == trackId && (_playerState.value.isPlaying || controller?.playbackState == Player.STATE_READY)
+        libraryTools.saveCustomLyrics(trackId, rawText, isCurrentlyOpenInPlayer = isOpen)
+    }
+
+    fun refreshStorageBreakdown() = libraryTools.refreshStorageBreakdown()
+
+    fun clearAppCaches() = libraryTools.clearAppCaches()
+
+    fun pruneOrphanAudioFiles() = libraryTools.pruneOrphanAudioFiles()
 
     fun updateScrobbleSettings(
         listenBrainzEnabled: Boolean,

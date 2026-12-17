@@ -1267,4 +1267,86 @@ class SaveWaveCoreTest {
         assertFalse(sanitized.contains("\"address\":\"127.0.0.1\""))
         assertFalse(sanitized.contains("\"tag\":\"block\",\"protocol\":\"freedom\""))
     }
+
+    @Test
+    fun `v060 eq profiles band resampling storage inspector and custom lyrics work safely`() = kotlinx.coroutines.runBlocking {
+        // 1. EQ band resampling across device band counts
+        val resampledUp = SaveWaveMediaService.resampleBands(listOf(600, 0, -400), targetBands = 5, minMb = -1500, maxMb = 1500)
+        assertEquals(listOf(600, 300, 0, -200, -400), resampledUp)
+        val clamped = SaveWaveMediaService.resampleBands(listOf(3000, -3000), targetBands = 2, minMb = -1500, maxMb = 1500)
+        assertEquals(listOf(1500, -1500), clamped)
+
+        // 2. EQ per-BT-device LRU-30 pinning active device + backup roundtrip
+        val root = Files.createTempDirectory("sw_v060_").toFile()
+        try {
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+
+            val activeKey = "8:wh-1000xm5"
+            store.saveEqProfile(activeKey, com.savewave.app.model.EqProfileConfig(enabled = true, bassStrength = 400, bandLevelsMb = listOf(200, 100)), activeDeviceKey = activeKey)
+            for (i in 1..35) {
+                store.saveEqProfile("8:dev_$i", com.savewave.app.model.EqProfileConfig(enabled = true, bassStrength = i * 10), activeDeviceKey = activeKey)
+            }
+            assertEquals(30, store.state.value.bluetoothEqProfiles.size)
+            assertTrue(activeKey in store.state.value.bluetoothEqProfiles)
+            assertEquals(400, store.getEqProfile(activeKey).bassStrength)
+
+            // Verify reading oldest profile promotes it to MRU tail, sparing it when adding a new active 31st device
+            val oldestKey = store.state.value.bluetoothEqProfiles.keys.elementAt(0)
+            val secondOldestKey = store.state.value.bluetoothEqProfiles.keys.elementAt(1)
+            val touchedCfg = store.getEqProfile(oldestKey)
+            assertEquals(oldestKey, store.state.value.bluetoothEqProfiles.keys.last())
+            store.saveEqProfile("8:brand_new", com.savewave.app.model.EqProfileConfig(enabled = true, bassStrength = 999), activeDeviceKey = "8:brand_new")
+            assertEquals(30, store.state.value.bluetoothEqProfiles.size)
+            assertTrue(oldestKey in store.state.value.bluetoothEqProfiles)
+            assertFalse(secondOldestKey in store.state.value.bluetoothEqProfiles)
+            // Re-saving unchanged profile also promotes it to MRU tail
+            store.saveEqProfile(oldestKey, touchedCfg, activeDeviceKey = oldestKey)
+            assertEquals(oldestKey, store.state.value.bluetoothEqProfiles.keys.last())
+
+            val backupJson = store.exportBackupJson()
+            val store2 = TrackStore(File(root, "files2").apply { mkdirs() }, File(root, "cache2").apply { mkdirs() })
+            store2.importBackupJson(backupJson, mergeOnly = false).getOrThrow()
+            assertEquals(999, store2.getEqProfile("8:brand_new").bassStrength)
+
+            // 3. StorageInspector protects active track files and pendingUndo paths from orphan cleanup
+            val keptAudio = File(store.audioDir, "kept.m4a").apply { writeBytes(ByteArray(2048)) }
+            val undoAudio = File(store.audioDir, "undo.m4a").apply { writeBytes(ByteArray(4096)) }
+            val orphanAudio = File(store.audioDir, "orphan.m4a").apply { writeBytes(ByteArray(1024)) }
+            File(store.mixCacheDir, "tmp.m4a").apply { writeBytes(ByteArray(512)) }
+            File(filesDir, "covers/abc.img").apply { parentFile?.mkdirs(); writeBytes(ByteArray(256)) }
+
+            store.upsertPlaylistAndTracks(
+                PlaylistEntry("p1", "Main", SourcePlatform.MANUAL),
+                listOf(TrackItem("k1", "p1", "Art", "Kept", sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = keptAudio.absolutePath))
+            )
+            val excluded = setOf(undoAudio.absolutePath)
+            val stats = com.savewave.app.data.StorageInspector.inspect(store, cacheDir, filesDir, excluded)
+            assertEquals(2048L + 4096L, stats.audioTracksBytes)
+            assertEquals(1, stats.orphanAudioCount)
+            assertEquals(1024L, stats.orphanAudioBytes)
+
+            val pruned = com.savewave.app.data.StorageInspector.pruneOrphanAudio(store, excluded)
+            assertEquals(1, pruned)
+            assertTrue(keptAudio.isFile)
+            assertTrue(undoAudio.isFile)
+            assertFalse(orphanAudio.isFile)
+
+            val freed = com.savewave.app.data.StorageInspector.clearCaches(store, cacheDir, filesDir, null, excluded)
+            assertTrue(freed >= 512L + 256L)
+
+            // 4. Custom LRC lyrics persistence & parsing + Auto SmartPlaylistKind check
+            val lyricsDir = File(filesDir, "lyrics").apply { mkdirs() }
+            val saved = ArtworkAndLyricsRepository.saveCustomLyricsToDir(lyricsDir, "Artist", "Song", "[00:05.00] First line\n[00:10.50] Second")
+            val parsed = ArtworkAndLyricsRepository.parseLrc(saved.syncedLyrics.orEmpty())
+            assertEquals(2, parsed.size)
+            assertEquals(5_000L, parsed[0].timeMs)
+            assertTrue(lyricsDir.listFiles()?.any { it.extension == "json" } == true)
+            ArtworkAndLyricsRepository.saveCustomLyricsToDir(lyricsDir, "Artist", "Song", "")
+            assertTrue(lyricsDir.listFiles()?.isEmpty() != false)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -75,6 +75,18 @@ object AudioTagWriter {
         }.getOrNull()
     }
 
+    fun writeLyricsIfSupported(audioFile: File, ext: String, lyricsText: String): Boolean {
+        if (!audioFile.isFile || ext.lowercase() !in SUPPORTED_EXTS) return false
+        return runCatching {
+            val af = AudioFileIO.read(audioFile)
+            val tag = af.tagOrCreateAndSetDefault
+            if (lyricsText.isBlank()) tag.deleteField(FieldKey.LYRICS)
+            else tag.setField(FieldKey.LYRICS, lyricsText)
+            af.commit()
+            true
+        }.getOrDefault(false)
+    }
+
     fun readReplayGainDb(audioFile: File): Float? {
         if (!audioFile.isFile) return null
         return runCatching {

@@ -114,6 +114,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val batchStatus by viewModel.batchStatus.collectAsState()
     val activeCoverBitmap by viewModel.coverBitmap.collectAsState()
     val isGeneratingMix by viewModel.isGeneratingMix.collectAsState()
+    val duplicateGroups by viewModel.duplicateGroups.collectAsState()
 
     val playlistTracks = remember(db.tracks, selectedId, grouping, selectedFolder, selectedArtist, selectedSmartKind) {
         when (grouping) {
@@ -922,6 +923,14 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         ListeningStatsDialog(
             stats = stats,
             onDismiss = { showStatsDialog = false }
+        )
+    }
+
+    if (duplicateGroups.isNotEmpty()) {
+        AudioDuplicatesReviewDialog(
+            groups = duplicateGroups,
+            onConfirmDelete = { ids -> viewModel.confirmMergeAudioDuplicates(ids) },
+            onDismiss = { viewModel.dismissAudioDuplicates() }
         )
     }
 }

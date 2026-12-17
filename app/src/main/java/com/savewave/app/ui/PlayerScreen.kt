@@ -132,6 +132,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     var showStationDialog by rememberSaveable { mutableStateOf(false) }
     var showYandexOAuth by rememberSaveable { mutableStateOf(false) }
     var showLyricsPicker by remember { mutableStateOf(false) }
+    var showLyricsEditor by remember { mutableStateOf(false) }
 
     val castActiveTrack = stationCast.activeQueue.getOrNull(stationCast.activeIndex)
     val effectivePlayer = if (isStationConnected) {
@@ -261,6 +262,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                         showLyricsPicker = true
                         viewModel.searchLyricsAlternatives(player.currentTrackId)
                     },
+                    onEditLyrics = { showLyricsEditor = true },
                     onRetry = { viewModel.refreshLyrics(player.currentTrackId) }
                 )
                 PlayerViewMode.QUEUE -> QueuePane(
@@ -490,8 +492,8 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     if (showEqDialog) {
         EqualizerDialog(
             eqState = eqState,
-            onUpdate = { enabled, preset, bass, bands ->
-                viewModel.updateEqualizer(enabled, preset, bass, bands)
+            onUpdate = { enabled, preset, bass, bands, deviceKey ->
+                viewModel.updateEqualizer(enabled, preset, bass, bands, deviceKey)
             },
             onDismiss = { showEqDialog = false }
         )
@@ -506,6 +508,18 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 viewModel.applyLyricsAlternative(player.currentTrackId, opt)
             },
             onDismiss = { showLyricsPicker = false }
+        )
+    }
+
+    if (showLyricsEditor) {
+        LyricsEditorDialog(
+            initialText = lyricsState.rawText ?: lyricsState.plainText.orEmpty(),
+            currentPositionMs = displayPosMs,
+            onSave = { raw ->
+                showLyricsEditor = false
+                viewModel.saveCustomLyrics(player.currentTrackId, raw)
+            },
+            onDismiss = { showLyricsEditor = false }
         )
     }
 }
@@ -538,7 +552,7 @@ private fun CoverArtworkPane(
                     brush = Brush.linearGradient(
                         listOf(Color.White.copy(alpha = 0.40f), Color(0xFF67E8F9).copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
                     ),
-                    shape = RoundedCornerShape(28.dp)
+                    shape = RoundedCornerShape(24.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -613,6 +627,7 @@ private fun LyricsPane(
     onAdjustOffset: (Int) -> Unit,
     onResetOffset: () -> Unit,
     onPickAlternative: () -> Unit,
+    onEditLyrics: () -> Unit,
     onRetry: () -> Unit
 ) {
     when {
@@ -653,6 +668,7 @@ private fun LyricsPane(
                         }
                         TextButton(onClick = { onAdjustOffset(500) }) { Text("+0.5с") }
                         TextButton(onClick = onPickAlternative) { Text("Другой") }
+                        TextButton(onClick = onEditLyrics) { Text("Редакт.") }
                     }
                 }
                 LazyColumn(
@@ -682,6 +698,7 @@ private fun LyricsPane(
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onPickAlternative) { Text("Другой вариант") }
+                    TextButton(onClick = onEditLyrics) { Text("Редакт.") }
                 }
                 Text(
                     text = lyricsState.plainText,
@@ -709,6 +726,7 @@ private fun LyricsPane(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRetry) { Text("Найти текст") }
                     OutlinedButton(onClick = onPickAlternative) { Text("Варианты") }
+                    OutlinedButton(onClick = onEditLyrics) { Text("Редакт.") }
                 }
             }
         }
@@ -815,10 +833,11 @@ private fun SleepTimerDialog(
 @Composable
 private fun EqualizerDialog(
     eqState: SaveWaveMediaService.EqUiState,
-    onUpdate: (Boolean, Int, Int, List<Int>) -> Unit,
+    onUpdate: (Boolean, Int, Int, List<Int>, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val targetDeviceKey = eqState.activeDeviceKey
     val presets = listOf(
         "Ровно" to listOf(0, 0, 0, 0, 0),
         "Бас" to listOf(650, 400, 0, 100, 200),
@@ -830,10 +849,19 @@ private fun EqualizerDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Эквалайзер")
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Эквалайзер")
+                    Text(
+                        eqState.activeDeviceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Switch(
                     checked = eqState.enabled,
-                    onCheckedChange = { onUpdate(it, eqState.presetIndex, eqState.bassStrength, eqState.bandLevelsMb) }
+                    onCheckedChange = { onUpdate(it, eqState.presetIndex, eqState.bassStrength, eqState.bandLevelsMb, targetDeviceKey) }
                 )
             }
         },
@@ -845,7 +873,7 @@ private fun EqualizerDialog(
                             selected = eqState.presetIndex == idx + 1,
                             onClick = {
                                 val resized = eqState.bandLevelsMb.indices.map { i -> values.getOrElse(i) { 0 }.coerceIn(eqState.minLevelMb, eqState.maxLevelMb) }
-                                onUpdate(true, idx + 1, eqState.bassStrength, resized)
+                                onUpdate(true, idx + 1, eqState.bassStrength, resized, targetDeviceKey)
                             },
                             label = { Text(label) }
                         )
@@ -854,7 +882,7 @@ private fun EqualizerDialog(
                 Text("Bass Boost: ${eqState.bassStrength / 10}%", style = MaterialTheme.typography.labelMedium)
                 Slider(
                     value = eqState.bassStrength.toFloat(),
-                    onValueChange = { onUpdate(eqState.enabled, eqState.presetIndex, it.toInt(), eqState.bandLevelsMb) },
+                    onValueChange = { onUpdate(eqState.enabled, eqState.presetIndex, it.toInt(), eqState.bandLevelsMb, targetDeviceKey) },
                     valueRange = 0f..1000f
                 )
                 eqState.bandLevelsMb.forEachIndexed { idx, levelMb ->
@@ -866,7 +894,7 @@ private fun EqualizerDialog(
                         onValueChange = { next ->
                             val updated = eqState.bandLevelsMb.toMutableList()
                             updated[idx] = next.toInt()
-                            onUpdate(eqState.enabled, 0, eqState.bassStrength, updated)
+                            onUpdate(eqState.enabled, 0, eqState.bassStrength, updated, targetDeviceKey)
                         },
                         valueRange = eqState.minLevelMb.toFloat()..eqState.maxLevelMb.toFloat()
                     )
@@ -887,6 +915,12 @@ private fun EqualizerDialog(
                     ) { Text("Системный эквалайзер") }
                 }
             }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                val flat = List(eqState.bandLevelsMb.size.coerceAtLeast(1)) { 0 }
+                onUpdate(false, 0, 0, flat, targetDeviceKey)
+            }) { Text("Сбросить") }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Готово") }

@@ -727,14 +727,16 @@ class TrackStore private constructor(
                 ?: cur.effectiveFogSpeed
             val cleanIntensity = fogIntensity?.let { if (it.isFinite()) it.coerceIn(0f, 1.4f) else 0.70f }
                 ?: cur.effectiveFogIntensity
-            persistLocked(
-                cur.copy(
-                    fogSpeed = cleanSpeed,
-                    fogIntensity = cleanIntensity,
-                    subtleAnimations = subtleAnimations ?: cur.subtleAnimations
-                )
+            val next = cur.copy(
+                fogSpeed = cleanSpeed,
+                fogIntensity = cleanIntensity,
+                subtleAnimations = subtleAnimations ?: cur.subtleAnimations
             )
+            if (next == cur) return
+            _state.value = next
+            dirty = true
         }
+        flushTrigger.trySend(Unit)
     }
 
     fun updateCustomBackground(
@@ -755,16 +757,65 @@ class TrackStore private constructor(
                 ?: cur.effectiveCustomBgDim
             val nextBlur = blurDp?.let { if (it.isFinite()) it.coerceIn(0f, 28f) else 0f }
                 ?: cur.effectiveCustomBgBlurDp
-            persistLocked(
-                cur.copy(
-                    customBgPath = nextPath,
-                    customBgDim = nextDim,
-                    customBgBlurDp = nextBlur,
-                    customBgFogOverlay = fogOverlay ?: cur.customBgFogOverlay
-                ),
-                withBackup = true
+            val next = cur.copy(
+                customBgPath = nextPath,
+                customBgDim = nextDim,
+                customBgBlurDp = nextBlur,
+                customBgFogOverlay = fogOverlay ?: cur.customBgFogOverlay
             )
+            if (next == cur) return
+            _state.value = next
+            dirty = true
         }
+        flushTrigger.trySend(Unit)
+    }
+
+    fun getEqProfile(deviceKey: String?): com.savewave.app.model.EqProfileConfig {
+        if (deviceKey.isNullOrBlank()) return _state.value.defaultEq
+        var shouldFlush = false
+        val result = synchronized(lock) {
+            val cur = _state.value
+            val hit = cur.bluetoothEqProfiles[deviceKey]
+            if (hit != null && cur.bluetoothEqProfiles.keys.lastOrNull() != deviceKey) {
+                val map = cur.bluetoothEqProfiles.toMutableMap()
+                map.remove(deviceKey)
+                map[deviceKey] = hit
+                _state.value = cur.copy(bluetoothEqProfiles = map, eqOrderSeq = cur.eqOrderSeq + 1L)
+                dirty = true
+                shouldFlush = true
+            }
+            hit ?: cur.defaultEq
+        }
+        if (shouldFlush) flushTrigger.trySend(Unit)
+        return result
+    }
+
+    fun saveEqProfile(
+        deviceKey: String?,
+        config: com.savewave.app.model.EqProfileConfig,
+        activeDeviceKey: String? = deviceKey
+    ) {
+        val clean = config.copy(bassStrength = config.bassStrength.coerceIn(0, 1000))
+        synchronized(lock) {
+            val cur = _state.value
+            val next = if (deviceKey.isNullOrBlank()) {
+                if (cur.defaultEq == clean) return
+                cur.copy(defaultEq = clean)
+            } else {
+                val map = cur.bluetoothEqProfiles.toMutableMap()
+                map.remove(deviceKey)
+                map[deviceKey] = clean
+                while (map.size > 30) {
+                    val evictKey = map.keys.firstOrNull { it != deviceKey && it != activeDeviceKey } ?: break
+                    map.remove(evictKey)
+                }
+                if (cur.bluetoothEqProfiles.keys.toList() == map.keys.toList() && cur.bluetoothEqProfiles == map) return
+                cur.copy(bluetoothEqProfiles = map, eqOrderSeq = cur.eqOrderSeq + 1L)
+            }
+            _state.value = next
+            dirty = true
+        }
+        flushTrigger.trySend(Unit)
     }
 
     fun updateCustomTheme(config: CustomThemeConfig, activate: Boolean = true) {
@@ -1307,6 +1358,8 @@ class TrackStore private constructor(
             customBgDim = cur.effectiveCustomBgDim,
             customBgBlurDp = cur.effectiveCustomBgBlurDp,
             customBgFogOverlay = cur.customBgFogOverlay,
+            defaultEq = cur.defaultEq,
+            bluetoothEqProfiles = cur.bluetoothEqProfiles,
             playlists = cur.playlists,
             tracks = cur.tracks.map { t ->
                 BackupTrackDto(
@@ -1414,7 +1467,8 @@ class TrackStore private constructor(
                 cur.copy(
                     playlists = mergedPlaylists,
                     tracks = updatedExisting + incomingConverted,
-                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys
+                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys,
+                    bluetoothEqProfiles = (dto.bluetoothEqProfiles + cur.bluetoothEqProfiles).entries.toList().takeLast(30).associate { it.key to it.value }
                 )
             } else {
                 cur.copy(
@@ -1436,7 +1490,9 @@ class TrackStore private constructor(
                     subtleAnimations = dto.subtleAnimations,
                     customBgDim = if (dto.customBgDim.isFinite()) dto.customBgDim.coerceIn(0f, 0.90f) else cur.effectiveCustomBgDim,
                     customBgBlurDp = if (dto.customBgBlurDp.isFinite()) dto.customBgBlurDp.coerceIn(0f, 28f) else cur.effectiveCustomBgBlurDp,
-                    customBgFogOverlay = dto.customBgFogOverlay
+                    customBgFogOverlay = dto.customBgFogOverlay,
+                    defaultEq = dto.defaultEq ?: cur.defaultEq,
+                    bluetoothEqProfiles = if (dto.bluetoothEqProfiles.isNotEmpty()) dto.bluetoothEqProfiles.entries.toList().takeLast(30).associate { it.key to it.value } else cur.bluetoothEqProfiles
                 )
             }
             val nextState = sanitizeMissingFiles(baseNext)
@@ -1481,7 +1537,7 @@ class TrackStore private constructor(
         }.getOrDefault(false)
     }
 
-    private fun deleteAppOwnedAudioFile(path: String?) {
+    internal fun deleteAppOwnedAudioFile(path: String?) {
         if (path.isNullOrBlank() || !isAppOwnedAudioFile(path)) return
         runCatching { File(path).delete() }
     }
