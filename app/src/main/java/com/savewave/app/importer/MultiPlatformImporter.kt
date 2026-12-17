@@ -25,21 +25,48 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
 
     suspend fun unwrapShortLinkIfNeeded(rawUrl: String): String = withContext(Dispatchers.IO) {
         val trimmed = rawUrl.trim()
-        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed else "https://$trimmed"
-        val host = runCatching { URI(withScheme).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
-        if (host !in LinkResolver.SHORTENER_HOSTS) return@withContext trimmed
+        val initial = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed else "https://$trimmed"
+        val initialHost = runCatching { URI(initial).host }.getOrNull()
+        if (!LinkResolver.isShortenerHost(initialHost)) return@withContext trimmed
 
-        runCatching {
-            val noRedirect = client.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
-            val req = Request.Builder().url(withScheme).head().build()
-            noRedirect.newCall(req).execute().use { resp ->
-                val loc = resp.header("Location")
-                if (!loc.isNullOrBlank() && com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(loc, vkHostsOnly = false)) loc else trimmed
+        val noRedirect = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        var current = initial
+        repeat(5) {
+            if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(current, vkHostsOnly = false)) {
+                return@withContext trimmed
             }
-        }.getOrDefault(trimmed)
+            val nextLoc = runCatching {
+                val headReq = Request.Builder().url(current).head().build()
+                val headLoc = noRedirect.newCall(headReq).execute().use { resp ->
+                    if (resp.code in 300..399) resp.header("Location") else null
+                }
+                if (!headLoc.isNullOrBlank()) {
+                    headLoc
+                } else {
+                    val getReq = Request.Builder()
+                        .url(current)
+                        .header("Range", "bytes=0-0")
+                        .get()
+                        .build()
+                    noRedirect.newCall(getReq).execute().use { resp ->
+                        if (resp.code in 300..399) resp.header("Location") else null
+                    }
+                }
+            }.getOrNull() ?: return@withContext current
+
+            val resolved = runCatching { URI(current).resolve(nextLoc.trim()).toString() }.getOrNull()
+                ?: return@withContext current
+            if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(resolved, vkHostsOnly = false)) {
+                return@withContext current
+            }
+            current = resolved
+            val curHost = runCatching { URI(current).host }.getOrNull()
+            if (!LinkResolver.isShortenerHost(curHost)) return@withContext current
+        }
+        current
     }
 
     suspend fun importSpotify(link: ResolvedLink.Spotify): Result<Pair<PlaylistEntry, List<TrackItem>>> = withContext(Dispatchers.IO) {
@@ -92,6 +119,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
             var nextUrl: String? = "https://api.deezer.com/${link.kind}/${link.id}/tracks?limit=100"
             var page = 0
             while (!nextUrl.isNullOrBlank() && page < 10) {
+                if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(nextUrl, vkHostsOnly = false)) break
                 val body = httpGet(nextUrl)
                 val pageObj = json.parseToJsonElement(body).asObjOrNull() ?: break
                 if (pageObj["error"] != null) break
@@ -279,7 +307,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
             for (m in ldJsonRe.findAll(html)) {
                 runCatching {
                     val el = json.parseToJsonElement(m.groupValues[1].trim())
-                    val parsed = parseAppleLdJson(playlistId, el)
+                    val parsed = parseAppleLdJson(playlistId, el, link.songId)
                     if (parsed.second.isNotEmpty()) {
                         playlistName = parsed.first
                         tracks += parsed.second
@@ -358,11 +386,12 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
         return name to tracks
     }
 
-    fun parseAppleLdJson(playlistId: String, element: JsonElement): Pair<String, List<TrackItem>> {
+    fun parseAppleLdJson(playlistId: String, element: JsonElement, targetSongId: String? = null): Pair<String, List<TrackItem>> {
         val obj = element.asObjOrNull() ?: return "Apple Music" to emptyList()
         val name = obj["name"]?.asStrOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: "Apple Music"
         val rawTracks = obj["track"]?.asArrOrNull() ?: return name to emptyList()
-        val tracks = mutableListOf<TrackItem>()
+        val allTracks = mutableListOf<TrackItem>()
+        var matchedTrack: TrackItem? = null
         rawTracks.forEachIndexed { idx, el ->
             val tr = el.asObjOrNull() ?: return@forEachIndexed
             val title = tr["name"]?.asStrOrNull()?.trim().orEmpty()
@@ -375,7 +404,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
                 else -> ""
             }.trim().ifBlank { "Unknown" }
             if (title.isNotBlank()) {
-                tracks += TrackItem(
+                val item = TrackItem(
                     id = PlaylistParsers.stableTrackId(playlistId, artist, title, idx),
                     playlistId = playlistId,
                     artist = artist,
@@ -385,9 +414,17 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
                     originalAvailable = true,
                     status = TrackStatus.AVAILABLE_ORIGINAL
                 )
+                allTracks += item
+                if (!targetSongId.isNullOrBlank() && matchedTrack == null) {
+                    val trUrl = (tr["url"]?.asStrOrNull() ?: tr["@id"]?.asStrOrNull()).orEmpty()
+                    if (trUrl.contains("i=$targetSongId") || trUrl.trimEnd('/').endsWith("/$targetSongId")) {
+                        matchedTrack = item
+                    }
+                }
             }
         }
-        return name to tracks
+        val selected = matchedTrack?.let { listOf(it) } ?: allTracks
+        return name to selected
     }
 
     private fun httpGet(url: String, desktopUa: Boolean = false): String {

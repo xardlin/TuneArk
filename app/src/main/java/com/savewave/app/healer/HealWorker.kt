@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.savewave.app.R
 import com.savewave.app.SaveWaveApp
+import com.savewave.app.importer.VkPlaylistImporter
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.model.AudioQualityMode
@@ -71,9 +72,13 @@ class HealWorker(
         }
         val healer = AudioHealer(app.httpClient)
         val ymImporter = YandexMusicImporter(app.httpClient)
+        val vkImporter = VkPlaylistImporter(app.httpClient)
         val qualityMode = store.state.value.qualityMode
         val ymToken = store.getYmToken()
         val ymCookie = store.getYmCookieHeader()
+        val vkToken = store.getVkWebToken()
+        val vkClientId = store.getVkClientId()
+        val vkCookie = store.getVkCookieHeader()
 
         ensureChannel()
         runCatching { setForeground(createForegroundInfo("Подготовка загрузки…")) }
@@ -134,7 +139,7 @@ class HealWorker(
                             ensureActive()
                             if (isStopped) return@withPermit
                             currentLabel.set("${track.artist} — ${track.title}")
-                            processTrack(track, store, app, healer, ymImporter, qualityMode, ymToken, ymCookie, ytFailStreak)
+                            processTrack(track, store, app, healer, ymImporter, vkImporter, qualityMode, ymToken, ymCookie, vkToken, vkClientId, vkCookie, ytFailStreak)
                             doneCount.incrementAndGet()
                         }
                     }
@@ -226,15 +231,48 @@ class HealWorker(
         return kept
     }
 
+    private suspend fun downloadCandidate(
+        cand: MatchCandidate,
+        track: TrackItem,
+        healer: AudioHealer,
+        ymImporter: YandexMusicImporter,
+        store: com.savewave.app.data.TrackStore,
+        qualityMode: AudioQualityMode,
+        ymToken: String,
+        ymCookie: String
+    ): Pair<kotlin.Result<Pair<File, String>>, String> {
+        if (cand.source == "Яндекс") {
+            if (!cand.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())) {
+                val stream = ymImporter.resolveDirectStream(cand.ymTrackId, ymToken, ymCookie, qualityMode)
+                if (stream != null) {
+                    val label = if (stream.ext == "flac") "YM FLAC" else "YM ${stream.bitrateKbps}k"
+                    return healer.downloadGenericDirectAudio(stream.url, store.audioDir, track.id, forcedExt = stream.ext) to label
+                }
+            }
+            return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Яндекс Музыка требует авторизацию или поток недоступен")) to "Яндекс"
+        }
+        if (cand.source == "ВК") {
+            if (!cand.directStreamUrl.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(cand.directStreamUrl)) {
+                return healer.downloadDirectAudioFile(cand.directStreamUrl, store.audioDir, track.id) to "ВК"
+            }
+            return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Нет прямой ссылки ВК")) to "ВК"
+        }
+        return healer.downloadAudioToFile(cand.url, store.audioDir, track.id, qualityMode) to cand.source
+    }
+
     private suspend fun processTrack(
         track: TrackItem,
         store: com.savewave.app.data.TrackStore,
         app: SaveWaveApp,
         healer: AudioHealer,
         ymImporter: YandexMusicImporter,
+        vkImporter: VkPlaylistImporter,
         qualityMode: AudioQualityMode,
         ymToken: String,
         ymCookie: String,
+        vkToken: String,
+        vkClientId: String,
+        vkCookie: String,
         ytFailStreak: AtomicInteger
     ) {
         val prevStatus = track.status
@@ -287,23 +325,40 @@ class HealWorker(
                 }
             }
 
+            val approvedCand = track.pendingCandidates.firstOrNull { it.url == track.healedUrl }
             val approvedUrl = track.healedUrl
             if (!approvedUrl.isNullOrBlank()) {
-                var dl = healer.downloadAudioToFile(approvedUrl, store.audioDir, track.id, qualityMode)
+                val syntheticCand = approvedCand ?: MatchCandidate(
+                    source = track.healedSource ?: track.sourcePlatform.name,
+                    title = track.title,
+                    uploader = track.artist,
+                    url = approvedUrl,
+                    durationSec = track.durationSec,
+                    confidence = track.matchConfidence.coerceAtLeast(0.8),
+                    reason = "approved",
+                    ymTrackId = track.ymTrackId,
+                    directStreamUrl = track.directStreamUrl
+                )
+                var (dl, label) = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
                 if (dl.isFailure && !isStopped && BuiltInVpnManager.isNetworkOrBlockError(dl.exceptionOrNull()) &&
                     tryEngageAutoVpn(app)
                 ) {
-                    dl = healer.downloadAudioToFile(approvedUrl, store.audioDir, track.id, qualityMode)
+                    val retry = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
+                    dl = retry.first
+                    label = retry.second
                 }
                 dl.onSuccess { (file, ext) ->
-                    val label = track.healedSource ?: track.sourcePlatform.name
                     if (commitDownloadedTrack(file, ext, track, store, app, label, approvedUrl, track.matchConfidence.coerceAtLeast(0.8))) {
                         settled = true
                     }
                 }.onFailure { err ->
                     if (!isStopped) {
                         store.updateTrackIfPresent(track.id) {
-                            it.copy(status = TrackStatus.UNRESOLVED, lastError = err.message ?: "Ошибка скачивания")
+                            it.copy(
+                                status = TrackStatus.UNRESOLVED,
+                                healedUrl = if (it.userEdited) it.healedUrl else null,
+                                lastError = err.message ?: "Ошибка скачивания"
+                            )
                         }
                         settled = true
                     }
@@ -311,22 +366,28 @@ class HealWorker(
                 return
             }
 
+            val ymHasAuth = ymToken.isNotBlank() || ymCookie.isNotBlank()
+            val vkSearchFn: (suspend (String) -> List<com.savewave.app.healer.CrossSearchResult>)? =
+                if ((vkToken.isNotBlank() && vkClientId.isNotBlank()) || vkCookie.isNotBlank()) {
+                    { q -> vkImporter.searchVkAudio(q, vkToken, vkClientId, vkCookie, probeQuality = false) }
+                } else null
+
             for (vpnPass in 0..1) {
                 val preferSc = ytFailStreak.get() >= 3
                 var needAutoVpnRetry = false
-                when (val res = healer.findReplacements(track, preferSoundCloud = preferSc)) {
+                when (val res = healer.findReplacements(track, preferSoundCloud = preferSc, ymHasAuth = ymHasAuth, extraSearch = vkSearchFn)) {
                     is HealResolution.AutoMatched -> {
-                        val attempts = (listOf(res.candidate) + res.alternatives).distinctBy { it.url }.take(3)
+                        val attempts = (listOf(res.candidate) + res.alternatives).distinctBy { it.url }.take(4)
                         var lastErrMsg = "Ошибка скачивания"
                         var sawBlockError = false
                         val failedSources = mutableSetOf<String>()
                         for (cand in attempts) {
                             if (isStopped) return
                             if (cand.source in failedSources && attempts.any { it.source !in failedSources }) continue
-                            val dl = healer.downloadAudioToFile(cand.url, store.audioDir, track.id, qualityMode)
+                            val (dl, dlLabel) = downloadCandidate(cand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
                             var downloaded = false
                             dl.onSuccess { (file, ext) ->
-                                if (commitDownloadedTrack(file, ext, track, store, app, cand.source, cand.url, cand.confidence, res.alternatives)) {
+                                if (commitDownloadedTrack(file, ext, track, store, app, dlLabel, cand.url, cand.confidence, res.alternatives)) {
                                     if (cand.source == "YouTube") ytFailStreak.set(0)
                                     settled = true
                                     downloaded = true
@@ -347,7 +408,7 @@ class HealWorker(
                                 it.copy(
                                     status = TrackStatus.UNRESOLVED,
                                     healedSource = res.candidate.source,
-                                    healedUrl = res.candidate.url,
+                                    healedUrl = null,
                                     matchConfidence = res.candidate.confidence,
                                     pendingCandidates = res.alternatives,
                                     lastError = lastErrMsg

@@ -3,8 +3,12 @@ package com.savewave.app.media
 import android.content.Context
 import android.graphics.Bitmap
 import com.savewave.app.model.TrackItem
+import kotlinx.coroutines.CancellationException
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
+import org.jaudiotagger.tag.TagTextField
+import org.jaudiotagger.tag.id3.AbstractID3v2Frame
+import org.jaudiotagger.tag.id3.framebody.FrameBodyTXXX
 import org.jaudiotagger.tag.images.AndroidArtwork
 import org.jaudiotagger.tag.reference.PictureTypes
 import java.io.ByteArrayOutputStream
@@ -28,9 +32,13 @@ object AudioTagWriter {
                 ?: repo.findCoverFallbackUrl(track.artist, track.title)?.let { repo.loadCoverBitmap(it, maxPx = 500) }
             bmp?.let { bitmapToJpegBytes(it) }
         }
-        val lyricsText = runCatching {
+        val lyricsText = try {
             artworkRepo?.getOrFetchLyrics(track)?.let { it.syncedLyrics ?: it.plainLyrics }
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
 
         runCatching {
             val af = AudioFileIO.read(audioFile)
@@ -75,12 +83,41 @@ object AudioTagWriter {
             for (k in keys) {
                 val raw = runCatching { tag.getFirst(k) }.getOrNull()?.trim() ?: continue
                 if (raw.isBlank()) continue
-                val num = raw.replace("dB", "", ignoreCase = true).trim().toFloatOrNull() ?: continue
-                val db = if (k == "R128_TRACK_GAIN") (num / 256f) else num
-                return db.coerceIn(-18f, 12f)
+                parseReplayGainDb(raw, isR128 = k == "R128_TRACK_GAIN")?.let { return it }
+            }
+            val it = tag.fields
+            while (it.hasNext()) {
+                val field = it.next()
+                if (field is AbstractID3v2Frame) {
+                    val body = field.body
+                    if (body is FrameBodyTXXX) {
+                        val desc = body.description.orEmpty()
+                        if (desc.equals("REPLAYGAIN_TRACK_GAIN", ignoreCase = true) ||
+                            desc.equals("R128_TRACK_GAIN", ignoreCase = true)
+                        ) {
+                            parseReplayGainDb(body.text, isR128 = desc.equals("R128_TRACK_GAIN", ignoreCase = true))
+                                ?.let { return it }
+                        }
+                    }
+                } else if (field.id.contains("replaygain_track_gain", ignoreCase = true) ||
+                    field.id.contains("R128_TRACK_GAIN", ignoreCase = true)
+                ) {
+                    val rawVal = (field as? TagTextField)?.content ?: field.toString()
+                    parseReplayGainDb(rawVal, isR128 = field.id.contains("R128_TRACK_GAIN", ignoreCase = true))
+                        ?.let { return it }
+                }
             }
             null
         }.getOrNull()
+    }
+
+    private fun parseReplayGainDb(raw: String?, isR128: Boolean): Float? {
+        val cleaned = raw?.trim().orEmpty()
+            .replace(Regex("""(?i)\s*dB\b.*"""), "")
+            .trim()
+        val num = cleaned.toFloatOrNull() ?: return null
+        val db = if (isR128) (num / 256f) else num
+        return db.coerceIn(-18f, 12f)
     }
 
     private fun bitmapToJpegBytes(bmp: Bitmap): ByteArray? {

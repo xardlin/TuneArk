@@ -42,7 +42,7 @@ object PlaylistParsers {
             if (extMatch != null) {
                 pendingDuration = extMatch.groupValues[1].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 val label = extMatch.groupValues[2].trim()
-                if (label.contains(" - ")) {
+                if (listOf(" — ", " – ", " - ").any { label.contains(it) }) {
                     val (artist, title) = splitArtistTitle(label)
                     items += buildItem(playlistId, idx++, artist, title, pendingDuration, platform, available = false)
                     pendingDuration = 0L
@@ -51,8 +51,11 @@ object PlaylistParsers {
             }
 
             if (line.startsWith("#")) continue
+            val isMediaOrPlaylistPath = listOf(
+                ".mp3", ".m4a", ".opus", ".flac", ".ogg", ".wav", ".aac", ".webm", ".m4b", ".m3u", ".m3u8"
+            ).any { ext -> line.endsWith(ext, ignoreCase = true) }
             if (!line.startsWith("http://", ignoreCase = true) && !line.startsWith("https://", ignoreCase = true) &&
-                !line.endsWith(".mp3", true) && !line.endsWith(".m4a", true) && !line.endsWith(".opus", true)
+                !isMediaOrPlaylistPath
             ) {
                 val (artist, title) = splitArtistTitle(line)
                 if (title.isNotBlank()) {
@@ -70,6 +73,7 @@ object PlaylistParsers {
         val playlistName = result["title"]?.asStrOrNull()?.takeIf { it.isNotBlank() } ?: "Яндекс Музыка"
         val rawTracks = result["tracks"]?.asArrOrNull() ?: JsonArray(emptyList())
         val items = mutableListOf<TrackItem>()
+        val seenIds = mutableSetOf<String>()
 
         rawTracks.forEachIndexed { i, el ->
             val entry = el.asObjOrNull() ?: return@forEachIndexed
@@ -92,9 +96,11 @@ object PlaylistParsers {
                 available -> TrackStatus.AVAILABLE_ORIGINAL
                 else -> TrackStatus.BLOCKED_NEEDS_HEAL
             }
+            val stableId = trackId?.let { "${playlistId}_ym_$it" } ?: stableTrackId(playlistId, artist, title, i)
+            if (!seenIds.add(stableId)) return@forEachIndexed
 
             items += TrackItem(
-                id = trackId?.let { "${playlistId}_ym_$it" } ?: stableTrackId(playlistId, artist, title, i),
+                id = stableId,
                 playlistId = playlistId,
                 artist = artist,
                 title = title.ifBlank { "Удалённый трек #${i + 1}" },
@@ -133,7 +139,7 @@ object PlaylistParsers {
                 ?: 0L).coerceIn(0L, 24L * 3600L)
             val isBlocked = (obj["isBlocked"]?.asBoolOrNull() ?: false) || (obj["blocked"]?.asBoolOrNull() ?: false)
             val vkId = obj["id"]?.asStrOrNull().orEmpty().trim()
-            val rawStream = (obj["directStreamUrl"]?.asStrOrNull() ?: obj["streamUrl"]?.asStrNullFallback())
+            val rawStream = (obj["directStreamUrl"]?.asStrOrNull() ?: obj["streamUrl"]?.asStrOrNull())
                 ?.trim()
                 ?.takeIf { AudioHealer.isAllowedVkStreamUrl(it) }
             val coverUrl = obj["coverUrl"]?.asStrOrNull()?.trim()
@@ -227,8 +233,6 @@ object PlaylistParsers {
         }
         return withScheme.takeIf { AudioHealer.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
     }
-
-    private fun JsonElement?.asStrNullFallback(): String? = this?.asStrOrNull()
 
     fun splitArtistTitle(raw: String): Pair<String, String> {
         val cleaned = raw.trim()

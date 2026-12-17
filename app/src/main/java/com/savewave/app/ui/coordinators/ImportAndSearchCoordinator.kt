@@ -8,6 +8,7 @@ import com.savewave.app.healer.CrossSearchResult
 import com.savewave.app.healer.HealResolution
 import com.savewave.app.healer.HealWorker
 import com.savewave.app.healer.YoutubeMediaDownloader
+import com.savewave.app.importer.ExtraPlatformImporters
 import com.savewave.app.importer.LinkResolver
 import com.savewave.app.importer.LocalAudioImporter
 import com.savewave.app.importer.MultiPlatformImporter
@@ -60,6 +61,8 @@ internal class ImportAndSearchCoordinator(
     private val onScanLocalAudioLibrary: () -> Unit,
     private val onPlayTracks: (List<TrackItem>, String?) -> Unit
 ) {
+    private val extraImporters by lazy { ExtraPlatformImporters(app.httpClient) }
+
     private val _crossSearchResults = MutableStateFlow<List<CrossSearchResult>>(emptyList())
     val crossSearchResults: StateFlow<List<CrossSearchResult>> = _crossSearchResults.asStateFlow()
 
@@ -126,6 +129,10 @@ internal class ImportAndSearchCoordinator(
         is ResolvedLink.SoundCloudTrack -> multiImporter.importNewPipeSingleTrack(link.canonicalUrl, SourcePlatform.SOUNDCLOUD)
         is ResolvedLink.AppleMusic -> multiImporter.importAppleMusic(link)
         is ResolvedLink.Bandcamp -> multiImporter.importBandcamp(link)
+        is ResolvedLink.Zvuk -> extraImporters.importZvuk(link)
+        is ResolvedLink.PromoDj -> extraImporters.importPromoDj(link)
+        is ResolvedLink.TelegramChannel -> extraImporters.importTelegramChannel(link)
+        is ResolvedLink.TikTok -> extraImporters.importTikTok(link)
     }
 
     fun importYandexPlaylist(urlOrLikes: String, token: String) {
@@ -233,6 +240,101 @@ internal class ImportAndSearchCoordinator(
         }
     }
 
+    fun importSharedUris(uris: List<android.net.Uri>, autoPlayFirst: Boolean) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            onBusy("Импортируем файлы в медиатеку…")
+            try {
+                val res = LocalAudioImporter.importSharedUris(app, store.audioDir, uris)
+                res.onSuccess { imported ->
+                    var totalTracks = 0
+                    var targetPlaylistId: String? = null
+                    var firstAutoPlayCue: List<TrackItem>? = null
+                    if (imported.audioTracks.isNotEmpty()) {
+                        val entry = PlaylistEntry(
+                            id = LocalAudioImporter.SHARED_PLAYLIST_ID,
+                            name = "Из файлов и чатов",
+                            sourcePlatform = SourcePlatform.LOCAL_FILE
+                        )
+                        withContext(Dispatchers.IO) {
+                            store.syncPlaylistIncremental(entry, imported.audioTracks)
+                        }
+                        totalTracks += imported.audioTracks.size
+                        targetPlaylistId = entry.id
+                        if (autoPlayFirst) {
+                            onPlayTracks(imported.audioTracks, imported.audioTracks.first().id)
+                        }
+                    }
+                    for (plText in imported.playlists) {
+                        if (plText.isCue) {
+                            val prelim = com.savewave.app.importer.CueSheetParser.parse(plText.rawText, fallbackName = plText.name)
+                            val refName = prelim.referencedAudioFile?.substringAfterLast('/')?.substringAfterLast('\\')?.lowercase()
+                            val refStem = refName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                            val normRefStem = refStem?.let { com.savewave.app.healer.TrackMatcher.normalize(it) }.orEmpty()
+                            val matchedImported = if (!refName.isNullOrBlank()) {
+                                imported.audioTracks.firstOrNull { t ->
+                                    imported.audioDisplayNames[t.id]?.lowercase() == refName ||
+                                        t.localPath?.lowercase()?.endsWith(refName) == true
+                                }
+                            } else null
+                            val matchedStore = if (matchedImported == null && !refName.isNullOrBlank()) {
+                                store.state.value.tracks.firstOrNull { t ->
+                                    if (!t.isPlayableOffline) return@firstOrNull false
+                                    val lp = t.localPath?.lowercase().orEmpty()
+                                    lp.endsWith(refName) || (normRefStem.length >= 4 && (
+                                        com.savewave.app.healer.TrackMatcher.normalize(t.title) == normRefStem ||
+                                            com.savewave.app.healer.TrackMatcher.normalize(t.albumName.orEmpty()) == normRefStem
+                                        ))
+                                }
+                            } else null
+                            val matchedTrack = matchedImported ?: matchedStore ?: imported.audioTracks.singleOrNull()
+                            val cueRes = com.savewave.app.importer.CueSheetParser.parse(
+                                rawCueText = plText.rawText,
+                                fallbackName = plText.name,
+                                resolvedAudioPath = matchedTrack?.localPath,
+                                resolvedAudioExt = matchedTrack?.localExt,
+                                totalAudioDurationMs = (matchedTrack?.durationSec ?: 0L) * 1000L
+                            )
+                            if (cueRes.tracks.isNotEmpty()) {
+                                withContext(Dispatchers.IO) {
+                                    store.upsertPlaylistAndTracks(cueRes.playlist, cueRes.tracks)
+                                }
+                                totalTracks += cueRes.tracks.size
+                                if (targetPlaylistId == null) targetPlaylistId = cueRes.playlist.id
+                                if (firstAutoPlayCue == null && cueRes.tracks.any { it.isPlayableOffline }) {
+                                    firstAutoPlayCue = cueRes.tracks
+                                }
+                            }
+                        } else {
+                            val pid = "txt_" + UUID.randomUUID().toString().take(8)
+                            val parsed = PlaylistParsers.parseM3uOrText(pid, plText.rawText, SourcePlatform.M3U)
+                            if (parsed.isNotEmpty()) {
+                                val entry = PlaylistEntry(pid, plText.name, SourcePlatform.M3U)
+                                withContext(Dispatchers.IO) {
+                                    store.upsertPlaylistAndTracks(entry, parsed)
+                                }
+                                totalTracks += parsed.size
+                                if (targetPlaylistId == null) targetPlaylistId = pid
+                            }
+                        }
+                    }
+                    if (autoPlayFirst && imported.audioTracks.isEmpty() && firstAutoPlayCue != null) {
+                        onPlayTracks(firstAutoPlayCue!!, firstAutoPlayCue!!.firstOrNull { it.isPlayableOffline }?.id)
+                    }
+                    if (targetPlaylistId != null) onSelectedPlaylist(targetPlaylistId)
+                    onBanner(
+                        if (totalTracks > 0) "Импортировано треков из файлов: $totalTracks"
+                        else "Не удалось извлечь аудиотреки из открытых файлов"
+                    )
+                }.onFailure { err ->
+                    onBanner("Ошибка импорта файла: ${err.message}")
+                }
+            } finally {
+                onBusy(null)
+            }
+        }
+    }
+
     fun importM3uOrText(playlistName: String, rawText: String) {
         scope.launch {
             runCatching {
@@ -318,7 +420,7 @@ internal class ImportAndSearchCoordinator(
                     }
                 }
                 ensureActive()
-                val combined = (vkRes + otherRes).distinctBy { "${it.source}|${it.url}|${it.directStreamUrl.orEmpty()}" }
+                val combined = AudioHealer.dedupCrossResults(vkRes + otherRes)
                 if (myGen == searchGen.get()) {
                     _crossSearchResults.value = combined
                     if (combined.isEmpty()) {

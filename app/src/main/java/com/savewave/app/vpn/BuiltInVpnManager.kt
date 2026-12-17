@@ -7,6 +7,7 @@ import com.savewave.app.model.ProxyConfig
 import go.Seq
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,7 +145,16 @@ class BuiltInVpnManager(
                     lastErr = started.exceptionOrNull()?.message ?: lastErr
                     continue
                 }
-                val ok = probePortAndTunnel(ctrl, port)
+                val ok = try {
+                    probePortAndTunnel(ctrl, port)
+                } catch (ce: CancellationException) {
+                    withContext(NonCancellable + xrayDispatcher) {
+                        runCatching { if (ctrl.isRunning) ctrl.stopLoop() }
+                    }
+                    activeSocksPort = 0
+                    _state.value = _state.value.copy(status = VpnStatus.IDLE, activeNodeName = "", activePort = 0)
+                    throw ce
+                }
                 if (ok) {
                     activeSocksPort = port
                     lastFullFailureMs = 0L
@@ -180,7 +190,7 @@ class BuiltInVpnManager(
             activeSocksPort = 0
             val ctrl = controller
             if (ctrl != null) {
-                withContext(xrayDispatcher) { runCatching { if (ctrl.isRunning) ctrl.stopLoop() } }
+                withContext(NonCancellable + xrayDispatcher) { runCatching { if (ctrl.isRunning) ctrl.stopLoop() } }
             }
             val names = _state.value.nodes
             _state.value = VpnRuntimeState(
@@ -282,14 +292,19 @@ class BuiltInVpnManager(
             .readTimeout(4, TimeUnit.SECONDS)
             .callTimeout(5, TimeUnit.SECONDS)
             .build()
-        for (probeUrl in listOf("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204")) {
-            val ok = runCatching {
-                val req = Request.Builder().url(probeUrl).header("User-Agent", "TuneArk/1.0").build()
-                probeClient.newCall(req).execute().use { it.isSuccessful || it.code in 200..399 }
-            }.getOrDefault(false)
-            if (ok) return@withContext true
+        try {
+            for (probeUrl in listOf("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204")) {
+                val ok = runCatching {
+                    val req = Request.Builder().url(probeUrl).header("User-Agent", "TuneArk/1.0").build()
+                    probeClient.newCall(req).execute().use { it.isSuccessful || it.code in 200..399 }
+                }.getOrDefault(false)
+                if (ok) return@withContext true
+            }
+            false
+        } finally {
+            probeClient.dispatcher.executorService.shutdown()
+            probeClient.connectionPool.evictAll()
         }
-        false
     }
 
     companion object {

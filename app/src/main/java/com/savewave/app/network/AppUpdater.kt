@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,7 +29,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 data class ReleaseUpdateInfo(
@@ -55,7 +55,7 @@ object AppUpdater {
     }
 
     suspend fun checkLatestRelease(client: OkHttpClient): Result<ReleaseUpdateInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val checkClient = client.newBuilder()
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
@@ -69,28 +69,30 @@ object AppUpdater {
                 .build()
             checkClient.newCall(req).execute().use { resp ->
                 if (resp.code == 404) {
-                    return@runCatching ReleaseUpdateInfo(
-                        version = BuildConfig.VERSION_NAME,
-                        isNewer = false,
-                        releaseNotes = "На GitHub ещё нет опубликованных релизов",
-                        apkUrl = null,
-                        expectedSha256 = null
+                    return@withContext Result.success(
+                        ReleaseUpdateInfo(
+                            version = BuildConfig.VERSION_NAME,
+                            isNewer = false,
+                            releaseNotes = "На GitHub ещё нет опубликованных релизов",
+                            apkUrl = null,
+                            expectedSha256 = null
+                        )
                     )
                 }
                 if (!resp.isSuccessful) error("GitHub HTTP ${resp.code}")
                 val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty().trim()
-                val bodyText = obj["body"]?.jsonPrimitive?.content.orEmpty().trim()
+                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                val bodyText = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
                 val assets = obj["assets"]?.jsonArray.orEmpty()
                 var apkUrl: String? = null
                 var sha256: String? = null
                 for (el in assets) {
                     val a = runCatching { el.jsonObject }.getOrNull() ?: continue
-                    val name = a["name"]?.jsonPrimitive?.content.orEmpty()
-                    val dlUrl = a["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
+                    val name = a["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val dlUrl = a["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     if (name.endsWith(".apk", ignoreCase = true) && isAllowedGitHubUrl(dlUrl)) {
                         apkUrl = dlUrl
-                        val rawDigest = a["digest"]?.jsonPrimitive?.content.orEmpty()
+                        val rawDigest = a["digest"]?.jsonPrimitive?.contentOrNull.orEmpty()
                         if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
                             sha256 = rawDigest.substring(7).lowercase().trim()
                         }
@@ -99,14 +101,20 @@ object AppUpdater {
                 }
                 val cleanTag = tag.removePrefix("v").removePrefix("V")
                 val newer = cleanTag.isNotBlank() && isVersionNewer(cleanTag, BuildConfig.VERSION_NAME)
-                ReleaseUpdateInfo(
-                    version = cleanTag.ifBlank { tag },
-                    isNewer = newer && apkUrl != null,
-                    releaseNotes = bodyText,
-                    apkUrl = apkUrl,
-                    expectedSha256 = sha256
+                Result.success(
+                    ReleaseUpdateInfo(
+                        version = cleanTag.ifBlank { tag },
+                        isNewer = newer && apkUrl != null,
+                        releaseNotes = bodyText,
+                        apkUrl = apkUrl,
+                        expectedSha256 = sha256
+                    )
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -127,6 +135,11 @@ object AppUpdater {
                 .build()
 
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { old ->
+                if (old.isFile && old.name.endsWith(".apk", ignoreCase = true)) {
+                    runCatching { old.delete() }
+                }
+            }
             val outFile = File.createTempFile("tuneark-", ".apk", updatesDir)
 
             var current = apkUrl

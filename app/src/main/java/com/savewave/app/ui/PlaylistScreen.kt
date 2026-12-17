@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
@@ -91,8 +92,10 @@ import androidx.core.content.ContextCompat
 import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.mix.DailyMixEngine
+import com.savewave.app.mix.LibraryInsightsEngine
 import com.savewave.app.model.LibraryGrouping
 import com.savewave.app.model.LibrarySort
+import com.savewave.app.model.SmartPlaylistKind
 import com.savewave.app.model.TrackFilter
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
@@ -104,6 +107,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val grouping by viewModel.libraryGrouping.collectAsState()
     val selectedFolder by viewModel.selectedFolder.collectAsState()
     val selectedArtist by viewModel.selectedArtist.collectAsState()
+    val selectedSmartKind by viewModel.selectedSmartKind.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
@@ -111,9 +115,10 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val activeCoverBitmap by viewModel.coverBitmap.collectAsState()
     val isGeneratingMix by viewModel.isGeneratingMix.collectAsState()
 
-    val playlistTracks = remember(db.tracks, selectedId, grouping, selectedFolder, selectedArtist) {
+    val playlistTracks = remember(db.tracks, selectedId, grouping, selectedFolder, selectedArtist, selectedSmartKind) {
         when (grouping) {
             LibraryGrouping.DAILY_MIX -> emptyList()
+            LibraryGrouping.SMART -> LibraryInsightsEngine.filterSmartPlaylist(db.tracks, selectedSmartKind)
             LibraryGrouping.ALL_TRACKS -> db.tracks
             LibraryGrouping.PLAYLISTS -> db.tracks.filter { selectedId == null || it.playlistId == selectedId }
             LibraryGrouping.FOLDERS -> db.tracks.filter {
@@ -188,6 +193,8 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     var pendingDeleteIds by remember { mutableStateOf<List<String>?>(null) }
     var pendingDeleteLabel by remember { mutableStateOf("") }
     var editingTrack by remember { mutableStateOf<TrackItem?>(null) }
+    var pendingBatchEditIds by remember { mutableStateOf<List<String>?>(null) }
+    var showStatsDialog by remember { mutableStateOf(false) }
 
     val ctx = LocalContext.current
     val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -374,6 +381,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             Box(modifier = Modifier.weight(1f, fill = false)) {
                 val grpIcon = when (grouping) {
                     LibraryGrouping.DAILY_MIX -> Icons.Default.AutoAwesome
+                    LibraryGrouping.SMART -> Icons.Default.AutoAwesome
                     LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                     LibraryGrouping.FOLDERS -> Icons.Default.Folder
                     LibraryGrouping.ARTISTS -> Icons.Default.Person
@@ -390,6 +398,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     LibraryGrouping.entries.forEach { g ->
                         val gIcon = when (g) {
                             LibraryGrouping.DAILY_MIX -> Icons.Default.AutoAwesome
+                            LibraryGrouping.SMART -> Icons.Default.AutoAwesome
                             LibraryGrouping.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                             LibraryGrouping.FOLDERS -> Icons.Default.Folder
                             LibraryGrouping.ARTISTS -> Icons.Default.Person
@@ -466,8 +475,20 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Убрать дубли") },
+                        text = { Text("Убрать дубли (метаданные)") },
                         onClick = { showMoreMenu = false; viewModel.dedupeLibrary(selectedId) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Найти аудиодубликаты (по звуку)") },
+                        onClick = { showMoreMenu = false; viewModel.findAndMergeAudioDuplicates(selectedId) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Автотеги неизвестных (Shazam)") },
+                        onClick = { showMoreMenu = false; viewModel.autoTagUnknownTracksWithShazam(selectedId) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Статистика / Итоги года") },
+                        onClick = { showMoreMenu = false; showStatsDialog = true }
                     )
                     DropdownMenuItem(
                         text = { Text("Выбрать видимые (${filteredTracks.size})") },
@@ -513,6 +534,19 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         label = "${pl.name} ($cnt)",
                         selected = isPlSelected,
                         onClick = { viewModel.selectPlaylist(pl.id) }
+                    )
+                }
+            }
+        } else if (grouping == LibraryGrouping.SMART) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SmartPlaylistKind.entries.forEach { kind ->
+                    CompactGlassChip(
+                        label = kind.label,
+                        selected = selectedSmartKind == kind,
+                        onClick = { viewModel.selectSmartKind(kind) }
                     )
                 }
             }
@@ -651,6 +685,9 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         selected = true,
                         onClick = { viewModel.downloadSelected(selectedId) }
                     )
+                    IconButton(onClick = { pendingBatchEditIds = selectedTrackIds.toList() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = "Пакетные теги", tint = MaterialTheme.colorScheme.primary)
+                    }
                     IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.primary)
                     }
@@ -772,6 +809,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
                         onToggleLike = { viewModel.toggleLikeTrack(track) },
                         onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                        onPlayNext = { viewModel.playNextTrack(track) },
                         onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
                         onEdit = { editingTrack = track },
                         onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
@@ -865,6 +903,27 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         )
     }
+
+    pendingBatchEditIds?.let { idsToEdit ->
+        BatchEditTagsDialog(
+            trackCount = idsToEdit.size,
+            onDismiss = { pendingBatchEditIds = null },
+            onApply = { artist, album, cover ->
+                pendingBatchEditIds = null
+                viewModel.batchEditTrackMetadata(idsToEdit, artist, album, cover)
+            }
+        )
+    }
+
+    if (showStatsDialog) {
+        val stats = remember(db.tracks, db.feedbackEvents, db.likedTrackKeys) {
+            LibraryInsightsEngine.buildStats(db)
+        }
+        ListeningStatsDialog(
+            stats = stats,
+            onDismiss = { showStatsDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -878,6 +937,7 @@ private fun TrackRowCard(
     onToggleSelect: () -> Unit,
     onToggleLike: () -> Unit,
     onPlay: () -> Unit,
+    onPlayNext: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEdit: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -1060,6 +1120,12 @@ private fun TrackRowCard(
                             text = { Text(if (isSelected) "Снять выбор" else "Выбрать") },
                             onClick = { showRowMenu = false; onToggleSelect() }
                         )
+                        if (track.isPlayableOffline) {
+                            DropdownMenuItem(
+                                text = { Text("Играть следующим") },
+                                onClick = { showRowMenu = false; onPlayNext() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("В плейлист…") },
                             onClick = { showRowMenu = false; onAddToPlaylist() }

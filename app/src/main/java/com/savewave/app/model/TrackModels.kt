@@ -13,6 +13,11 @@ enum class SourcePlatform {
     DEEZER,
     APPLE_MUSIC,
     BANDCAMP,
+    ZVUK,
+    PROMODJ,
+    TELEGRAM,
+    TIKTOK,
+    CUE,
     LOCAL_FILE,
     M3U,
     MANUAL
@@ -75,7 +80,9 @@ data class MatchCandidate(
     val url: String,
     val durationSec: Long,
     val confidence: Double,
-    val reason: String
+    val reason: String,
+    val ymTrackId: String? = null,
+    val directStreamUrl: String? = null
 )
 
 @Serializable
@@ -104,10 +111,18 @@ data class TrackItem(
     val replayGainDb: Float? = null,
     val userEdited: Boolean = false,
     val folderName: String? = null,
-    val addedAtEpochMs: Long = 0L
+    val addedAtEpochMs: Long = 0L,
+    val clipStartMs: Long? = null,
+    val clipEndMs: Long? = null,
+    val playCount: Int = 0,
+    val totalListenedMs: Long = 0L,
+    val lastPlayedAtMs: Long = 0L
 ) {
     val isPlayableOffline: Boolean
         get() = status == TrackStatus.READY_OFFLINE && !localPath.isNullOrBlank()
+
+    val isVirtualClip: Boolean
+        get() = clipStartMs != null || clipEndMs != null
 }
 
 @Serializable
@@ -129,11 +144,15 @@ data class WebDavConfig(
 
 @Serializable
 data class PlaybackSnapshot(
+    val schemaVersion: Int = 2,
     val currentTrackId: String? = null,
     val positionMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatAll: Boolean = true,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val abLoopStartMs: Long? = null,
+    val abLoopEndMs: Long? = null,
     val activePlaylistId: String? = null
 )
 
@@ -169,7 +188,11 @@ data class AppDatabaseState(
     val customBgPath: String? = null,
     val customBgDim: Float = 0.45f,
     val customBgBlurDp: Float = 0f,
-    val customBgFogOverlay: Boolean = true
+    val customBgFogOverlay: Boolean = true,
+    val perTrackPositionsMs: Map<String, Long> = emptyMap(),
+    val scrobble: ScrobbleConfig = ScrobbleConfig(),
+    val pendingScrobbles: List<PendingScrobbleEvent> = emptyList(),
+    val autoBackup: AutoBackupConfig = AutoBackupConfig()
 ) {
     val effectiveTheme: AppThemeId
         get() = themeId ?: if (amoledTheme) AppThemeId.AMOLED else AppThemeId.AURORA
@@ -283,8 +306,44 @@ enum class LibrarySort(val label: String) {
     OFFLINE_FIRST("Сначала оффлайн")
 }
 
+enum class SmartPlaylistKind(val label: String) {
+    RECENT_30_DAYS("Добавлено за 30 дней"),
+    MOST_PLAYED("Чаще всего слушаю"),
+    HIGH_QUALITY("Lossless / FLAC / M4A"),
+    FORGOTTEN("Давно не слушал (>30 дн.)"),
+    LONG_MIXES("Сеты и аудиокниги (≥10 мин)")
+}
+
+@Serializable
+data class ScrobbleConfig(
+    val listenBrainzEnabled: Boolean = false,
+    val lastFmEnabled: Boolean = false,
+    val lastFmUsername: String = ""
+)
+
+@Serializable
+data class PendingScrobbleEvent(
+    val id: String,
+    val artist: String,
+    val title: String,
+    val album: String? = null,
+    val durationSec: Long = 0L,
+    val listenedAtSec: Long,
+    val sentListenBrainz: Boolean = false,
+    val sentLastFm: Boolean = false
+)
+
+@Serializable
+data class AutoBackupConfig(
+    val enabled: Boolean = false,
+    val intervalDays: Int = 7,
+    val uploadToWebDav: Boolean = false,
+    val lastAutoBackupMs: Long = 0L
+)
+
 enum class LibraryGrouping(val label: String) {
     DAILY_MIX("Плейлист дня"),
+    SMART("Умные"),
     PLAYLISTS("Плейлисты"),
     FOLDERS("Папки"),
     ARTISTS("Артисты"),
@@ -338,12 +397,17 @@ data class BackupTrackDto(
     val replayGainDb: Float? = null,
     val userEdited: Boolean = false,
     val folderName: String? = null,
-    val addedAtEpochMs: Long = 0L
+    val addedAtEpochMs: Long = 0L,
+    val clipStartMs: Long? = null,
+    val clipEndMs: Long? = null,
+    val playCount: Int = 0,
+    val totalListenedMs: Long = 0L,
+    val lastPlayedAtMs: Long = 0L
 )
 
 @Serializable
 data class TuneArkBackupDto(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val exportedAtMs: Long = System.currentTimeMillis(),
     val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,

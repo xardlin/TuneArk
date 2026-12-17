@@ -133,15 +133,16 @@ class YandexMusicImporter(private val client: OkHttpClient) {
                 .header("X-Yandex-Music-Client", "YandexMusicWebNext/1.0.0")
                 .header("Origin", "https://music.yandex.ru")
                 .build()
-            val raw = try {
-                apiClient.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body?.string() else null }
+            val parsed = try {
+                val raw = apiClient.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body?.string() else null }
+                    ?: continue
+                val normalized = normalizeTrackOrAlbumEnvelope(raw)
+                PlaylistParsers.parseYandexPlaylistJson(playlistId, normalized).second
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                null
-            } ?: continue
-            val normalized = normalizeTrackOrAlbumEnvelope(raw)
-            val (_, parsed) = PlaylistParsers.parseYandexPlaylistJson(playlistId, normalized)
+                emptyList()
+            }
             out += parsed
         }
         out.distinctBy { it.ymTrackId ?: it.id }

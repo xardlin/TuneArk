@@ -14,6 +14,7 @@ import com.savewave.app.model.WebDavConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -38,6 +39,7 @@ class ExportManager(
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val ready = tracks.filter { isReadyLocalSource(it.localPath) }
+                .distinctBy { if (it.isVirtualClip) it.localPath else it.id }
             require(ready.isNotEmpty()) { "Нет скачанных треков для экспорта." }
             val safeFolder = sanitizeSegment(folderName).ifBlank { "TuneArk" }
             var exported = 0
@@ -182,24 +184,29 @@ class ExportManager(
         onUploaded: (TrackItem, String) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = config.baseUrl.trim().trimEnd('/')
-            require(base.startsWith("https://")) {
+            val baseHttpUrl = config.baseUrl.trim().toHttpUrlOrNull()
+                ?: error("Укажите корректный HTTPS URL WebDAV.")
+            require(baseHttpUrl.isHttps) {
                 "Для безопасности WebDAV должен использовать HTTPS (например https://webdav.yandex.ru)."
             }
             require(config.username.isNotBlank() && password.isNotBlank()) {
                 "Укажите логин и пароль (пароль приложения) WebDAV."
             }
             val ready = tracks.filter { isReadyLocalSource(it.localPath) }
+                .distinctBy { if (it.isVirtualClip) it.localPath else it.id }
             require(ready.isNotEmpty()) { "Нет оффлайн-треков для загрузки в облако." }
 
             val authHeader = Credentials.basic(config.username.trim(), password)
             val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
             val plSeg = sanitizeSegment(playlistName).ifBlank { "Playlist" }
 
-            ensureMkcol("$base/$rootSeg", authHeader)
-            ensureMkcol("$base/$rootSeg/$plSeg", authHeader)
+            val rootUrl = baseHttpUrl.newBuilder().addPathSegment(rootSeg).build()
+            val plUrl = rootUrl.newBuilder().addPathSegment(plSeg).build()
+            ensureMkcol(rootUrl.toString(), authHeader)
+            ensureMkcol(plUrl.toString(), authHeader)
 
             var uploaded = 0
+            var lastHttpErr: String? = null
             for (track in ready) {
                 val srcPath = track.localPath!!
                 val srcFile = if (srcPath.startsWith("content://")) null else File(srcPath)
@@ -211,18 +218,25 @@ class ExportManager(
                     continue
                 }
                 val body = buildRequestBody(srcPath, mimeForExt(ext).toMediaType()) ?: continue
+                val fileUrl = plUrl.newBuilder().addPathSegment(fileName).build()
                 val req = Request.Builder()
-                    .url("$base/$rootSeg/$plSeg/${java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")}")
+                    .url(fileUrl)
                     .header("Authorization", authHeader)
                     .put(body)
                     .build()
                 client.newCall(req).execute().use { resp ->
+                    if (resp.code == 401 || resp.code == 403) {
+                        error("Ошибка авторизации WebDAV (HTTP ${resp.code})")
+                    }
                     if (resp.isSuccessful || resp.code == 201 || resp.code == 204) {
                         onUploaded(track, remotePath)
                         uploaded++
+                    } else {
+                        lastHttpErr = "Ошибка WebDAV HTTP ${resp.code}"
                     }
                 }
             }
+            if (uploaded == 0 && lastHttpErr != null) error(lastHttpErr!!)
             uploaded
         }
     }
@@ -233,15 +247,17 @@ class ExportManager(
         password: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = config.baseUrl.trim().trimEnd('/')
-            require(base.startsWith("https://")) { "WebDAV должен использовать HTTPS." }
+            val baseHttpUrl = config.baseUrl.trim().toHttpUrlOrNull()
+                ?: error("Укажите корректный HTTPS URL WebDAV.")
+            require(baseHttpUrl.isHttps) { "WebDAV должен использовать HTTPS." }
             require(config.username.isNotBlank() && password.isNotBlank()) { "Укажите логин и пароль WebDAV." }
             val authHeader = Credentials.basic(config.username.trim(), password)
             val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
-            ensureMkcol("$base/$rootSeg", authHeader)
+            val rootUrl = baseHttpUrl.newBuilder().addPathSegment(rootSeg).build()
+            ensureMkcol(rootUrl.toString(), authHeader)
             val remotePath = "$rootSeg/tuneark_backup.json"
             val req = Request.Builder()
-                .url("$base/$remotePath")
+                .url(rootUrl.newBuilder().addPathSegment("tuneark_backup.json").build())
                 .header("Authorization", authHeader)
                 .put(backupJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -259,13 +275,18 @@ class ExportManager(
         password: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = config.baseUrl.trim().trimEnd('/')
-            require(base.startsWith("https://")) { "WebDAV должен использовать HTTPS." }
+            val baseHttpUrl = config.baseUrl.trim().toHttpUrlOrNull()
+                ?: error("Укажите корректный HTTPS URL WebDAV.")
+            require(baseHttpUrl.isHttps) { "WebDAV должен использовать HTTPS." }
             require(config.username.isNotBlank() && password.isNotBlank()) { "Укажите логин и пароль WebDAV." }
             val authHeader = Credentials.basic(config.username.trim(), password)
             val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
+            val fileUrl = baseHttpUrl.newBuilder()
+                .addPathSegment(rootSeg)
+                .addPathSegment("tuneark_backup.json")
+                .build()
             val req = Request.Builder()
-                .url("$base/$rootSeg/tuneark_backup.json")
+                .url(fileUrl)
                 .header("Authorization", authHeader)
                 .get()
                 .build()

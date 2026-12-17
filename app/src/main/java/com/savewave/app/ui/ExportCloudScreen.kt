@@ -32,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +52,10 @@ import com.savewave.app.model.ProxyMode
 import com.savewave.app.model.WebDavConfig
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.vpn.VpnStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 @Composable
 fun ExportCloudTab(viewModel: SaveWaveViewModel) {
@@ -61,29 +67,65 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val updateInfo by viewModel.updateInfo.collectAsState()
 
     val ctx = LocalContext.current
+    val ioScope = rememberCoroutineScope()
     val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.updateBehavior(autoResumeBluetooth = true)
     }
     val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            runCatching {
-                ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(viewModel.buildBackupJson().toByteArray(Charsets.UTF_8))
+            ioScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val payload = viewModel.buildBackupJson().toByteArray(Charsets.UTF_8)
+                        ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(payload)
+                        } ?: error("Не удалось открыть файл для записи")
+                    }
                 }
+                res.onSuccess { viewModel.showBanner("Резервная копия сохранена") }
+                    .onFailure { viewModel.showBanner("Ошибка сохранения бэкапа: ${it.message}") }
             }
         }
     }
+    var mergeBackupOnRestore by rememberSaveable { mutableStateOf(true) }
+    var lbEnabled by rememberSaveable(db.scrobble.listenBrainzEnabled) { mutableStateOf(db.scrobble.listenBrainzEnabled) }
+    var lbToken by remember { mutableStateOf("") }
+    var lfmEnabled by rememberSaveable(db.scrobble.lastFmEnabled) { mutableStateOf(db.scrobble.lastFmEnabled) }
+    var lfmUser by rememberSaveable(db.scrobble.lastFmUsername) { mutableStateOf(db.scrobble.lastFmUsername) }
+    var lfmKey by remember { mutableStateOf("") }
+    var lfmSecret by remember { mutableStateOf("") }
+    var lfmSession by remember { mutableStateOf("") }
+
     val openBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching {
-                ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            }.getOrNull()?.let { viewModel.restoreBackupJson(it) }
+            ioScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val maxBytes = 20 * 1024 * 1024
+                        ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            val buf = ByteArray(8192)
+                            val baos = ByteArrayOutputStream()
+                            var total = 0
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                total += r
+                                if (total > maxBytes) error("Файл бэкапа больше 20 МБ")
+                                baos.write(buf, 0, r)
+                            }
+                            baos.toString(Charsets.UTF_8.name())
+                        } ?: error("Не удалось открыть файл")
+                    }
+                }
+                res.onSuccess { raw -> viewModel.restoreBackupJson(raw, mergeOnly = mergeBackupOnRestore) }
+                    .onFailure { err -> viewModel.showBanner("Ошибка чтения бэкапа: ${err.message}") }
+            }
         }
     }
 
     val (davUrl, setDavUrl) = rememberSaveable(db.webDav.baseUrl) { mutableStateOf(db.webDav.baseUrl) }
     val (davUser, setDavUser) = rememberSaveable(db.webDav.username) { mutableStateOf(db.webDav.username) }
-    val (davPass, setDavPass) = rememberSaveable { mutableStateOf("") }
+    var davPass by remember { mutableStateOf("") }
     val (davFolder, setDavFolder) = rememberSaveable(db.webDav.remoteFolder) { mutableStateOf(db.webDav.remoteFolder) }
 
     val (proxyHost, setProxyHost) = rememberSaveable(db.proxy.host) { mutableStateOf(db.proxy.host) }
@@ -259,40 +301,29 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         label = { Text(mode.label) }
                     )
                 }
+                var showCustomEditor by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Тема оформления", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    var showCustomEditor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
                     TextButton(onClick = { showCustomEditor = true }) {
                         Text("Настроить цвета")
                     }
-                    if (showCustomEditor) {
-                        CustomThemeEditorDialog(
-                            initial = db.customTheme,
-                            onDismiss = { showCustomEditor = false },
-                            onApply = { cfg ->
-                                showCustomEditor = false
-                                viewModel.saveCustomTheme(cfg, activate = true)
-                            }
-                        )
-                    }
                 }
-                var showCustomDialogFromRow by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
                 ThemeSwatchRow(
                     selected = db.effectiveTheme,
                     customTheme = db.customTheme,
                     onSelect = { viewModel.updateTheme(it) },
-                    onOpenCustomEditor = { showCustomDialogFromRow = true }
+                    onOpenCustomEditor = { showCustomEditor = true }
                 )
-                if (showCustomDialogFromRow) {
+                if (showCustomEditor) {
                     CustomThemeEditorDialog(
                         initial = db.customTheme,
-                        onDismiss = { showCustomDialogFromRow = false },
+                        onDismiss = { showCustomEditor = false },
                         onApply = { cfg ->
-                            showCustomDialogFromRow = false
+                            showCustomEditor = false
                             viewModel.saveCustomTheme(cfg, activate = true)
                         }
                     )
@@ -426,7 +457,7 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 OutlinedTextField(value = davUser, onValueChange = setDavUser, label = { Text("Логин") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = davPass,
-                    onValueChange = setDavPass,
+                    onValueChange = { davPass = it },
                     label = { Text("Пароль приложения (пусто — сохранённый)") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -442,6 +473,7 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                             davPass,
                             selectedId
                         )
+                        davPass = ""
                     },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -457,6 +489,14 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Слить при восстановлении (не сбрасывать настройки)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(checked = mergeBackupOnRestore, onCheckedChange = { mergeBackupOnRestore = it })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { createBackupLauncher.launch("tuneark_backup.json") },
@@ -476,10 +516,88 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         modifier = Modifier.weight(1f)
                     ) { Text("Бэкап в WebDAV") }
                     OutlinedButton(
-                        onClick = { viewModel.restoreBackupFromWebDav() },
+                        onClick = { viewModel.restoreBackupFromWebDav(mergeOnly = mergeBackupOnRestore) },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     ) { Text("Из WebDAV") }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Автобэкап раз в ${db.autoBackup.intervalDays} дн.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = db.autoBackup.enabled,
+                        onCheckedChange = { en -> viewModel.updateAutoBackup(en, db.autoBackup.intervalDays, db.autoBackup.uploadToWebDav) }
+                    )
+                }
+                if (db.autoBackup.enabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Авто-выгрузка в WebDAV (только Wi-Fi)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = db.autoBackup.uploadToWebDav,
+                            onCheckedChange = { wd -> viewModel.updateAutoBackup(true, db.autoBackup.intervalDays, wd) }
+                        )
+                    }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Скробблинг (ListenBrainz / Last.fm)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Оффлайн-очередь в ожидании: ${db.pendingScrobbles.size}. Токены хранятся только в зашифрованном хранилище устройства.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("ListenBrainz", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = lbEnabled, onCheckedChange = { lbEnabled = it })
+                }
+                if (lbEnabled) {
+                    OutlinedTextField(
+                        value = lbToken,
+                        onValueChange = { lbToken = it },
+                        label = { Text("ListenBrainz User Token (пусто — сохранённый)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Last.fm", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = lfmEnabled, onCheckedChange = { lfmEnabled = it })
+                }
+                if (lfmEnabled) {
+                    OutlinedTextField(value = lfmUser, onValueChange = { lfmUser = it }, label = { Text("Last.fm логин") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = lfmKey, onValueChange = { lfmKey = it }, label = { Text("API Key (пусто — сохранённый)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = lfmSecret, onValueChange = { lfmSecret = it }, label = { Text("API Secret") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = lfmSession, onValueChange = { lfmSession = it }, label = { Text("Session Key (sk)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            viewModel.updateScrobbleSettings(lbEnabled, lbToken, lfmEnabled, lfmUser, lfmKey, lfmSecret, lfmSession)
+                            lbToken = ""
+                            lfmKey = ""
+                            lfmSecret = ""
+                            lfmSession = ""
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Сохранить") }
+                    OutlinedButton(
+                        onClick = { viewModel.flushScrobblesNow() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Отправить (${db.pendingScrobbles.size})") }
                 }
             }
         }
@@ -489,11 +607,6 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 Text("Обновления, батарея и диагностика", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Текущая версия: v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Текущая версия: v${com.savewave.app.BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

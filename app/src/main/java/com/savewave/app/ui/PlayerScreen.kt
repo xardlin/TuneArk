@@ -120,6 +120,8 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     val stopAfterCurrent by viewModel.stopAfterCurrent.collectAsState()
     val stationCast by viewModel.stationCastState.collectAsState()
     val db by viewModel.dbState.collectAsState()
+    val lyricsOptions by viewModel.lyricsOptions.collectAsState()
+    val isSearchingLyricsOptions by viewModel.isSearchingLyricsOptions.collectAsState()
     val isStationConnected = stationCast.status == StationConnStatus.CONNECTED
 
     var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
@@ -129,6 +131,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showStationDialog by rememberSaveable { mutableStateOf(false) }
     var showYandexOAuth by rememberSaveable { mutableStateOf(false) }
+    var showLyricsPicker by remember { mutableStateOf(false) }
 
     val castActiveTrack = stationCast.activeQueue.getOrNull(stationCast.activeIndex)
     val effectivePlayer = if (isStationConnected) {
@@ -254,6 +257,10 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     onSeekTo = { viewModel.seekTo(it) },
                     onAdjustOffset = { delta -> viewModel.adjustLyricsOffset(player.currentTrackId, delta) },
                     onResetOffset = { viewModel.resetLyricsOffset(player.currentTrackId) },
+                    onPickAlternative = {
+                        showLyricsPicker = true
+                        viewModel.searchLyricsAlternatives(player.currentTrackId)
+                    },
                     onRetry = { viewModel.refreshLyrics(player.currentTrackId) }
                 )
                 PlayerViewMode.QUEUE -> QueuePane(
@@ -329,19 +336,26 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val speedLabel = if (abs(player.playbackSpeed - 1.0f) < 0.01f) "1.0x" else String.format(Locale.US, "%.2f", player.playbackSpeed).trimEnd('0').trimEnd('.') + "x"
-                    val speedNonDefault = abs(player.playbackSpeed - 1.0f) >= 0.01f
+                    val speedNonDefault = abs(player.playbackSpeed - 1.0f) >= 0.01f || abs(player.playbackPitch - 1.0f) >= 0.01f
+                    val speedLabel = if (!speedNonDefault) "1.0x" else buildString {
+                        append(String.format(Locale.US, "%.2f", player.playbackSpeed).trimEnd('0').trimEnd('.'))
+                        append("x")
+                        if (abs(player.playbackPitch - 1.0f) >= 0.01f) {
+                            append("/p")
+                            append(String.format(Locale.US, "%.2f", player.playbackPitch).trimEnd('0').trimEnd('.'))
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { showSpeedMenu = true }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             Icons.Default.Speed,
-                            contentDescription = "Скорость",
+                            contentDescription = "Скорость и тональность",
                             modifier = Modifier.size(18.dp),
                             tint = if (speedNonDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -353,14 +367,27 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                             softWrap = false
                         )
                     }
-                    DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
-                        listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
-                            DropdownMenuItem(
-                                text = { Text("${spd}x") },
-                                onClick = { showSpeedMenu = false; viewModel.setPlaybackSpeed(spd) }
-                            )
-                        }
+                }
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    val abActive = player.abLoopEndMs != null
+                    val abPending = player.abLoopStartMs != null && !abActive
+                    val abText = when {
+                        abActive -> "A–B"
+                        abPending -> "A…"
+                        else -> "A–B"
                     }
+                    Text(
+                        text = abText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (abActive || abPending) FontWeight.Bold else FontWeight.Medium,
+                        color = if (abActive || abPending) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { viewModel.toggleAbLoopStep() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
                 }
                 IconButton(onClick = { showEqDialog = true }, modifier = Modifier.weight(1f).height(38.dp)) {
                     Icon(
@@ -408,14 +435,30 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
         }
     }
 
+    if (showSpeedMenu) {
+        SpeedPitchDialog(
+            speed = player.playbackSpeed,
+            pitch = player.playbackPitch,
+            abStartMs = player.abLoopStartMs,
+            abEndMs = player.abLoopEndMs,
+            onApply = { spd, pit -> viewModel.setPlaybackParams(spd, pit) },
+            onToggleAb = { viewModel.toggleAbLoopStep() },
+            onClearAb = { viewModel.clearAbLoop() },
+            onDismiss = { showSpeedMenu = false }
+        )
+    }
+
     if (showStationDialog) {
         StationCastDialog(
             castState = stationCast,
             hasYandexToken = viewModel.getYmToken().isNotBlank(),
+            hasLocalTrack = player.currentTrackId != null,
             onLoginYandex = { showYandexOAuth = true },
             onDiscover = { viewModel.discoverStations() },
             onConnect = { st -> viewModel.connectStation(st) },
             onResetPin = { st -> viewModel.resetStationPinAndConnect(st) },
+            onHandoffToStation = { viewModel.handoffToStation() },
+            onHandoffFromStation = { viewModel.handoffFromStation() },
             onVolumeChange = { v -> viewModel.setStationVolume(v) },
             onSwitchBluetooth = { viewModel.switchStationToBluetooth() },
             onDisconnect = { viewModel.disconnectStation() },
@@ -451,6 +494,18 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 viewModel.updateEqualizer(enabled, preset, bass, bands)
             },
             onDismiss = { showEqDialog = false }
+        )
+    }
+
+    if (showLyricsPicker) {
+        LyricsPickerDialog(
+            options = lyricsOptions,
+            isLoading = isSearchingLyricsOptions,
+            onSelect = { opt ->
+                showLyricsPicker = false
+                viewModel.applyLyricsAlternative(player.currentTrackId, opt)
+            },
+            onDismiss = { showLyricsPicker = false }
         )
     }
 }
@@ -557,6 +612,7 @@ private fun LyricsPane(
     onSeekTo: (Long) -> Unit,
     onAdjustOffset: (Int) -> Unit,
     onResetOffset: () -> Unit,
+    onPickAlternative: () -> Unit,
     onRetry: () -> Unit
 ) {
     when {
@@ -588,14 +644,15 @@ private fun LyricsPane(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val secLabel = if (lyricsState.offsetMs == 0) "Синхр.: 0.0с" else String.format("Синхр.: %+.1fс", lyricsState.offsetMs / 1000f)
+                    val secLabel = if (lyricsState.offsetMs == 0) "Синхр.: 0.0с" else String.format(Locale.US, "Синхр.: %+.1fс", lyricsState.offsetMs / 1000f)
                     Text(secLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(onClick = { onAdjustOffset(-500) }) { Text("-0.5с") }
                         if (lyricsState.offsetMs != 0) {
                             TextButton(onClick = onResetOffset) { Text("Сброс") }
                         }
                         TextButton(onClick = { onAdjustOffset(500) }) { Text("+0.5с") }
+                        TextButton(onClick = onPickAlternative) { Text("Другой") }
                     }
                 }
                 LazyColumn(
@@ -622,14 +679,20 @@ private fun LyricsPane(
             }
         }
         !lyricsState.plainText.isNullOrBlank() -> {
-            Text(
-                text = lyricsState.plainText,
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp)
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onPickAlternative) { Text("Другой вариант") }
+                }
+                Text(
+                    text = lyricsState.plainText,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp)
+                )
+            }
         }
         else -> {
             Column(
@@ -643,7 +706,10 @@ private fun LyricsPane(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
-                OutlinedButton(onClick = onRetry) { Text("Найти текст") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRetry) { Text("Найти текст") }
+                    OutlinedButton(onClick = onPickAlternative) { Text("Варианты") }
+                }
             }
         }
     }
@@ -1000,13 +1066,83 @@ fun CarModeScreen(
 }
 
 @Composable
+private fun SpeedPitchDialog(
+    speed: Float,
+    pitch: Float,
+    abStartMs: Long?,
+    abEndMs: Long?,
+    onApply: (Float, Float) -> Unit,
+    onToggleAb: () -> Unit,
+    onClearAb: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var curSpeed by remember(speed) { mutableStateOf(speed.coerceIn(0.5f, 2.0f)) }
+    var curPitch by remember(pitch) { mutableStateOf(pitch.coerceIn(0.5f, 2.0f)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Темп, тональность и петля") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Скорость: ${String.format(Locale.US, "%.2fx", curSpeed)}", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = curSpeed,
+                    onValueChange = { curSpeed = (it * 20f).toInt() / 20f },
+                    onValueChangeFinished = { onApply(curSpeed, curPitch) },
+                    valueRange = 0.5f..2.0f
+                )
+                Text("Тональность (Pitch): ${String.format(Locale.US, "%.2fx", curPitch)}", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = curPitch,
+                    onValueChange = { curPitch = (it * 20f).toInt() / 20f },
+                    onValueChangeFinished = { onApply(curSpeed, curPitch) },
+                    valueRange = 0.5f..2.0f
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { curSpeed = 1f; curPitch = 1f; onApply(1f, 1f) }, modifier = Modifier.weight(1f)) {
+                        Text("1.0x", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { curSpeed = 0.85f; curPitch = 0.85f; onApply(0.85f, 0.85f) }, modifier = Modifier.weight(1f)) {
+                        Text("Slowed", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { curSpeed = 1.25f; curPitch = 1.15f; onApply(1.25f, 1.15f) }, modifier = Modifier.weight(1f)) {
+                        Text("Nightcore", maxLines = 1)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onToggleAb, modifier = Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                abEndMs != null -> "Сбросить A–B (${abStartMs!! / 1000L}с–${abEndMs / 1000L}с)"
+                                abStartMs != null -> "Задать B (A=${abStartMs / 1000L}с)"
+                                else -> "Поставить точку A"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (abStartMs != null || abEndMs != null) {
+                        TextButton(onClick = onClearAb) { Text("Сброс") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Готово") }
+        }
+    )
+}
+
+@Composable
 private fun StationCastDialog(
     castState: StationCastUiState,
     hasYandexToken: Boolean,
+    hasLocalTrack: Boolean,
     onLoginYandex: () -> Unit,
     onDiscover: () -> Unit,
     onConnect: (DiscoveredStation) -> Unit,
     onResetPin: (DiscoveredStation) -> Unit,
+    onHandoffToStation: () -> Unit,
+    onHandoffFromStation: () -> Unit,
     onVolumeChange: (Double) -> Unit,
     onSwitchBluetooth: () -> Unit,
     onDisconnect: () -> Unit,
@@ -1057,6 +1193,17 @@ private fun StationCastDialog(
                         onValueChange = { volSlider = it },
                         onValueChangeFinished = { onVolumeChange(volSlider.toDouble()) }
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = onHandoffToStation,
+                            enabled = hasLocalTrack,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("С телефона →", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        OutlinedButton(
+                            onClick = onHandoffFromStation,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("← На телефон", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
                     if (connected.supportsBluetoothSink) {
                         OutlinedButton(onClick = onSwitchBluetooth, modifier = Modifier.fillMaxWidth()) {
                             Text("Включить Bluetooth на Станции (для Opus / без Плюса)")

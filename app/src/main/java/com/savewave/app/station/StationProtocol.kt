@@ -154,12 +154,6 @@ object StationProtocol {
         put("text", text)
     }
 
-    fun buildPlayMusicPayload(ymTrackId: String): JsonObject = buildJsonObject {
-        put("command", "playMusic")
-        put("type", "track")
-        put("id", ymTrackId)
-    }
-
     fun parseDeviceListJson(rawJson: String): List<QuasarSpeaker> {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyList()
         val arr = root["devices"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()

@@ -4,6 +4,7 @@ import com.savewave.app.data.AtomicFiles
 import com.savewave.app.data.TrackStore
 import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
+import com.savewave.app.healer.CrossSearchResult
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.healer.YoutubeMediaDownloader
 import com.savewave.app.importer.LinkResolver
@@ -25,6 +26,7 @@ import com.savewave.app.model.CustomThemeConfig
 import com.savewave.app.model.DailyMixState
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.LibrarySort
+import com.savewave.app.model.PlaybackSnapshot
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.ui.LiquidGlassPalettes
 import com.savewave.app.ui.trackAlphabetBucket
@@ -51,9 +53,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.net.InetAddress
+import java.nio.file.Files
 
 class SaveWaveCoreTest {
+
+    private val testJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     @Test
     fun `matcher handles cyrillic yo and rejects unwanted covers`() {
@@ -930,5 +936,335 @@ class SaveWaveCoreTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `v05 link resolver apple songId search dedup and undo restore work safely`() {
+        // 1. Shortener & mirror host normalization
+        assertTrue(LinkResolver.isShortenerHost("on.soundcloud.com"))
+        assertTrue(LinkResolver.isShortenerHost("vk.cc"))
+        assertTrue(LinkResolver.isShortenerHost("ya.cc"))
+        assertTrue(LinkResolver.isShortenerHost("vt.tiktok.com"))
+        assertTrue(LinkResolver.isSupportedWebHost("www.music.yandex.ru"))
+        assertTrue(LinkResolver.isSupportedWebHost("music.yandex.kz"))
+        assertTrue(LinkResolver.isSupportedWebHost("on.soundcloud.com"))
+        assertFalse(LinkResolver.isSupportedWebHost("evil.example.com"))
+
+        val ymNorm = LinkResolver.resolve("https://m.music.yandex.by/album/123/track/456").getOrThrow()
+        assertTrue(ymNorm is ResolvedLink.YandexMusic)
+
+        val scShortFail = LinkResolver.resolve("https://on.soundcloud.com/AbCd123")
+        assertTrue(scShortFail.isFailure)
+
+        val appleSong = LinkResolver.resolve("https://music.apple.com/us/album/example/111?i=999&uo=4").getOrThrow()
+        assertTrue(appleSong is ResolvedLink.AppleMusic)
+        assertEquals("song", (appleSong as ResolvedLink.AppleMusic).kind)
+        assertEquals("999", appleSong.songId)
+
+        val importer = MultiPlatformImporter(okhttp3.OkHttpClient())
+        val appleJson = Json.parseToJsonElement(
+            """{
+              "name":"Test Album",
+              "track":[
+                {"name":"Intro","url":"https://music.apple.com/us/album/x/111?i=888","byArtist":{"name":"A"}},
+                {"name":"Target Song","url":"https://music.apple.com/us/album/x/111?i=999","byArtist":{"name":"Artist X"}}
+              ]
+            }"""
+        )
+        val (_, applePicked) = importer.parseAppleLdJson("am1", appleJson, targetSongId = "999")
+        assertEquals(1, applePicked.size)
+        assertEquals("Target Song", applePicked[0].title)
+        assertEquals("Artist X", applePicked[0].artist)
+
+        // 2. Search dedup drops duplicate source entries and 30s previews when full version exists
+        val deduped = AudioHealer.dedupCrossResults(
+            listOf(
+                CrossSearchResult("Song", "Band", "SoundCloud", "https://sc/1", 200L),
+                CrossSearchResult("Song", "Band", "SoundCloud", "https://sc/2", 201L),
+                CrossSearchResult("Song", "Band", "Deezer", "https://dz/1", 30L),
+                CrossSearchResult("Song", "Band", "YouTube", "https://yt/1", 202L)
+            )
+        )
+        assertEquals(2, deduped.size)
+        assertEquals("SoundCloud", deduped[0].source)
+        assertEquals("YouTube", deduped[1].source)
+
+        // 3. Undo track deletion keeps file intact while removed and restores track cleanly
+        val root = Files.createTempDirectory("sw_undo_test_").toFile()
+        try {
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+            val audioFile = File(store.audioDir, "undo_song.mp3").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            val pl = PlaylistEntry("p_undo", "Undo Playlist", SourcePlatform.MANUAL)
+            val tr = TrackItem(
+                id = "t_undo",
+                playlistId = "p_undo",
+                artist = "A",
+                title = "B",
+                sourcePlatform = SourcePlatform.MANUAL,
+                status = TrackStatus.READY_OFFLINE,
+                localPath = audioFile.absolutePath,
+                localExt = "mp3"
+            )
+            store.upsertPlaylistAndTracks(pl, listOf(tr))
+
+            val removed = store.removeTracksByIds(listOf("t_undo"), deleteLocalFiles = false)
+            assertEquals(setOf("t_undo"), removed)
+            assertTrue(store.state.value.tracks.isEmpty())
+            assertTrue(audioFile.exists())
+
+            val restoredCount = store.restoreTracks(listOf(tr))
+            assertEquals(1, restoredCount)
+            assertEquals(1, store.state.value.tracks.size)
+            assertTrue(store.state.value.tracks[0].isPlayableOffline)
+
+            // PlaybackSnapshot defaults & serialization compatibility
+            val snapJson = testJson.decodeFromString<PlaybackSnapshot>("""{"currentTrackId":"x","playbackSpeed":1.25}""")
+            assertEquals(1.0f, snapJson.playbackPitch, 0.001f)
+            assertNull(snapJson.abLoopStartMs)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `v06 cue parser extra importers audio fingerprint insights scrobble and backup merge work`() {
+        // 1. CUE parser (Windows-1251 + 75fps + ReplayGain)
+        val cueCp1251 = """
+            REM REPLAYGAIN_ALBUM_GAIN -6.50 dB
+            PERFORMER "Кино"
+            TITLE "Группа крови"
+            FILE "kino.flac" WAVE
+              TRACK 01 AUDIO
+                TITLE "Группа крови"
+                REM REPLAYGAIN_TRACK_GAIN -5.20 dB
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "Закрой за мной дверь"
+                INDEX 01 04:45:37
+        """.trimIndent().toByteArray(java.nio.charset.Charset.forName("windows-1251"))
+        val decodedCue = com.savewave.app.importer.CueSheetParser.decodeCueBytes(cueCp1251)
+        val cueRes = com.savewave.app.importer.CueSheetParser.parse(
+            rawCueText = decodedCue,
+            resolvedAudioPath = "content://media/external/audio/1",
+            resolvedAudioExt = "flac",
+            totalAudioDurationMs = 540_000L
+        )
+        assertEquals(2, cueRes.tracks.size)
+        assertEquals("Кино", cueRes.tracks[0].artist)
+        assertEquals("Группа крови", cueRes.tracks[0].title)
+        assertEquals(0L, cueRes.tracks[0].clipStartMs)
+        assertEquals(285_493L, cueRes.tracks[0].clipEndMs)
+        assertEquals(-5.20f, cueRes.tracks[0].replayGainDb ?: 0f, 0.01f)
+        assertEquals(-6.50f, cueRes.tracks[1].replayGainDb ?: 0f, 0.01f)
+        assertEquals(540_000L, cueRes.tracks[1].clipEndMs)
+
+        // Multi-file and mixed-mode CUE safety (council BLOCK-01 & BLOCK-02 regression)
+        val mixedCue = """
+            FILE "disc.bin" BINARY
+              TRACK 01 AUDIO
+                TITLE "Music"
+                INDEX 01 00:00:00
+              TRACK 02 MODE1/2352
+                INDEX 01 04:00:00
+        """.trimIndent()
+        val mixedRes = com.savewave.app.importer.CueSheetParser.parse(mixedCue, resolvedAudioPath = "content://a/1")
+        assertEquals(1, mixedRes.tracks.size)
+        assertEquals(0L, mixedRes.tracks[0].clipStartMs)
+
+        val multiFileCue = """
+            FILE "01.flac" WAVE
+              TRACK 01 AUDIO
+                TITLE "First"
+                INDEX 01 00:00:00
+            FILE "02.flac" WAVE
+              TRACK 02 AUDIO
+                TITLE "Second"
+                INDEX 01 00:00:00
+        """.trimIndent()
+        val multiRes = com.savewave.app.importer.CueSheetParser.parse(multiFileCue, resolvedAudioPath = "content://a/2")
+        assertNull(multiRes.referencedAudioFile)
+        assertNull(multiRes.tracks[0].localPath)
+
+        // 2. Extra platform link resolution & metadata parsers
+        assertTrue(LinkResolver.resolve("https://zvuk.com/track/123456").getOrThrow() is ResolvedLink.Zvuk)
+        assertTrue(LinkResolver.resolve("https://promodj.com/dj/tracks/123/mix").getOrThrow() is ResolvedLink.PromoDj)
+        val tgLink = LinkResolver.resolve("https://t.me/rock_music_hub").getOrThrow() as ResolvedLink.TelegramChannel
+        assertEquals("https://t.me/s/rock_music_hub", tgLink.canonicalUrl)
+        assertTrue(LinkResolver.resolve("https://www.tiktok.com/@user/video/12345").getOrThrow() is ResolvedLink.TikTok)
+
+        val extra = com.savewave.app.importer.ExtraPlatformImporters(OkHttpClient())
+        val (_, zvTracks) = extra.parseZvukHtml("zv1", """<html><meta property="og:title" content="Слушать Ария — Штиль — Звук"></html>""")
+        assertEquals(1, zvTracks.size)
+        assertEquals("Ария", zvTracks[0].artist)
+        assertEquals("Штиль", zvTracks[0].title)
+
+        val (_, pdjTracks) = extra.parsePromoDjHtml("p1", """<html><meta property="og:title" content="DJ Feel - Trance Mission"><meta property="og:audio" content="https://cdn.promodj.com/track.mp3"></html>""")
+        assertEquals(1, pdjTracks.size)
+        assertEquals("https://cdn.promodj.com/track.mp3", pdjTracks[0].directStreamUrl)
+
+        val (_, tgTracks) = extra.parseTelegramChannelHtml("tg1", "ch", """<div class="tgme_widget_message_document_title">Linkin Park - Numb.mp3</div>""")
+        assertEquals(1, tgTracks.size)
+        assertEquals("Linkin Park", tgTracks[0].artist)
+        assertEquals("Numb", tgTracks[0].title)
+
+        val ttTracks = extra.parseTikTokOembedJson("tt1", """{"title":"Kordhell - Murder In My Mind #phonk","author_name":"editmaker"}""")
+        assertEquals(1, ttTracks.size)
+        assertEquals("Kordhell", ttTracks[0].artist)
+        assertEquals("Murder In My Mind", ttTracks[0].title)
+
+        // 3. Offline audio energy fingerprint scale invariance
+        val n = 16_000 * 4
+        val waveA = ShortArray(n) { i ->
+            val env = 0.3 + 0.7 * kotlin.math.sin(2.0 * Math.PI * i / 8000.0)
+            val carrier = kotlin.math.sin(2.0 * Math.PI * 440.0 * i / 16_000.0) + 0.5 * kotlin.math.sin(2.0 * Math.PI * 1320.0 * i / 16_000.0)
+            (env * carrier * 12000.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        val waveScaled = ShortArray(n) { i -> (waveA[i] * 0.5).toInt().toShort() }
+        val hA = com.savewave.app.recognize.AudioFingerprintEngine.computeEnergyHash(waveA)
+        val hS = com.savewave.app.recognize.AudioFingerprintEngine.computeEnergyHash(waveScaled)
+        assertTrue(com.savewave.app.recognize.AudioFingerprintEngine.hammingSimilarity(hA, hS) >= 0.95)
+
+        // 4. Smart playlists & stats
+        val now = System.currentTimeMillis()
+        val sampleTracks = listOf(
+            TrackItem("s1", "p", "Band A", "Track 1", sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = "/a.flac", localExt = "flac", durationSec = 210, playCount = 7, totalListenedMs = 1_470_000L, addedAtEpochMs = now),
+            TrackItem("s2", "p", "Band B", "Long Set", sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = "/b.mp3", localExt = "mp3", durationSec = 3600, playCount = 2, addedAtEpochMs = now - 60L * 86_400_000L)
+        )
+        assertEquals(1, com.savewave.app.mix.LibraryInsightsEngine.filterSmartPlaylist(sampleTracks, com.savewave.app.model.SmartPlaylistKind.HIGH_QUALITY, now).size)
+        assertEquals(1, com.savewave.app.mix.LibraryInsightsEngine.filterSmartPlaylist(sampleTracks, com.savewave.app.model.SmartPlaylistKind.LONG_MIXES, now).size)
+        val stats = com.savewave.app.mix.LibraryInsightsEngine.buildStats(AppDatabaseState(tracks = sampleTracks))
+        assertEquals(9, stats.totalPlays)
+        assertEquals("Band A", stats.topArtists.first().artist)
+
+        // 5. Scrobble helpers & backup mergeOnly preserves local settings while merging plays
+        val lbPayload = com.savewave.app.network.ScrobbleManager.buildListenBrainzImportPayload(
+            listOf(com.savewave.app.model.PendingScrobbleEvent("e1", "Artist", "Title", "Album", 200L, 1700000000L))
+        )
+        assertTrue(lbPayload.contains("\"listen_type\":\"single\""))
+        assertTrue(lbPayload.contains("\"artist_name\":\"Artist\""))
+        val sig = com.savewave.app.network.ScrobbleManager.computeLastFmSignature(mapOf("method" to "track.scrobble", "api_key" to "k"), "sec")
+        assertEquals(32, sig.length)
+
+        val root = Files.createTempDirectory("sw_v06_merge_").toFile()
+        try {
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+            store.updateSettings(themeId = AppThemeId.SUNSET)
+            store.upsertPlaylistAndTracks(PlaylistEntry("p1", "P1", SourcePlatform.MANUAL), listOf(sampleTracks[0].copy(playlistId = "p1", playCount = 3)))
+
+            val backupDto = TuneArkBackupDto(
+                themeId = AppThemeId.AMOLED,
+                playlists = listOf(PlaylistEntry("p1", "P1", SourcePlatform.MANUAL), PlaylistEntry("p2", "P2", SourcePlatform.MANUAL)),
+                tracks = listOf(
+                    BackupTrackDto("s1", "p1", "Band A", "Track 1", sourcePlatform = SourcePlatform.LOCAL_FILE, playCount = 12),
+                    BackupTrackDto("s3", "p2", "Band C", "New Song", sourcePlatform = SourcePlatform.MANUAL, playCount = 1)
+                )
+            )
+            val res = store.importBackupJson(testJson.encodeToString(backupDto), mergeOnly = true).getOrThrow()
+            assertEquals(1, res.added)
+            assertEquals(1, res.kept)
+            assertEquals(AppThemeId.SUNSET, store.state.value.effectiveTheme)
+            assertEquals(12, store.state.value.tracks.first { it.id == "s1" }.playCount)
+            assertEquals(2, store.state.value.tracks.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `regression checks for scrobble cue insights fingerprint playlist store and sanitizer`() {
+        // 1. ScrobbleManager Last.fm HTTP 200 JSON error parsing + TrackStore.applyScrobbleFlushResults concurrency safety
+        assertEquals(9, com.savewave.app.network.ScrobbleManager.parseLastFmErrorCode("""{"error":9,"message":"Invalid session key"}"""))
+        assertNull(com.savewave.app.network.ScrobbleManager.parseLastFmErrorCode("""{"scrobbles":{"@attr":{"accepted":1}}}"""))
+
+        val tmpRoot = Files.createTempDirectory("sw_reg_").toFile()
+        try {
+            val store = TrackStore(File(tmpRoot, "files").apply { mkdirs() }, File(tmpRoot, "cache").apply { mkdirs() })
+            val nowSec = System.currentTimeMillis() / 1000L
+            store.enqueuePendingScrobble(com.savewave.app.model.PendingScrobbleEvent("ev1", "Art", "T1", null, 180L, nowSec, sentListenBrainz = false, sentLastFm = false))
+            store.enqueuePendingScrobble(com.savewave.app.model.PendingScrobbleEvent("ev2", "Art", "T2", null, 180L, nowSec + 5, sentListenBrainz = false, sentLastFm = true))
+            val rem = store.applyScrobbleFlushResults(lbSentIds = setOf("ev1"), lfmSentIds = emptySet(), lbTtlCutoffSec = nowSec - 86_400L, listenBrainzEnabled = true, lastFmEnabled = true)
+            assertEquals(2, rem)
+            assertTrue(store.state.value.pendingScrobbles.first { it.id == "ev1" }.sentListenBrainz)
+            assertFalse(store.state.value.pendingScrobbles.first { it.id == "ev1" }.sentLastFm)
+            val rem2 = store.applyScrobbleFlushResults(lbSentIds = setOf("ev2"), lfmSentIds = setOf("ev1"), lbTtlCutoffSec = nowSec - 86_400L, listenBrainzEnabled = true, lastFmEnabled = true)
+            assertEquals(0, rem2)
+
+            // LRU resume eviction (>200 entries evicts oldest unaccessed key) + incremental shared playlist + non-merge playlist metadata
+            for (i in 0 until 205) {
+                store.updateTrackResumePosition("t_$i", 30_000L, 900_000L)
+            }
+            assertEquals(200, store.state.value.perTrackPositionsMs.size)
+            assertFalse("t_0" in store.state.value.perTrackPositionsMs)
+            assertTrue("t_204" in store.state.value.perTrackPositionsMs)
+
+            val sharedPl = PlaylistEntry("shared", "Полученные файлы", SourcePlatform.LOCAL_FILE)
+            store.syncPlaylistIncremental(sharedPl, listOf(TrackItem("sh1", "shared", "A1", "S1", sourcePlatform = SourcePlatform.LOCAL_FILE)))
+            store.syncPlaylistIncremental(sharedPl, listOf(TrackItem("sh2", "shared", "A2", "S2", sourcePlatform = SourcePlatform.LOCAL_FILE)))
+            assertEquals(2, store.state.value.tracks.count { it.playlistId == "shared" })
+
+            val backupNonMerge = TuneArkBackupDto(
+                playlists = listOf(PlaylistEntry("shared", "Переименован", SourcePlatform.LOCAL_FILE)),
+                tracks = emptyList()
+            )
+            store.importBackupJson(testJson.encodeToString(backupNonMerge), mergeOnly = false).getOrThrow()
+            assertEquals("Переименован", store.state.value.playlists.first { it.id == "shared" }.name)
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+
+        // 2. CueSheetParser: UTF-16LE BOM, unquoted WAVE title, missing INDEX pairing
+        val cueRaw = "TITLE \"Album\"\nFILE \"mix.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE Track Zero\n  TRACK 02 AUDIO\n    TITLE Track WAVE\n    INDEX 01 01:00:00\n  TRACK 03 AUDIO\n    TITLE Third\n    INDEX 01 02:30:00\n"
+        val utf16Bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + cueRaw.toByteArray(Charsets.UTF_16LE)
+        val decodedCue = com.savewave.app.importer.CueSheetParser.decodeCueBytes(utf16Bytes)
+        val cueAudio = Files.createTempFile("mix_", ".flac").toFile()
+        val parsedCue = try {
+            com.savewave.app.importer.CueSheetParser.parse(decodedCue, fallbackName = "Fallback", resolvedAudioPath = cueAudio.absolutePath, totalAudioDurationMs = 300_000L)
+        } finally {
+            cueAudio.delete()
+        }
+        assertEquals(2, parsedCue.tracks.size)
+        assertEquals("Track WAVE", parsedCue.tracks[0].title)
+        assertEquals(60_000L, parsedCue.tracks[0].clipStartMs)
+        assertEquals(150_000L, parsedCue.tracks[0].clipEndMs)
+
+        // 3. AudioFingerprintEngine.bestAlignedSimilarity shift tolerance + LibraryInsightsEngine + voice query matching
+        val n = 16_000 * 4
+        val waveBase = ShortArray(n) { i -> ((kotlin.math.sin(2.0 * Math.PI * 330.0 * i / 16_000.0) * (0.4 + 0.6 * kotlin.math.sin(2.0 * Math.PI * i / 5000.0))) * 10000.0).toInt().toShort() }
+        val shiftSamples = 16_000 / 2 // 0.5s shift (within +-6 frames)
+        val waveShifted = ShortArray(n) { i -> if (i + shiftSamples < n) waveBase[i + shiftSamples] else 0 }
+        assertTrue(com.savewave.app.recognize.AudioFingerprintEngine.bestAlignedSimilarity(
+            com.savewave.app.recognize.AudioFingerprintEngine.computeEnergyHash(waveBase),
+            com.savewave.app.recognize.AudioFingerprintEngine.computeEnergyHash(waveShifted)
+        ) >= 0.70)
+
+        val now = System.currentTimeMillis()
+        val freshZero = TrackItem("f0", "p", "NewArt", "Fresh", sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = "/x.mp3", durationSec = 200, lastPlayedAtMs = 0L, addedAtEpochMs = now)
+        assertTrue(com.savewave.app.mix.LibraryInsightsEngine.filterSmartPlaylist(listOf(freshZero), com.savewave.app.model.SmartPlaylistKind.FORGOTTEN, now).isEmpty())
+        val statsNoDouble = com.savewave.app.mix.LibraryInsightsEngine.buildStats(AppDatabaseState(
+            tracks = listOf(freshZero.copy(playCount = 0)),
+            feedbackEvents = listOf(
+                TrackFeedbackEvent("f0", "NewArt", "Fresh", TrackFeedbackEventType.PLAY, now),
+                TrackFeedbackEvent("f0", "NewArt", "Fresh", TrackFeedbackEventType.COMPLETE, now + 1000)
+            )
+        ))
+        assertEquals(1, statsNoDouble.totalPlays)
+        assertTrue(SaveWaveMediaService.matchesTrackQuery(freshZero, "newart fresh"))
+
+        // 4. PlaylistParsers YM dedupe + .flac skip + XrayConfigSanitizer DNS object / block strip / IPOnDemand
+        val (_, ymDeduped) = PlaylistParsers.parseYandexPlaylistJson("p", """{"title":"YM","tracks":[{"id":"1","title":"A"},{"id":"1","title":"A dup"}]}""")
+        assertEquals(1, ymDeduped.size)
+        val m3uFlac = PlaylistParsers.parseM3uOrText("p", "#EXTINF:180,Art - Song\n/music/Art - Song.flac\n")
+        assertEquals(1, m3uFlac.size)
+
+        val hijackCfg = """{"dns":{"servers":[{"address":"127.0.0.1"},"8.8.8.8"]},"outbounds":[{"tag":"block","protocol":"freedom"},{"tag":"proxy","protocol":"vless"}],"routing":{"rules":[{"type":"field","port":"0-65535","outboundTag":"direct"}]}}"""
+        val sanitized = XrayConfigSanitizer.renderConfigForPort(XrayConfigSanitizer.parseSubscriptionProfiles(hijackCfg).single(), 10808)
+        assertTrue(sanitized.contains("\"domainStrategy\":\"IPOnDemand\""))
+        assertTrue(sanitized.contains("\"protocol\":\"blackhole\""))
+        assertFalse(sanitized.contains("\"address\":\"127.0.0.1\""))
+        assertFalse(sanitized.contains("\"tag\":\"block\",\"protocol\":\"freedom\""))
     }
 }

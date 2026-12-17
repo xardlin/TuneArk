@@ -1,9 +1,9 @@
 package com.savewave.app.network
 
 import com.savewave.app.healer.AudioHealer
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.net.Proxy
-import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /** Shared SSRF-safe OkHttp client builder respecting active proxy selection and blocking non-public direct DNS. */
@@ -17,10 +17,12 @@ object SafeHttpTransfer {
         callTimeoutSec: Long
     ): OkHttpClient {
         val explicitProxy = baseClient.proxy?.takeIf { it.type() != Proxy.Type.DIRECT }
-        val selectedProxy = explicitProxy ?: runCatching {
-            baseClient.proxySelector.select(URI.create(url))
-                .firstOrNull { it.type() != Proxy.Type.DIRECT }
-        }.getOrNull()
+        val selectedProxy = explicitProxy ?: url.toHttpUrlOrNull()?.let { httpUrl ->
+            runCatching {
+                baseClient.proxySelector.select(httpUrl.toUri())
+                    .firstOrNull { it.type() != Proxy.Type.DIRECT }
+            }.getOrNull()
+        }
         return baseClient.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)

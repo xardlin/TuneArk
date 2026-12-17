@@ -102,12 +102,16 @@ class ShazamRecognizer(private val client: OkHttpClient) {
             var energySum = 0.0
 
             activeRec.startRecording()
+            val deadlineMs = System.currentTimeMillis() + (durationSec.coerceIn(5, 12) + 5) * 1000L
             while (offset < totalSamples) {
                 currentCoroutineContext().ensureActive()
                 val toRead = minOf(chunk.size, totalSamples - offset)
                 val read = activeRec.read(chunk, 0, toRead, AudioRecord.READ_NON_BLOCKING)
                 if (read < 0) error("Ошибка чтения микрофона ($read)")
                 if (read == 0) {
+                    if (System.currentTimeMillis() > deadlineMs) {
+                        error("Таймаут записи микрофона")
+                    }
                     delay(20L)
                     continue
                 }

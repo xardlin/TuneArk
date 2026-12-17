@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">TuneArk</string>
+    <string name="widget_player_label">TuneArk Плеер</string>
+    <string name="widget_quick_label">TuneArk Быстрый старт</string>
+    <string name="widget_default_subtitle">Нажмите для воспроизведения</string>
+    <string name="widget_offline_subtitle">Оффлайн плеер</string>
+    <string name="widget_prev">Предыдущий</string>
+    <string name="widget_play_pause">Пауза / Воспроизведение</string>
+    <string name="widget_next">Следующий</string>
+    <string name="widget_like">Мне нравится</string>
+    <string name="widget_quick_resume">Продолжить</string>
+    <string name="widget_quick_daily">Микс дня</string>
+    <string name="widget_quick_shazam">Shazam</string>
+    <string name="widget_quick_liked">Любимое</string>
 </resources>

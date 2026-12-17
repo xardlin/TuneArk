@@ -2,8 +2,12 @@ package com.savewave.app.importer
 
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.media.AudioTagWriter
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
@@ -17,9 +21,21 @@ import java.security.MessageDigest
 
 data class LocalScanResult(val playlists: List<PlaylistEntry>, val tracks: List<TrackItem>, val skippedCount: Int = 0)
 
+data class SharedPlaylistTextImport(val name: String, val rawText: String, val isCue: Boolean = false)
+
+data class SharedUriImportResult(
+    val audioTracks: List<TrackItem> = emptyList(),
+    val playlists: List<SharedPlaylistTextImport> = emptyList(),
+    val audioDisplayNames: Map<String, String> = emptyMap()
+)
+
 object LocalAudioImporter {
     const val LOCAL_PLAYLIST_ID = "local_library"
-    private val ALLOWED_EXTS = setOf("mp3", "m4a", "flac", "ogg", "opus", "aac", "wav")
+    const val SHARED_PLAYLIST_ID = "shared_files_tuneark"
+    private val ALLOWED_EXTS = setOf("mp3", "m4a", "flac", "ogg", "opus", "aac", "wav", "m4b")
+    private val PLAYLIST_EXTS = setOf("m3u", "m3u8", "pls", "txt", "cue")
+    private val MAX_SHARED_AUDIO_BYTES = 250L * 1024L * 1024L
+    private val MAX_SHARED_TEXT_BYTES = 2 * 1024 * 1024
     private val EXCLUDED_SEGMENTS = setOf(
         "tuneark", "savewave", "whatsapp", "whatsapp audio", "whatsapp voice notes",
         "telegram", "telegram audio", "viber", "recordings", "voice", "voice notes",
@@ -140,5 +156,140 @@ object LocalAudioImporter {
     private fun sha12(raw: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return bytes.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun importSharedUris(
+        context: Context,
+        audioDir: File,
+        uris: List<Uri>
+    ): Result<SharedUriImportResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            audioDir.mkdirs()
+            val resolver = context.contentResolver
+            val importedTracks = mutableListOf<TrackItem>()
+            val importedPlaylists = mutableListOf<SharedPlaylistTextImport>()
+            val displayNames = mutableMapOf<String, String>()
+
+            for ((idx, uri) in uris.distinct().take(40).withIndex()) {
+                val mime = resolver.getType(uri)?.lowercase().orEmpty()
+                var displayName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+                var declaredSize = -1L
+                runCatching {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (nIdx >= 0) c.getString(nIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                            if (sIdx >= 0 && !c.isNull(sIdx)) declaredSize = c.getLong(sIdx)
+                        }
+                    }
+                }
+                val ext = displayName.substringAfterLast('.', "").lowercase()
+                val looksLikePlaylist = ext in PLAYLIST_EXTS ||
+                    mime.contains("mpegurl") || mime == "application/x-cue" ||
+                    (mime == "text/plain" && ext != "mp3")
+
+                if (looksLikePlaylist) {
+                    if (declaredSize > MAX_SHARED_TEXT_BYTES) continue
+                    val rawBytes = resolver.openInputStream(uri)?.use { ins ->
+                        val buf = ByteArray(8192)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r <= 0) break
+                            total += r
+                            if (total > MAX_SHARED_TEXT_BYTES) error("Файл плейлиста слишком большой")
+                            out.write(buf, 0, r)
+                        }
+                        out.toByteArray()
+                    } ?: continue
+                    val isCue = (ext == "cue" || mime == "application/x-cue")
+                    val text = CueSheetParser.decodeCueBytes(rawBytes)
+                    val plName = displayName.substringBeforeLast('.').ifBlank { "Импорт плейлиста" }
+                    importedPlaylists += SharedPlaylistTextImport(plName, text, isCue = isCue)
+                    continue
+                }
+
+                if (declaredSize > MAX_SHARED_AUDIO_BYTES) continue
+                val cleanExt = when {
+                    ext in ALLOWED_EXTS -> ext
+                    mime.contains("flac") -> "flac"
+                    mime.contains("ogg") || mime.contains("opus") -> "ogg"
+                    mime.contains("mp4") || mime.contains("aac") -> "m4a"
+                    mime.contains("wav") -> "wav"
+                    mime.startsWith("audio/") -> "mp3"
+                    else -> continue
+                }
+                val tempFile = File(audioDir, "shared_tmp_${System.currentTimeMillis()}_$idx.$cleanExt")
+                var copiedBytes = 0L
+                val copyOk = runCatching {
+                    resolver.openInputStream(uri)?.use { ins ->
+                        FileOutputStream(tempFile).use { fos ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val r = ins.read(buf)
+                                if (r <= 0) break
+                                copiedBytes += r
+                                if (copiedBytes > MAX_SHARED_AUDIO_BYTES) error("Аудиофайл превышает 250 МБ")
+                                fos.write(buf, 0, r)
+                            }
+                            fos.fd.sync()
+                        }
+                    } ?: error("Нет доступа к файлу")
+                }.isSuccess
+                if (!copyOk || copiedBytes <= 0L) {
+                    tempFile.delete()
+                    continue
+                }
+
+                val stableName = "shared_${sha12("$displayName|$copiedBytes")}.$cleanExt"
+                val finalFile = File(audioDir, stableName)
+                if (!finalFile.exists()) {
+                    AtomicFiles.moveReplacing(tempFile, finalFile)
+                } else {
+                    tempFile.delete()
+                }
+
+                val mmr = MediaMetadataRetriever()
+                var metaArtist: String? = null
+                var metaTitle: String? = null
+                var metaAlbum: String? = null
+                var durSec = 0L
+                try {
+                    mmr.setDataSource(finalFile.absolutePath)
+                    metaArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?: mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    metaTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    metaAlbum = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                    val ms = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    durSec = (ms / 1000L).coerceAtLeast(0L)
+                } catch (_: Throwable) {
+                } finally {
+                    runCatching { mmr.release() }
+                }
+
+                val (artist, title) = parseArtistAndTitle(metaArtist, metaTitle, displayName)
+                val trackId = "shf_" + sha12("${finalFile.name}|$artist|$title")
+                if (displayName.isNotBlank()) displayNames[trackId] = displayName
+                importedTracks += TrackItem(
+                    id = trackId,
+                    playlistId = SHARED_PLAYLIST_ID,
+                    artist = artist,
+                    title = title,
+                    albumName = metaAlbum?.trim()?.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) },
+                    durationSec = durSec,
+                    sourcePlatform = SourcePlatform.LOCAL_FILE,
+                    originalAvailable = true,
+                    status = TrackStatus.READY_OFFLINE,
+                    healedSource = "Из чата / файла",
+                    localPath = finalFile.absolutePath,
+                    localExt = cleanExt,
+                    folderName = "Из файлов",
+                    addedAtEpochMs = System.currentTimeMillis()
+                )
+            }
+            SharedUriImportResult(importedTracks, importedPlaylists, displayNames)
+        }
     }
 }

@@ -86,7 +86,7 @@ class YandexStationCastManager(
     private val _state = MutableStateFlow(StationCastUiState())
     val state: StateFlow<StationCastUiState> = _state.asStateFlow()
 
-    private val httpServer = StationLocalHttpServer(store.audioDir, app.applicationContext)
+    private val httpServer = StationLocalHttpServer(listOf(store.audioDir, store.mixCacheDir), app.applicationContext)
     private var webSocket: WebSocket? = null
     private var currentToken: String = ""
     private var tokenFetchedAtMs: Long = 0L
@@ -96,6 +96,8 @@ class YandexStationCastManager(
     private var lastStatusObserved: String = "idle"
     private var lastProgressObserved: Double = 0.0
     private var lastDurationObserved: Double = 0.0
+    private var pendingSeekSec: Long = -1L
+    private var pendingSeekTrackId: String? = null
     private var watchdogJob: Job? = null
     private var heartbeatJob: Job? = null
     private val discovering = AtomicBoolean(false)
@@ -447,6 +449,8 @@ class YandexStationCastManager(
         webSocket = null
         httpServer.stop()
         releasePowerLocks()
+        pendingSeekSec = -1L
+        pendingSeekTrackId = null
         lastStatusObserved = "idle"
         lastProgressObserved = 0.0
         lastDurationObserved = 0.0
@@ -459,11 +463,13 @@ class YandexStationCastManager(
         )
     }
 
-    fun playQueue(tracks: List<TrackItem>, startIndex: Int) {
+    fun playQueue(tracks: List<TrackItem>, startIndex: Int, initialSeekSec: Long = 0L) {
         val playable = tracks.filter { it.isPlayableOffline && !it.localPath.isNullOrBlank() }
         if (playable.isEmpty()) return
         val clampedIdx = startIndex.coerceIn(0, playable.lastIndex)
         scope.launch {
+            pendingSeekSec = if (initialSeekSec > 0L) initialSeekSec else -1L
+            pendingSeekTrackId = if (initialSeekSec > 0L) playable[clampedIdx].id else null
             _state.value = _state.value.copy(activeQueue = playable, activeIndex = clampedIdx, suggestBluetoothFallback = false)
             if (_state.value.status == StationConnStatus.CONNECTED) {
                 playTrackAtIndex(clampedIdx)
@@ -498,6 +504,10 @@ class YandexStationCastManager(
         }
         val ext = (track.localExt ?: file?.extension ?: "mp3").lowercase().ifBlank { "mp3" }
         val gen = ++castGeneration
+        if (track.id != pendingSeekTrackId) {
+            pendingSeekSec = -1L
+            pendingSeekTrackId = null
+        }
         lastAudioPlayAtMs = System.currentTimeMillis()
         lastStatusObserved = "loading"
         lastProgressObserved = 0.0
@@ -576,6 +586,15 @@ class YandexStationCastManager(
             playerState = ps,
             suggestBluetoothFallback = if (ps.status == "playing") false else _state.value.suggestBluetoothFallback
         )
+        if (ps.status == "playing" && pendingSeekSec > 0L &&
+            curGen == castGeneration &&
+            (System.currentTimeMillis() - lastAudioPlayAtMs) >= 600L
+        ) {
+            val s = pendingSeekSec
+            pendingSeekSec = -1L
+            pendingSeekTrackId = null
+            sendSeekSec(s)
+        }
 
         val queue = _state.value.activeQueue
         val idx = _state.value.activeIndex

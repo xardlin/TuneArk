@@ -6,10 +6,13 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.network.SafeHttpTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -31,11 +34,8 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.Proxy
-import java.net.URI
 import java.nio.ByteBuffer
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 
 data class YoutubeFormatOption(
@@ -311,10 +311,7 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
                                 error("Неполная загрузка (${part.length()} из $total)")
                             }
                             destFile.parentFile?.mkdirs()
-                            if (!part.renameTo(destFile)) {
-                                part.copyTo(destFile, overwrite = true)
-                                part.delete()
-                            }
+                            AtomicFiles.moveReplacing(part, destFile)
                             finished = true
                         } finally {
                             if (part.exists()) part.delete()
@@ -335,7 +332,8 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         val audioEx = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
-        var samplesWritten = 0L
+        var vSamples = 0L
+        var aSamples = 0L
         try {
             videoEx.setDataSource(videoFile.absolutePath)
             audioEx.setDataSource(audioFile.absolutePath)
@@ -362,14 +360,16 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
             val buf = ByteBuffer.allocateDirect(bufSize)
             val info = MediaCodec.BufferInfo()
 
-            samplesWritten += copyExtractorTrack(videoEx, muxer, outVTrack, buf, info, ctx)
-            samplesWritten += copyExtractorTrack(audioEx, muxer, outATrack, buf, info, ctx)
-            require(samplesWritten > 0L) { "Пустой поток при склейке MP4" }
+            vSamples = copyExtractorTrack(videoEx, muxer, outVTrack, buf, info, ctx, enforceMonotonicPts = false)
+            aSamples = copyExtractorTrack(audioEx, muxer, outATrack, buf, info, ctx, enforceMonotonicPts = true)
+            require(vSamples > 0L && aSamples > 0L) { "Пустой поток при склейке MP4" }
+            muxer.stop()
+            started = false
         } finally {
             runCatching { videoEx.release() }
             runCatching { audioEx.release() }
             if (muxer != null) {
-                if (started && samplesWritten > 0L) runCatching { muxer.stop() }
+                if (started) runCatching { muxer.stop() }
                 runCatching { muxer.release() }
             }
         }
@@ -381,7 +381,8 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         outTrack: Int,
         buf: ByteBuffer,
         info: MediaCodec.BufferInfo,
-        ctx: CoroutineContext
+        ctx: CoroutineContext,
+        enforceMonotonicPts: Boolean
     ): Long {
         var firstPts: Long? = null
         var lastPts = -1L
@@ -393,7 +394,7 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
             val rawPts = ex.sampleTime
             if (firstPts == null) firstPts = rawPts
             var normPts = (rawPts - firstPts).coerceAtLeast(0L)
-            if (normPts <= lastPts) normPts = lastPts + 1L
+            if (enforceMonotonicPts && normPts <= lastPts) normPts = lastPts + 1L
             lastPts = normPts
             info.offset = 0
             info.size = size
@@ -446,7 +447,8 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         moviesDir.mkdirs()
         val outFile = File(moviesDir, displayName)
         srcFile.copyTo(outFile, overwrite = true)
-        return Uri.fromFile(outFile)
+        MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf("video/mp4"), null)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
     }
 
     companion object {

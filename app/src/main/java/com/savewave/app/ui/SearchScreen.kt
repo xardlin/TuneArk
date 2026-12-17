@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +72,11 @@ import com.savewave.app.model.TrackStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CrossSearchTab(viewModel: SaveWaveViewModel) {
+fun CrossSearchTab(
+    viewModel: SaveWaveViewModel,
+    pendingShazamTrigger: Boolean = false,
+    onConsumeShazamTrigger: () -> Unit = {}
+) {
     val ctx = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     val results by viewModel.crossSearchResults.collectAsState()
@@ -96,6 +102,18 @@ fun CrossSearchTab(viewModel: SaveWaveViewModel) {
     ) { granted ->
         if (granted) {
             viewModel.startShazamRecognition { recognized -> query = recognized }
+        }
+    }
+
+    LaunchedEffect(pendingShazamTrigger) {
+        if (pendingShazamTrigger) {
+            onConsumeShazamTrigger()
+            if (shazam.stage == ShazamUiStage.IDLE) {
+                val ok = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (ok) viewModel.startShazamRecognition { recognized -> query = recognized }
+                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -350,6 +368,13 @@ fun CrossSearchTab(viewModel: SaveWaveViewModel) {
                             if (isTransferring) {
                                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                             } else {
+                                if (isOffline) {
+                                    existing?.let { readyTrack ->
+                                        IconButton(onClick = { viewModel.playNextTrack(readyTrack) }) {
+                                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Играть следующим", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
                                 IconButton(onClick = { viewModel.downloadOrPlayCrossResult(item, playImmediately = true) }) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = "Слушать", tint = MaterialTheme.colorScheme.primary)
                                 }

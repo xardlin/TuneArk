@@ -45,6 +45,7 @@ import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.ui.coordinators.BackupExportCoordinator
 import com.savewave.app.ui.coordinators.DailyMixLibraryCoordinator
 import com.savewave.app.ui.coordinators.ImportAndSearchCoordinator
+import com.savewave.app.ui.coordinators.LibraryToolsCoordinator
 import com.savewave.app.ui.coordinators.NetworkAndUpdateCoordinator
 import com.savewave.app.ui.coordinators.ShazamYoutubeCoordinator
 import com.savewave.app.ui.coordinators.StationCastCoordinator
@@ -92,6 +93,9 @@ data class PlayerUiState(
     val shuffleEnabled: Boolean = false,
     val repeatAll: Boolean = true,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val abLoopStartMs: Long? = null,
+    val abLoopEndMs: Long? = null,
     val currentIndex: Int = -1,
     val queue: List<QueueTrackUi> = emptyList(),
     val sleepRemainingSec: Long = 0L
@@ -188,6 +192,25 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         onScanLocalAudioLibrary = { scanLocalAudioLibrary() },
         onPlayTracks = { list, startId -> playTracks(list, startId) }
     )
+    private val libraryTools = LibraryToolsCoordinator(
+        app = app,
+        store = store,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it },
+        onClearSelection = { _selectedTrackIds.value = emptySet() },
+        onLyricsUpdated = { tid, synced, plain ->
+            if (_lyricsState.value.trackId == tid) {
+                _lyricsState.value = _lyricsState.value.copy(
+                    isLoading = false,
+                    syncedLines = synced,
+                    plainText = plain,
+                    error = null
+                )
+            }
+        },
+        onDeleteWithUndo = { ids -> deleteTracks(ids) }
+    )
 
     val dbState: StateFlow<AppDatabaseState> = store.state
     val vpnState: StateFlow<VpnRuntimeState> = networkUpdate.vpnState
@@ -212,9 +235,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     val crossSearchResults: StateFlow<List<CrossSearchResult>> = importSearch.crossSearchResults
     val isSearchingCross: StateFlow<Boolean> = importSearch.isSearchingCross
+    val lyricsOptions: StateFlow<List<com.savewave.app.media.LyricsSearchOption>> = libraryTools.lyricsOptions
+    val isSearchingLyricsOptions: StateFlow<Boolean> = libraryTools.isSearchingLyrics
 
     private val _sharedUrl = MutableStateFlow<String?>(null)
     val sharedUrl: StateFlow<String?> = _sharedUrl.asStateFlow()
+
+    private val _pendingUndoTracks = MutableStateFlow<List<TrackItem>>(emptyList())
+    val pendingUndoTracks: StateFlow<List<TrackItem>> = _pendingUndoTracks.asStateFlow()
+    private var pendingAbAnchorMs: Long? = null
 
     private val _selectedPlaylistId = MutableStateFlow<String?>(null)
     val selectedPlaylistId: StateFlow<String?> = _selectedPlaylistId.asStateFlow()
@@ -227,6 +256,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     private val _selectedArtist = MutableStateFlow<String?>(null)
     val selectedArtist: StateFlow<String?> = _selectedArtist.asStateFlow()
+
+    private val _selectedSmartKind = MutableStateFlow(com.savewave.app.model.SmartPlaylistKind.RECENT_30_DAYS)
+    val selectedSmartKind: StateFlow<com.savewave.app.model.SmartPlaylistKind> = _selectedSmartKind.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -261,11 +293,24 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var pendingControllerAction: ((MediaController) -> Unit)? = null
     private var lastLoadedTrackId: String? = null
     private var lastTelemetryPlayedId: String? = null
     private var lastTelemetryCompletedId: String? = null
     private var mediaLoadJob: Job? = null
     private var queueDirty = true
+
+    private fun runWithController(bannerIfPending: String? = null, action: (MediaController) -> Unit) {
+        val mc = controller
+        if (mc != null) {
+            action(mc)
+        } else {
+            pendingControllerAction = action
+            if (bannerIfPending != null) {
+                _bannerMessage.value = bannerIfPending
+            }
+        }
+    }
 
     private fun replaceTransferJob(block: suspend () -> Unit) {
         activeTransferJob?.cancel()
@@ -290,6 +335,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         reconcileDownloads()
         ensureDailyMix(force = false)
         networkUpdate.checkAppUpdateSilently()
+        viewModelScope.launch {
+            SaveWaveMediaService.abLoopRange.collect { syncPlayerUi() }
+        }
     }
 
     fun setCarModeVisible(visible: Boolean) {
@@ -314,6 +362,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                         }
                     })
                     restoreSavedPlaybackIfEmpty(mc)
+                    pendingControllerAction?.let { pending ->
+                        pendingControllerAction = null
+                        pending(mc)
+                    }
                     syncPlayerUi()
                 }
             },
@@ -374,15 +426,24 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 lastTelemetryPlayedId = tid
                 viewModelScope.launch(Dispatchers.IO) {
                     store.recordFeedbackEvent(tid, curArtist, curTitle, TrackFeedbackEventType.PLAY)
+                    store.recordTrackPlayStats(tid, incrementPlayCount = true)
                 }
             }
             if (durMs > 20_000L && posMs >= (durMs * 0.75).toLong() && tid != lastTelemetryCompletedId && curArtist.isNotBlank()) {
                 lastTelemetryCompletedId = tid
+                val albumForScrobble = track?.albumName
                 viewModelScope.launch(Dispatchers.IO) {
                     store.recordFeedbackEvent(tid, curArtist, curTitle, TrackFeedbackEventType.COMPLETE)
+                    store.recordTrackPlayStats(tid, listenedDeltaMs = durMs)
+                    app.scrobbleManager.enqueueTrackScrobble(curArtist, curTitle, albumForScrobble, durMs / 1000L)
+                    if (app.isNetworkAllowed()) {
+                        runCatching { app.scrobbleManager.flushQueue() }
+                    }
                 }
             }
         }
+        val abRange = SaveWaveMediaService.abLoopRange.value
+        val activeAnchor = abRange?.first ?: pendingAbAnchorMs
         _playerState.value = PlayerUiState(
             isPlaying = mc.isPlaying,
             currentTrackId = tid,
@@ -395,11 +456,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             shuffleEnabled = mc.shuffleModeEnabled,
             repeatAll = mc.repeatMode != Player.REPEAT_MODE_OFF,
             playbackSpeed = mc.playbackParameters.speed,
+            playbackPitch = mc.playbackParameters.pitch,
+            abLoopStartMs = activeAnchor,
+            abLoopEndMs = abRange?.second,
             currentIndex = mc.currentMediaItemIndex,
             queue = queue,
             sleepRemainingSec = remSec
         )
         if (tid != lastLoadedTrackId) {
+            pendingAbAnchorMs = null
             loadArtworkAndLyricsForTrack(tid, coverUrl)
         }
     }
@@ -467,6 +532,11 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun selectArtist(artist: String?) {
         _selectedArtist.value = artist
+        _selectedTrackIds.value = emptySet()
+    }
+
+    fun selectSmartKind(kind: com.savewave.app.model.SmartPlaylistKind) {
+        _selectedSmartKind.value = kind
         _selectedTrackIds.value = emptySet()
     }
 
@@ -558,6 +628,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         _bannerMessage.value = null
     }
 
+    fun showBanner(message: String) {
+        _bannerMessage.value = message
+    }
+
     fun getYmToken(): String = store.getYmToken()
 
     fun getWebDavPassword(): String = store.getWebDavPassword()
@@ -618,6 +692,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun importM3uOrText(playlistName: String, rawText: String) =
         importSearch.importM3uOrText(playlistName, rawText)
+
+    fun importSharedUris(uris: List<Uri>, autoPlayFirst: Boolean) =
+        importSearch.importSharedUris(uris, autoPlayFirst)
 
     fun startHealAndDownload(playlistId: String?, includeAvailable: Boolean) {
         if (!app.isNetworkAllowed()) {
@@ -709,8 +786,14 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun deleteTracks(trackIds: Collection<String>) {
         if (trackIds.isEmpty()) return
         viewModelScope.launch {
+            val previousUndo = _pendingUndoTracks.value
+            val idSet = trackIds.toSet()
+            val snapshotToUndo = store.state.value.tracks.filter { it.id in idSet }
             val removedIds = withContext(Dispatchers.IO) {
-                store.removeTracksByIds(trackIds)
+                if (previousUndo.isNotEmpty()) {
+                    store.cleanupOrphanAudioPaths(previousUndo.mapNotNull { it.localPath })
+                }
+                store.removeTracksByIds(trackIds, deleteLocalFiles = false)
             }
             if (removedIds.isEmpty()) return@launch
             val mc = controller
@@ -721,7 +804,28 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 syncPlayerUi()
             }
             _selectedTrackIds.value = _selectedTrackIds.value - removedIds
-            _bannerMessage.value = "Удалено треков: ${removedIds.size}"
+            _pendingUndoTracks.value = snapshotToUndo.filter { it.id in removedIds }
+        }
+    }
+
+    fun undoLastDelete() {
+        val items = _pendingUndoTracks.value
+        if (items.isEmpty()) return
+        _pendingUndoTracks.value = emptyList()
+        viewModelScope.launch {
+            val restored = withContext(Dispatchers.IO) { store.restoreTracks(items) }
+            if (restored > 0) {
+                _bannerMessage.value = "Восстановлено треков: $restored"
+            }
+        }
+    }
+
+    fun dismissUndoDelete() {
+        val items = _pendingUndoTracks.value
+        if (items.isEmpty()) return
+        _pendingUndoTracks.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            store.cleanupOrphanAudioPaths(items.mapNotNull { it.localPath })
         }
     }
 
@@ -766,20 +870,22 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             app.stationCastManager.playQueue(playableTracks, startIndex)
             return
         }
-        val mc = controller ?: run {
-            _bannerMessage.value = "Плеер ещё подключается, попробуйте через секунду"
-            return
-        }
         val mediaItems = playableTracks.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
         if (mediaItems.isEmpty()) {
             _bannerMessage.value = "Сначала скачайте треки для оффлайна"
             return
         }
-        mc.setMediaItems(mediaItems, startIndex, 0L)
-        mc.prepare()
-        mc.play()
-        queueDirty = true
-        syncPlayerUi()
+        val targetId = playableTracks.getOrNull(startIndex)?.id
+        val mediaStartIdx = targetId?.let { tid -> mediaItems.indexOfFirst { it.mediaId == tid } }?.takeIf { it >= 0 } ?: 0
+        val effectiveTrackId = mediaItems.getOrNull(mediaStartIdx)?.mediaId
+        val resumeMs = if (effectiveTrackId != null) store.state.value.perTrackPositionsMs[effectiveTrackId] ?: 0L else 0L
+        runWithController { mc ->
+            mc.setMediaItems(mediaItems, mediaStartIdx, resumeMs)
+            mc.prepare()
+            mc.play()
+            queueDirty = true
+            syncPlayerUi()
+        }
     }
 
     fun togglePlayPause() {
@@ -789,19 +895,20 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             else app.stationCastManager.sendPlay()
             return
         }
-        val mc = controller ?: return
-        if (mc.isPlaying) {
-            mc.pause()
-        } else {
-            if (mc.mediaItemCount == 0) {
-                val pid = _selectedPlaylistId.value
-                val tracks = store.state.value.tracks.filter { pid == null || it.playlistId == pid }
-                playTracks(tracks)
+        runWithController { mc ->
+            if (mc.isPlaying) {
+                mc.pause()
             } else {
-                mc.play()
+                if (mc.mediaItemCount == 0) {
+                    val pid = _selectedPlaylistId.value
+                    val tracks = store.state.value.tracks.filter { pid == null || it.playlistId == pid }
+                    playTracks(tracks)
+                } else {
+                    mc.play()
+                }
             }
+            syncPlayerUi()
         }
-        syncPlayerUi()
     }
 
     fun skipNext() {
@@ -869,10 +976,127 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        controller?.let {
-            it.setPlaybackSpeed(clamped)
+    fun setPlaybackSpeed(speed: Float) =
+        setPlaybackParams(speed = speed, pitch = _playerState.value.playbackPitch)
+
+    fun setPlaybackPitch(pitch: Float) =
+        setPlaybackParams(speed = _playerState.value.playbackSpeed, pitch = pitch)
+
+    fun setPlaybackParams(speed: Float, pitch: Float) {
+        val spd = speed.coerceIn(0.5f, 2.0f)
+        val pit = pitch.coerceIn(0.5f, 2.0f)
+        val mc = controller ?: return
+        val args = Bundle().apply {
+            putFloat(SaveWaveMediaService.EXTRA_SPEED, spd)
+            putFloat(SaveWaveMediaService.EXTRA_PITCH, pit)
+        }
+        mc.sendCustomCommand(SessionCommand(SaveWaveMediaService.ACTION_SET_PLAYBACK_PARAMS, Bundle.EMPTY), args)
+        syncPlayerUi()
+    }
+
+    fun toggleAbLoopStep() {
+        val cur = _playerState.value
+        val curPos = cur.positionMs.coerceAtLeast(0L)
+        val activeLoop = SaveWaveMediaService.abLoopRange.value
+        if (activeLoop != null) {
+            clearAbLoop()
+            return
+        }
+        val anchor = pendingAbAnchorMs
+        if (anchor == null) {
+            pendingAbAnchorMs = curPos
+            syncPlayerUi()
+            _bannerMessage.value = "Точка A: ${curPos / 1000L}с — нажмите ещё раз для B"
+        } else {
+            val a = minOf(anchor, curPos)
+            val b = maxOf(anchor, curPos)
+            if (b - a < 500L) {
+                clearAbLoop()
+                _bannerMessage.value = "Интервал A-B слишком короткий"
+                return
+            }
+            pendingAbAnchorMs = a
+            controller?.sendCustomCommand(
+                SessionCommand(SaveWaveMediaService.ACTION_SET_AB_LOOP, Bundle.EMPTY),
+                Bundle().apply {
+                    putLong(SaveWaveMediaService.EXTRA_AB_START_MS, a)
+                    putLong(SaveWaveMediaService.EXTRA_AB_END_MS, b)
+                }
+            )
+            syncPlayerUi()
+            _bannerMessage.value = "Петля A–B активна (${a / 1000L}с – ${b / 1000L}с)"
+        }
+    }
+
+    fun clearAbLoop() {
+        pendingAbAnchorMs = null
+        controller?.sendCustomCommand(
+            SessionCommand(SaveWaveMediaService.ACTION_SET_AB_LOOP, Bundle.EMPTY),
+            Bundle().apply {
+                putLong(SaveWaveMediaService.EXTRA_AB_START_MS, -1L)
+                putLong(SaveWaveMediaService.EXTRA_AB_END_MS, -1L)
+            }
+        )
+        syncPlayerUi()
+    }
+
+    fun playNextTrack(track: TrackItem) {
+        if (!track.isPlayableOffline) {
+            _bannerMessage.value = "Сначала скачайте трек «${track.title}»"
+            return
+        }
+        val mc = controller ?: run {
+            _bannerMessage.value = "Плеер ещё подключается"
+            return
+        }
+        if (mc.mediaItemCount == 0) {
+            playTracks(listOf(track), track.id)
+            return
+        }
+        val item = SaveWaveMediaService.toPlayableMediaItem(track) ?: return
+        val insertIdx = (mc.currentMediaItemIndex + 1).coerceIn(0, mc.mediaItemCount)
+        mc.addMediaItem(insertIdx, item)
+        queueDirty = true
+        syncPlayerUi()
+        _bannerMessage.value = "Следующим: ${track.artist} — ${track.title}"
+    }
+
+    fun playFromVoiceSearch(rawQuery: String) {
+        val offline = store.state.value.tracks.filter { it.isPlayableOffline }
+        if (offline.isEmpty()) {
+            _bannerMessage.value = "Нет скачанных треков для голосового запуска"
+            return
+        }
+        val matches = offline.filter { SaveWaveMediaService.matchesTrackQuery(it, rawQuery) }
+        if (matches.isEmpty()) {
+            _bannerMessage.value = "В библиотеке не найден трек по запросу «$rawQuery»"
+            return
+        }
+        playTracks(matches, matches.first().id)
+    }
+
+    fun handoffToStation() {
+        val st = store.state.value
+        val cur = _playerState.value
+        stationCast.handoffToStation(
+            tracks = st.tracks,
+            currentTrackId = cur.currentTrackId,
+            positionMs = cur.positionMs,
+            selectedPlaylistId = _selectedPlaylistId.value,
+            onPauseLocalPlayer = { controller?.pause() }
+        )
+    }
+
+    fun handoffFromStation() {
+        stationCast.handoffFromStation(store.state.value.tracks) { queue, startId, posMs ->
+            val mc = controller ?: return@handoffFromStation
+            val items = queue.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
+            if (items.isEmpty()) return@handoffFromStation
+            val startIdx = items.indexOfFirst { it.mediaId == startId }.coerceAtLeast(0)
+            mc.setMediaItems(items, startIdx, posMs)
+            mc.prepare()
+            mc.play()
+            queueDirty = true
             syncPlayerUi()
         }
     }
@@ -1185,11 +1409,42 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun buildBackupJson(): String = backupExport.buildBackupJson()
 
-    fun restoreBackupJson(rawJson: String) = backupExport.restoreBackupJson(rawJson)
+    fun restoreBackupJson(rawJson: String, mergeOnly: Boolean = false) =
+        backupExport.restoreBackupJson(rawJson, mergeOnly)
 
     fun uploadBackupToWebDav() = backupExport.uploadBackupToWebDav()
 
-    fun restoreBackupFromWebDav() = backupExport.restoreBackupFromWebDav()
+    fun restoreBackupFromWebDav(mergeOnly: Boolean = false) =
+        backupExport.restoreBackupFromWebDav(mergeOnly)
+
+    fun batchEditTrackMetadata(trackIds: Collection<String>, artist: String?, album: String?, coverUrl: String?) =
+        libraryTools.batchEditTags(trackIds, artist, album, coverUrl)
+
+    fun searchLyricsAlternatives(trackId: String?) = libraryTools.searchLyricsAlternatives(trackId)
+
+    fun applyLyricsAlternative(trackId: String?, option: com.savewave.app.media.LyricsSearchOption) =
+        libraryTools.applyLyricsAlternative(trackId, option)
+
+    fun autoTagUnknownTracksWithShazam(playlistId: String?) =
+        libraryTools.autoTagUnknownTracksWithShazam(playlistId)
+
+    fun findAndMergeAudioDuplicates(playlistId: String?) =
+        libraryTools.findAndMergeAudioDuplicates(playlistId)
+
+    fun updateScrobbleSettings(
+        listenBrainzEnabled: Boolean,
+        lbToken: String?,
+        lastFmEnabled: Boolean,
+        lastFmUser: String,
+        lfmKey: String?,
+        lfmSecret: String?,
+        lfmSession: String?
+    ) = libraryTools.updateScrobbleSettings(listenBrainzEnabled, lbToken, lastFmEnabled, lastFmUser, lfmKey, lfmSecret, lfmSession)
+
+    fun flushScrobblesNow() = libraryTools.flushScrobblesNow()
+
+    fun updateAutoBackup(enabled: Boolean, intervalDays: Int, uploadToWebDav: Boolean) =
+        libraryTools.updateAutoBackup(enabled, intervalDays, uploadToWebDav)
 
     fun runNetworkDiagnostics() = networkUpdate.runNetworkDiagnostics()
 
@@ -1227,6 +1482,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun switchStationToBluetooth() = stationCast.switchToBluetooth()
 
     override fun onCleared() {
+        val pendingUndo = _pendingUndoTracks.value
+        if (pendingUndo.isNotEmpty()) {
+            store.cleanupOrphanAudioPathsAsync(pendingUndo.mapNotNull { it.localPath })
+        }
         shazamYoutube.close()
         dailyMixLib.close()
         importSearch.close()

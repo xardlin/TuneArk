@@ -71,6 +71,8 @@ class SaveWaveMediaService : MediaLibraryService() {
     private var replayGainBoostMb: Int = 0
     private var suppressZeroResetOnce: Boolean = false
     private var btReceiverRegistered: Boolean = false
+    @Volatile
+    private var playerReleased: Boolean = false
 
     private val sleepRunnable = Runnable {
         if (::player.isInitialized && player.isPlaying) {
@@ -84,18 +86,34 @@ class SaveWaveMediaService : MediaLibraryService() {
 
     private val volumeLoopRunnable = object : Runnable {
         override fun run() {
-            if (!::player.isInitialized) return
+            if (playerReleased || !::player.isInitialized) return
             val app = applicationContext as? SaveWaveApp ?: return
             val deadline = _sleepDeadlineElapsedMs.value
             val now = SystemClock.elapsedRealtime()
-            if (deadline > 0L) {
+            val activeDeadline = if (deadline > 0L) {
                 val remMs = deadline - now
-                sleepFadeMult = if (remMs in 1L..15_000L) (remMs / 15_000f).coerceIn(0.02f, 1.0f) else 1.0f
+                if (remMs <= 0L) {
+                    _sleepDeadlineElapsedMs.value = 0L
+                    sleepFadeMult = 1.0f
+                    0L
+                } else {
+                    sleepFadeMult = if (remMs in 1L..15_000L) (remMs / 15_000f).coerceIn(0.02f, 1.0f) else 1.0f
+                    deadline
+                }
             } else {
                 sleepFadeMult = 1.0f
+                0L
             }
-            val cfSec = app.trackStore.state.value.crossfadeSec
-            if (cfSec > 0 && player.isPlaying) {
+            val ab = _abLoopRange.value
+            val isClip = player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("isVirtualClip", false) == true
+            val cfSec = if (isClip) 0 else app.trackStore.state.value.crossfadeSec
+            if (ab != null && player.isPlaying) {
+                crossfadeMult = 1.0f
+                val pos = player.currentPosition
+                if (pos >= ab.second) {
+                    player.seekTo(ab.first)
+                }
+            } else if (cfSec > 0 && player.isPlaying) {
                 val dur = player.duration
                 val pos = player.currentPosition
                 val windowMs = cfSec * 1000L
@@ -110,7 +128,9 @@ class SaveWaveMediaService : MediaLibraryService() {
                 crossfadeMult = 1.0f
             }
             applyEffectiveVolume()
-            if (deadline > 0L || (cfSec > 0 && player.isPlaying)) {
+            if (ab != null && player.isPlaying) {
+                mainHandler.postDelayed(this, 120L)
+            } else if (activeDeadline > 0L || (cfSec > 0 && player.isPlaying)) {
                 mainHandler.postDelayed(this, 200L)
             }
         }
@@ -118,6 +138,7 @@ class SaveWaveMediaService : MediaLibraryService() {
 
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (playerReleased) return
             val app = applicationContext as? SaveWaveApp ?: return
             if (!app.trackStore.state.value.autoResumeBluetooth) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -129,9 +150,9 @@ class SaveWaveMediaService : MediaLibraryService() {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> true
                 else -> false
             }
-            if (shouldStart && ::player.isInitialized && !player.isPlaying && player.mediaItemCount > 0) {
+            if (shouldStart && !playerReleased && ::player.isInitialized && !player.isPlaying && !player.playWhenReady && player.mediaItemCount > 0) {
                 mainHandler.postDelayed({
-                    if (::player.isInitialized && !player.isPlaying && player.mediaItemCount > 0) {
+                    if (!playerReleased && ::player.isInitialized && !player.isPlaying && !player.playWhenReady && player.mediaItemCount > 0) {
                         player.prepare()
                         player.play()
                     }
@@ -159,7 +180,10 @@ class SaveWaveMediaService : MediaLibraryService() {
         val snap = store.state.value.playback
         player.shuffleModeEnabled = snap.shuffleEnabled
         player.repeatMode = if (snap.repeatAll) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-        player.setPlaybackSpeed(snap.playbackSpeed.coerceIn(0.5f, 2.0f))
+        player.playbackParameters = PlaybackParameters(
+            snap.playbackSpeed.coerceIn(0.5f, 2.0f),
+            snap.playbackPitch.coerceIn(0.5f, 2.0f)
+        )
         player.skipSilenceEnabled = store.state.value.skipSilence
         attachAudioEffects(player.audioSessionId)
         val btFilter = IntentFilter().apply {
@@ -178,6 +202,7 @@ class SaveWaveMediaService : MediaLibraryService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val tid = mediaItem?.mediaId
+                _abLoopRange.value = null
                 updateReplayGainForTrack(app, tid)
                 if (_stopAfterCurrent.value && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     _stopAfterCurrent.value = false
@@ -208,18 +233,42 @@ class SaveWaveMediaService : MediaLibraryService() {
                     mainHandler.removeCallbacks(volumeLoopRunnable)
                     crossfadeMult = 1.0f
                     applyEffectiveVolume()
+                    val curId = player.currentMediaItem?.mediaId
+                    val curPos = player.currentPosition.coerceAtLeast(0L)
+                    val curDur = player.duration.coerceAtLeast(0L)
+                    if (curId != null && curDur >= 600_000L) {
+                        store.updateTrackResumePosition(curId, curPos, curDur)
+                    }
                     store.updatePlayback {
                         it.copy(
-                            currentTrackId = player.currentMediaItem?.mediaId,
-                            positionMs = player.currentPosition.coerceAtLeast(0L)
+                            currentTrackId = curId,
+                            positionMs = curPos
                         )
                     }
                 }
                 pushWidgetUpdate(app)
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (playerReleased || !::player.isInitialized) return
+                val curId = player.currentMediaItem?.mediaId ?: return
+                val curDur = player.duration.coerceAtLeast(0L)
+                if (curDur >= 600_000L) {
+                    store.updateTrackResumePosition(curId, player.currentPosition.coerceAtLeast(0L), curDur)
+                }
+            }
+
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-                store.updatePlayback { it.copy(playbackSpeed = playbackParameters.speed) }
+                store.updatePlayback {
+                    it.copy(
+                        playbackSpeed = playbackParameters.speed,
+                        playbackPitch = playbackParameters.pitch
+                    )
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -250,8 +299,8 @@ class SaveWaveMediaService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = librarySession
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(sleepRunnable)
-        mainHandler.removeCallbacks(volumeLoopRunnable)
+        playerReleased = true
+        mainHandler.removeCallbacksAndMessages(null)
         _sleepDeadlineElapsedMs.value = 0L
         _stopAfterCurrent.value = false
         if (btReceiverRegistered) {
@@ -262,10 +311,16 @@ class SaveWaveMediaService : MediaLibraryService() {
         serviceScope.cancel()
         val app = applicationContext as? SaveWaveApp
         if (::player.isInitialized && app != null) {
+            val curId = player.currentMediaItem?.mediaId
+            val curPos = player.currentPosition.coerceAtLeast(0L)
+            val curDur = player.duration.coerceAtLeast(0L)
+            if (curId != null && curDur >= 600_000L) {
+                app.trackStore.updateTrackResumePosition(curId, curPos, curDur)
+            }
             app.trackStore.updatePlayback {
                 it.copy(
-                    currentTrackId = player.currentMediaItem?.mediaId,
-                    positionMs = player.currentPosition.coerceAtLeast(0L)
+                    currentTrackId = curId,
+                    positionMs = curPos
                 )
             }
         }
@@ -415,30 +470,52 @@ class SaveWaveMediaService : MediaLibraryService() {
     }
 
     private fun pushWidgetUpdate(app: SaveWaveApp) {
-        if (!::player.isInitialized) return
+        if (playerReleased || !::player.isInitialized) return
         val item = player.currentMediaItem
         val tid = item?.mediaId
         val title = item?.mediaMetadata?.title?.toString().orEmpty().ifBlank { "TuneArk" }
         val artist = item?.mediaMetadata?.artist?.toString().orEmpty().ifBlank { "Оффлайн плеер" }
         val playing = player.isPlaying
+        val st = app.trackStore.state.value
+        val track = tid?.let { id -> st.tracks.firstOrNull { it.id == id } }
+        val badge = track?.healedSource?.takeIf { it.isNotBlank() }
+            ?: track?.localExt?.uppercase()?.takeIf { it.isNotBlank() }
+            ?: "TuneArk"
+        val isLiked = if (track != null) {
+            val k = com.savewave.app.mix.DailyMixEngine.trackKey(track.artist, track.title)
+            k.isNotBlank() && k in st.likedTrackKeys
+        } else false
         val existingBmp = if (tid != null && tid == lastWidgetTrackId) lastWidgetBitmap else null
-        SaveWaveWidgetProvider.updateWidgetsFromService(this, title, artist, playing, existingBmp)
+        SaveWaveWidgetProvider.updateWidgetsFromService(this, title, artist, playing, existingBmp, badge, isLiked)
         if (tid != null && tid != lastWidgetTrackId) {
             lastWidgetTrackId = tid
             lastWidgetBitmap = null
             widgetCoverJob?.cancel()
             val coverUrl = item.mediaMetadata.extras?.getString("coverUrl")
             widgetCoverJob = serviceScope.launch {
-                val resolvedUrl = coverUrl ?: app.artworkLyricsRepo.findCoverFallbackUrl(artist, title)
-                val bmp = app.artworkLyricsRepo.loadCoverBitmap(resolvedUrl, maxPx = 192, preferRgb565 = true)
-                if (tid == lastWidgetTrackId && bmp != null) {
+                val bmp = app.artworkLyricsRepo.loadTrackArtwork(
+                    localPath = track?.localPath,
+                    coverUrl = coverUrl ?: track?.coverUrl,
+                    artist = artist,
+                    title = title,
+                    maxPx = 192,
+                    allowFallbackLookup = true
+                )
+                if (tid == lastWidgetTrackId && bmp != null && !playerReleased) {
                     lastWidgetBitmap = bmp
+                    val latestSt = app.trackStore.state.value
+                    val likedNow = if (track != null) {
+                        val k = com.savewave.app.mix.DailyMixEngine.trackKey(track.artist, track.title)
+                        k.isNotBlank() && k in latestSt.likedTrackKeys
+                    } else false
                     SaveWaveWidgetProvider.updateWidgetsFromService(
                         this@SaveWaveMediaService,
                         title,
                         artist,
-                        ::player.isInitialized && player.isPlaying,
-                        bmp
+                        !playerReleased && ::player.isInitialized && player.isPlaying,
+                        bmp,
+                        badge,
+                        likedNow
                     )
                 }
             }
@@ -460,6 +537,8 @@ class SaveWaveMediaService : MediaLibraryService() {
                 .add(SessionCommand(ACTION_TOGGLE_STOP_AFTER_CURRENT, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_APPLY_DSP, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_RESTORE_LAST_POSITION, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_SET_PLAYBACK_PARAMS, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_SET_AB_LOOP, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
@@ -499,6 +578,26 @@ class SaveWaveMediaService : MediaLibraryService() {
                     val posMs = args.getLong(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
                     suppressZeroResetOnce = true
                     if (posMs > 0L) player.seekTo(posMs)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_SET_PLAYBACK_PARAMS -> {
+                    val spd = args.getFloat(EXTRA_SPEED, player.playbackParameters.speed).coerceIn(0.5f, 2.0f)
+                    val pit = args.getFloat(EXTRA_PITCH, player.playbackParameters.pitch).coerceIn(0.5f, 2.0f)
+                    player.playbackParameters = PlaybackParameters(spd, pit)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_SET_AB_LOOP -> {
+                    val startMs = args.getLong(EXTRA_AB_START_MS, -1L)
+                    val endMs = args.getLong(EXTRA_AB_END_MS, -1L)
+                    if (startMs >= 0L && endMs > startMs + 250L) {
+                        _abLoopRange.value = startMs to endMs
+                        if (player.isPlaying) {
+                            mainHandler.removeCallbacks(volumeLoopRunnable)
+                            mainHandler.post(volumeLoopRunnable)
+                        }
+                    } else {
+                        _abLoopRange.value = null
+                    }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -552,16 +651,56 @@ class SaveWaveMediaService : MediaLibraryService() {
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(children), params))
         }
 
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            val matches = findMatchingOfflineTracks(query)
+            session.notifySearchResultChanged(browser, query, matches.size, params)
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val matches = findMatchingOfflineTracks(query)
+            val from = (page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)).coerceAtMost(matches.size)
+            val slice = matches.drop(from).take(pageSize.coerceAtLeast(1))
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(playableItems(slice)), params))
+        }
+
+        private fun findMatchingOfflineTracks(rawQuery: String): List<TrackItem> {
+            val offline = app.trackStore.state.value.tracks.filter { it.isPlayableOffline }
+            return offline.filter { matchesTrackQuery(it, rawQuery) }.take(50)
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
             val byId = app.trackStore.state.value.tracks.associateBy { it.id }
-            val resolved = mediaItems.mapNotNull { item ->
+            val resolved = mutableListOf<MediaItem>()
+            for (item in mediaItems) {
                 val track = byId[item.mediaId]
-                if (track != null) toPlayableMediaItem(track) else item.takeIf { it.localConfiguration != null }
-            }.toMutableList()
+                if (track != null) {
+                    toPlayableMediaItem(track)?.let { resolved += it }
+                    continue
+                }
+                val voiceQuery = item.requestMetadata.searchQuery?.trim().orEmpty()
+                if (voiceQuery.isNotBlank()) {
+                    resolved += playableItems(findMatchingOfflineTracks(voiceQuery))
+                    continue
+                }
+                if (item.localConfiguration != null) resolved += item
+            }
             return Futures.immediateFuture(resolved)
         }
 
@@ -629,6 +768,12 @@ class SaveWaveMediaService : MediaLibraryService() {
         const val ACTION_APPLY_DSP = "com.savewave.app.ACTION_APPLY_DSP"
         const val ACTION_RESTORE_LAST_POSITION = "com.savewave.app.ACTION_RESTORE_LAST_POSITION"
         const val EXTRA_POSITION_MS = "position_ms"
+        const val ACTION_SET_PLAYBACK_PARAMS = "com.savewave.app.ACTION_SET_PLAYBACK_PARAMS"
+        const val EXTRA_SPEED = "playback_speed"
+        const val EXTRA_PITCH = "playback_pitch"
+        const val ACTION_SET_AB_LOOP = "com.savewave.app.ACTION_SET_AB_LOOP"
+        const val EXTRA_AB_START_MS = "ab_start_ms"
+        const val EXTRA_AB_END_MS = "ab_end_ms"
 
         private val _sleepDeadlineElapsedMs = MutableStateFlow(0L)
         val sleepDeadlineElapsedMs: StateFlow<Long> = _sleepDeadlineElapsedMs.asStateFlow()
@@ -636,10 +781,21 @@ class SaveWaveMediaService : MediaLibraryService() {
         private val _stopAfterCurrent = MutableStateFlow(false)
         val stopAfterCurrent: StateFlow<Boolean> = _stopAfterCurrent.asStateFlow()
 
+        private val _abLoopRange = MutableStateFlow<Pair<Long, Long>?>(null)
+        val abLoopRange: StateFlow<Pair<Long, Long>?> = _abLoopRange.asStateFlow()
+
         private val _eqState = MutableStateFlow(EqUiState())
         val eqState: StateFlow<EqUiState> = _eqState.asStateFlow()
 
         const val MAX_CONSECUTIVE_SKIP_ERRORS = 25
+
+        fun matchesTrackQuery(track: TrackItem, rawQuery: String): Boolean {
+            val q = rawQuery.trim().lowercase()
+            if (q.isBlank()) return true
+            val tokens = q.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            val hay = "${track.artist} ${track.title} ${track.albumName.orEmpty()} ${track.folderName.orEmpty()}".lowercase()
+            return tokens.all { tok -> hay.contains(tok) }
+        }
 
         fun shouldSkipAfterPlaybackError(
             consecutiveErrorsAfterIncrement: Int,
@@ -663,8 +819,9 @@ class SaveWaveMediaService : MediaLibraryService() {
             val extras = Bundle().apply {
                 putString("playlistId", track.playlistId)
                 track.coverUrl?.let { putString("coverUrl", it) }
+                if (track.isVirtualClip) putBoolean("isVirtualClip", true)
             }
-            return MediaItem.Builder()
+            val builder = MediaItem.Builder()
                 .setMediaId(track.id)
                 .setUri(mediaUri)
                 .setMediaMetadata(
@@ -678,7 +835,17 @@ class SaveWaveMediaService : MediaLibraryService() {
                         .setExtras(extras)
                         .build()
                 )
-                .build()
+            val startMs = track.clipStartMs?.coerceAtLeast(0L)
+            val endMs = track.clipEndMs
+            if (startMs != null || endMs != null) {
+                val clipBuilder = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs ?: 0L)
+                if (endMs != null && endMs > (startMs ?: 0L)) {
+                    clipBuilder.setEndPositionMs(endMs)
+                }
+                builder.setClippingConfiguration(clipBuilder.build())
+            }
+            return builder.build()
         }
     }
 }

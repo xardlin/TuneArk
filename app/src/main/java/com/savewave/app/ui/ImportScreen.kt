@@ -55,8 +55,8 @@ fun ImportTab(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Импорт из любой площадки", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Вставьте ссылку на плейлист, альбом или один трек (или «Поделиться» -> TuneArk):\n" +
-                        "ВК • Яндекс Музыка • Spotify • YouTube / YT Music • SoundCloud • Deezer • Apple Music • Bandcamp",
+                    "Вставьте ссылку на плейлист, альбом или трек (или «Поделиться» -> TuneArk):\n" +
+                        "ВК • ЯМ • Spotify • YouTube • SoundCloud • Deezer • Apple Music • Bandcamp • Звук • PromoDJ • t.me • TikTok • .m3u/.cue/audio",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

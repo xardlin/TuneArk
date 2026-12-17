@@ -89,7 +89,17 @@ class AudioHealer(private val client: OkHttpClient) {
         val clean = query.trim()
         if (clean.isBlank()) return@withContext emptyList()
         coroutineScope {
-            val ymTask = async { searchYandexPublic(clean, ymHasAuth) }
+            val ymTask = async {
+                try {
+                    withTimeoutOrNull(10_000L) {
+                        runInterruptible { searchYandexPublic(clean, ymHasAuth) }
+                    }.orEmpty()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
             val scTask = async {
                 try {
                     withTimeoutOrNull(10_000L) {
@@ -147,12 +157,23 @@ class AudioHealer(private val client: OkHttpClient) {
                     emptyList()
                 }
             }
-            val dzTask = async { searchDeezerPublic(clean) }
+            val dzTask = async {
+                try {
+                    withTimeoutOrNull(10_000L) {
+                        runInterruptible { searchDeezerPublic(clean) }
+                    }.orEmpty()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
             val scAll = scTask.await()
             val scFull = scAll.filter { it.durationSec !in 28L..31L }
             val scPreview = scAll.filter { it.durationSec in 28L..31L }
-            (ymTask.await() + scFull + dzTask.await() + ytTask.await() + scPreview)
+            val ordered = (ymTask.await() + scFull + dzTask.await() + ytTask.await() + scPreview)
                 .filter { it.title.isNotBlank() && it.url.startsWith("https://") }
+            dedupCrossResults(ordered)
         }
     }
 
@@ -172,7 +193,8 @@ class AudioHealer(private val client: OkHttpClient) {
         val results = root["result"]?.jsonObject?.get("tracks")?.jsonObject?.get("results")?.jsonArray ?: return emptyList()
         results.take(6).mapNotNull { el ->
             val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val rawId = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val id = rawId.takeIf { it.matches(NUMERIC_ID_RE) }.orEmpty()
             val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val avail = obj["available"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: true
             if (!avail || id.isBlank() || title.isBlank()) return@mapNotNull null
@@ -181,7 +203,7 @@ class AudioHealer(private val client: OkHttpClient) {
             }?.joinToString(", ").orEmpty().ifBlank { "Яндекс Музыка" }
             val dur = ((obj["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L) / 1000L).coerceAtLeast(0L)
             val albumObj = obj["albums"]?.jsonArray?.firstOrNull() as? kotlinx.serialization.json.JsonObject
-            val albumId = albumObj?.get("id")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val albumId = albumObj?.get("id")?.jsonPrimitive?.contentOrNull?.trim().orEmpty().takeIf { it.matches(NUMERIC_ID_RE) }.orEmpty()
             val albumName = albumObj?.get("title")?.jsonPrimitive?.contentOrNull?.trim()
             val rawCover = obj["coverUri"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: albumObj?.get("coverUri")?.jsonPrimitive?.contentOrNull?.trim()
@@ -226,7 +248,12 @@ class AudioHealer(private val client: OkHttpClient) {
         emptyList()
     }
 
-    suspend fun findReplacements(track: TrackItem, preferSoundCloud: Boolean = false): HealResolution =
+    suspend fun findReplacements(
+        track: TrackItem,
+        preferSoundCloud: Boolean = false,
+        ymHasAuth: Boolean = false,
+        extraSearch: (suspend (String) -> List<CrossSearchResult>)? = null
+    ): HealResolution =
         withContext(Dispatchers.IO) {
             val cleanedQuery = TrackMatcher.buildSearchQuery(track.artist, track.title)
             val fallbackQuery = "${track.artist} ${track.title}".trim()
@@ -234,27 +261,75 @@ class AudioHealer(private val client: OkHttpClient) {
             if (query.isBlank()) return@withContext HealResolution.Unresolved("Пустые метаданные трека")
 
             val allCandidates = coroutineScope {
+                val ymDeferred = async {
+                    if (!ymHasAuth) return@async emptyList()
+                    try {
+                        withTimeoutOrNull(10_000L) {
+                            runInterruptible { searchYandexPublic(query, ymHasAuth = true) }
+                        }.orEmpty().map { r ->
+                            TrackMatcher.scoreCandidate(
+                                source = "Яндекс",
+                                candidateTitle = r.title,
+                                candidateUploader = r.artist,
+                                candidateUrl = r.url,
+                                candidateDurationSec = r.durationSec,
+                                targetArtist = track.artist,
+                                targetTitle = track.title,
+                                targetDurationSec = track.durationSec
+                            ).copy(ymTrackId = r.ymTrackId)
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                val extraDeferred = async {
+                    if (extraSearch == null) return@async emptyList()
+                    try {
+                        withTimeoutOrNull(10_000L) {
+                            extraSearch(query)
+                        }.orEmpty().map { r ->
+                            TrackMatcher.scoreCandidate(
+                                source = r.source,
+                                candidateTitle = r.title,
+                                candidateUploader = r.artist,
+                                candidateUrl = r.url,
+                                candidateDurationSec = r.durationSec,
+                                targetArtist = track.artist,
+                                targetTitle = track.title,
+                                targetDurationSec = track.durationSec
+                            ).copy(ymTrackId = r.ymTrackId, directStreamUrl = r.directStreamUrl)
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
                 val scDeferred = async {
                     try {
                         withTimeoutOrNull(12_000L) {
-                            val sc = ServiceList.SoundCloud
-                            val extractor = sc.getSearchExtractor(query)
-                            extractor.fetchPage()
-                            extractor.initialPage.items.orEmpty()
-                                .filterIsInstance<StreamInfoItem>()
-                                .take(6)
-                                .map { item ->
-                                    TrackMatcher.scoreCandidate(
-                                        source = "SoundCloud",
-                                        candidateTitle = item.name.orEmpty(),
-                                        candidateUploader = item.uploaderName.orEmpty(),
-                                        candidateUrl = item.url.orEmpty(),
-                                        candidateDurationSec = item.duration.coerceAtLeast(0L),
-                                        targetArtist = track.artist,
-                                        targetTitle = track.title,
-                                        targetDurationSec = track.durationSec
-                                    )
-                                }
+                            runInterruptible {
+                                val sc = ServiceList.SoundCloud
+                                val extractor = sc.getSearchExtractor(query)
+                                extractor.fetchPage()
+                                extractor.initialPage.items.orEmpty()
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .take(6)
+                                    .map { item ->
+                                        TrackMatcher.scoreCandidate(
+                                            source = "SoundCloud",
+                                            candidateTitle = item.name.orEmpty(),
+                                            candidateUploader = item.uploaderName.orEmpty(),
+                                            candidateUrl = item.url.orEmpty(),
+                                            candidateDurationSec = item.duration.coerceAtLeast(0L),
+                                            targetArtist = track.artist,
+                                            targetTitle = track.title,
+                                            targetDurationSec = track.durationSec
+                                        )
+                                    }
+                            }
                         }.orEmpty()
                     } catch (ce: CancellationException) {
                         throw ce
@@ -265,24 +340,26 @@ class AudioHealer(private val client: OkHttpClient) {
                 val ytDeferred = async {
                     try {
                         withTimeoutOrNull(12_000L) {
-                            val yt = ServiceList.YouTube
-                            val extractor = yt.getSearchExtractor(query)
-                            extractor.fetchPage()
-                            extractor.initialPage.items.orEmpty()
-                                .filterIsInstance<StreamInfoItem>()
-                                .take(6)
-                                .map { item ->
-                                    TrackMatcher.scoreCandidate(
-                                        source = "YouTube",
-                                        candidateTitle = item.name.orEmpty(),
-                                        candidateUploader = item.uploaderName.orEmpty(),
-                                        candidateUrl = item.url.orEmpty(),
-                                        candidateDurationSec = item.duration.coerceAtLeast(0L),
-                                        targetArtist = track.artist,
-                                        targetTitle = track.title,
-                                        targetDurationSec = track.durationSec
-                                    )
-                                }
+                            runInterruptible {
+                                val yt = ServiceList.YouTube
+                                val extractor = yt.getSearchExtractor(query)
+                                extractor.fetchPage()
+                                extractor.initialPage.items.orEmpty()
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .take(6)
+                                    .map { item ->
+                                        TrackMatcher.scoreCandidate(
+                                            source = "YouTube",
+                                            candidateTitle = item.name.orEmpty(),
+                                            candidateUploader = item.uploaderName.orEmpty(),
+                                            candidateUrl = item.url.orEmpty(),
+                                            candidateDurationSec = item.duration.coerceAtLeast(0L),
+                                            targetArtist = track.artist,
+                                            targetTitle = track.title,
+                                            targetDurationSec = track.durationSec
+                                        )
+                                    }
+                            }
                         }.orEmpty()
                     } catch (ce: CancellationException) {
                         throw ce
@@ -290,14 +367,19 @@ class AudioHealer(private val client: OkHttpClient) {
                         emptyList()
                     }
                 }
-                scDeferred.await() + ytDeferred.await()
+                ymDeferred.await() + extraDeferred.await() + scDeferred.await() + ytDeferred.await()
             }
 
             val qualified = allCandidates
-                .filter { it.url.isNotBlank() && it.confidence >= TrackMatcher.CONFIRM_MIN_CONFIDENCE }
+                .filter { (it.url.isNotBlank() || !it.directStreamUrl.isNullOrBlank()) && it.confidence >= TrackMatcher.CONFIRM_MIN_CONFIDENCE }
                 .sortedWith(
                     compareByDescending<MatchCandidate> {
-                        val boost = if (preferSoundCloud && it.source == "SoundCloud") 0.06 else 0.0
+                        val boost = when {
+                            ymHasAuth && it.source == "Яндекс" -> 0.05
+                            preferSoundCloud && it.source == "SoundCloud" -> 0.06
+                            it.source == "ВК" && !it.directStreamUrl.isNullOrBlank() -> 0.03
+                            else -> 0.0
+                        }
                         (it.confidence + boost).coerceAtMost(1.0)
                     }.thenByDescending { it.confidence }
                 )
@@ -947,6 +1029,26 @@ class AudioHealer(private val client: OkHttpClient) {
         private const val MAX_AUDIO_BYTES = 80L * 1024L * 1024L
         private val IP_LITERAL_RE = Regex("""^(\d{1,3}\.){3}\d{1,3}$|.*:.*""")
         private val BLOCKED_CONTENT_TYPES = listOf("mpegurl", "dash", "text/", "html", "json", "xml")
+        private val NUMERIC_ID_RE = Regex("""\d+""")
+
+        fun dedupCrossResults(items: List<CrossSearchResult>): List<CrossSearchResult> {
+            val seenFullKeys = HashSet<String>()
+            val seenPerSource = HashMap<String, MutableList<Long>>()
+            val out = ArrayList<CrossSearchResult>(items.size)
+            for (item in items) {
+                val base = "${TrackMatcher.normalize(item.artist)}|${TrackMatcher.normalize(item.title)}"
+                val perSourceKey = "${item.source}|$base"
+                val prevDurs = seenPerSource.getOrPut(perSourceKey) { mutableListOf() }
+                if (prevDurs.any { kotlin.math.abs(it - item.durationSec) <= 3L }) continue
+                val isPreview = item.source == "Deezer" || (item.source == "SoundCloud" && item.durationSec in 28L..31L)
+                if (isPreview && base in seenFullKeys) continue
+                prevDurs += item.durationSec
+                if (!isPreview && base.isNotBlank()) seenFullKeys += base
+                out += item
+            }
+            return out
+        }
+
         private val ALLOWED_VK_STREAM_SUFFIXES = listOf(
             "vkuseraudio.ru",
             "vkuseraudio.net",

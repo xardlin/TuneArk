@@ -24,7 +24,8 @@ object XrayConfigSanitizer {
 
     private val privateIpCidrs = listOf(
         "0.0.0.0/8", "100.64.0.0/10",
-        "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
+        "127.0.0.0/8", "::/128", "::1/128", "::ffff:0:0/96",
+        "10.0.0.0/8", "172.16.0.0/12",
         "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10"
     )
 
@@ -110,10 +111,13 @@ object XrayConfigSanitizer {
     }
 
     private fun sanitizeOutbounds(raw: JsonArray): JsonArray {
-        val tags = raw.mapNotNull { (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull }.toMutableSet()
+        val filtered = raw.filterNot {
+            (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull == "block"
+        }
+        val tags = filtered.mapNotNull { (it as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull }.toSet()
         return buildJsonArray {
-            raw.forEach { add(it) }
-            if ("block" !in tags) add(buildJsonObject { put("tag", "block"); put("protocol", "blackhole"); put("settings", buildJsonObject {}) })
+            filtered.forEach { add(it) }
+            add(buildJsonObject { put("tag", "block"); put("protocol", "blackhole"); put("settings", buildJsonObject {}) })
             if ("direct" !in tags) add(buildJsonObject { put("tag", "direct"); put("protocol", "freedom"); put("settings", buildJsonObject {}) })
         }
     }
@@ -123,8 +127,9 @@ object XrayConfigSanitizer {
             when (el) {
                 is JsonPrimitive -> el.contentOrNull?.takeUnless { hasGeoOrLocalRef(it) }?.let { JsonPrimitive(it) }
                 is JsonObject -> {
+                    val addr = el["address"]?.jsonPrimitive?.contentOrNull
                     val text = el.toString()
-                    if (hasGeoOrLocalRef(text)) null else el
+                    if ((addr != null && hasGeoOrLocalRef(addr)) || hasGeoOrLocalRef(text)) null else el
                 }
                 else -> null
             }
@@ -148,7 +153,9 @@ object XrayConfigSanitizer {
             if (rawRuleText.contains("geosite:", true) || rawRuleText.contains("geoip:", true) || rawRuleText.contains("ext:", true)) null else r
         }.orEmpty()
         val hasCatchAll = keptRules.any { r ->
-            r["domain"] == null && r["ip"] == null && (r["outboundTag"] != null || r["balancerTag"] != null)
+            r["domain"] == null && r["ip"] == null && r["port"] == null &&
+                r["protocol"] == null && r["network"] == null &&
+                (r["outboundTag"] != null || r["balancerTag"] != null)
         }
         val firstBalancerTag = (balancers?.firstOrNull() as? JsonObject)?.get("tag")?.jsonPrimitive?.contentOrNull
         val firstProxyTag = outbounds.mapNotNull { it as? JsonObject }.firstOrNull {
@@ -157,7 +164,7 @@ object XrayConfigSanitizer {
         }?.get("tag")?.jsonPrimitive?.contentOrNull ?: "proxy"
 
         return buildJsonObject {
-            put("domainStrategy", "AsIs")
+            put("domainStrategy", "IPOnDemand")
             if (balancers != null && balancers.isNotEmpty()) put("balancers", balancers)
             put("rules", buildJsonArray {
                 add(ssrfRule)
@@ -175,8 +182,17 @@ object XrayConfigSanitizer {
 
     private fun hasGeoOrLocalRef(s: String): Boolean {
         val low = s.trim().lowercase()
-        return low.contains("geosite:") || low.contains("geoip:") || low.contains("ext:") ||
+        if (low.contains("geosite:") || low.contains("geoip:") || low.contains("ext:") ||
             low == "localhost" || low == "0.0.0.0" || low == "::1" ||
-            low == "127.0.0.1" || low.startsWith("127.")
+            low == "127.0.0.1" || low.startsWith("127.") ||
+            low.startsWith("10.") || low.startsWith("192.168.") ||
+            low.startsWith("169.254.") || low.startsWith("fe80:") ||
+            low.startsWith("fc") || low.startsWith("fd")
+        ) return true
+        if (low.startsWith("172.")) {
+            val second = low.removePrefix("172.").substringBefore('.').toIntOrNull()
+            if (second != null && second in 16..31) return true
+        }
+        return false
     }
 }

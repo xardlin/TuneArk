@@ -62,12 +62,13 @@ internal class BackupExportCoordinator(
 
     fun buildBackupJson(): String = store.exportBackupJson()
 
-    fun restoreBackupJson(rawJson: String) {
+    fun restoreBackupJson(rawJson: String, mergeOnly: Boolean = false) {
         scope.launch {
-            val res = withContext(Dispatchers.IO) { store.importBackupJson(rawJson) }
+            val res = withContext(Dispatchers.IO) { store.importBackupJson(rawJson, mergeOnly = mergeOnly) }
             res.onSuccess { s ->
                 onPlaylistSelectedAfterRestore(store.state.value.playlists.firstOrNull()?.id)
-                onBanner("Восстановлено из бэкапа: новых треков ${s.added}, уже в базе ${s.kept}")
+                val modeLabel = if (mergeOnly) "Слито" else "Восстановлено"
+                onBanner("$modeLabel из бэкапа: новых треков ${s.added}, обновлено ${s.kept}")
             }.onFailure { err ->
                 onBanner("Ошибка чтения бэкапа: ${err.message}")
             }
@@ -91,7 +92,7 @@ internal class BackupExportCoordinator(
         }
     }
 
-    fun restoreBackupFromWebDav() {
+    fun restoreBackupFromWebDav(mergeOnly: Boolean = false) {
         if (!app.isNetworkAllowed()) {
             onBanner("Отключите оффлайн-режим")
             return
@@ -102,7 +103,7 @@ internal class BackupExportCoordinator(
             onBusy("Загружаем бэкап из WebDAV…")
             val res = exporter.downloadBackupJsonFromWebDav(state.webDav, pass)
             onBusy(null)
-            res.onSuccess { restoreBackupJson(it) }
+            res.onSuccess { restoreBackupJson(it, mergeOnly = mergeOnly) }
                 .onFailure { err -> onBanner("Ошибка восстановления WebDAV: ${err.message}") }
         }
     }

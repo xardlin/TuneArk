@@ -412,7 +412,7 @@ class TrackStore private constructor(
         return removedIds
     }
 
-    fun removeTracksByIds(trackIds: Collection<String>): Set<String> {
+    fun removeTracksByIds(trackIds: Collection<String>, deleteLocalFiles: Boolean = true): Set<String> {
         val targetSet = trackIds.toSet()
         if (targetSet.isEmpty()) return emptySet()
         val (pathsToDelete, removedIds) = synchronized(lock) {
@@ -426,8 +426,39 @@ class TrackStore private constructor(
             val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
             doomedTracks.mapNotNull { it.localPath }.filter { it !in remainingPaths } to doomedIds
         }
-        pathsToDelete.forEach { path -> deleteAppOwnedAudioFile(path) }
+        if (deleteLocalFiles) {
+            pathsToDelete.forEach { path -> deleteAppOwnedAudioFile(path) }
+        }
         return removedIds
+    }
+
+    fun restoreTracks(items: Collection<TrackItem>): Int {
+        if (items.isEmpty()) return 0
+        return synchronized(lock) {
+            val cur = _state.value
+            val existingIds = cur.tracks.map { it.id }.toHashSet()
+            val validPlaylistIds = cur.playlists.map { it.id }.toHashSet()
+            val toRestore = items.filter { it.id !in existingIds && it.playlistId in validPlaylistIds }
+            if (toRestore.isEmpty()) return@synchronized 0
+            persistLocked(cur.copy(tracks = cur.tracks + toRestore), withBackup = true)
+            toRestore.size
+        }
+    }
+
+    fun cleanupOrphanAudioPaths(candidatePaths: Collection<String>) {
+        if (candidatePaths.isEmpty()) return
+        val unused = synchronized(lock) {
+            val activePaths = _state.value.tracks.mapNotNull { it.localPath }.toHashSet()
+            candidatePaths.filter { it.isNotBlank() && it !in activePaths }.distinct()
+        }
+        unused.forEach { path -> deleteAppOwnedAudioFile(path) }
+    }
+
+    fun cleanupOrphanAudioPathsAsync(candidatePaths: Collection<String>) {
+        if (candidatePaths.isEmpty()) return
+        flushScope.launch {
+            cleanupOrphanAudioPaths(candidatePaths)
+        }
     }
 
     /**
@@ -516,6 +547,78 @@ class TrackStore private constructor(
     }
 
     fun getWebDavPassword(): String = secretPrefs.getString("webdav_password", "") ?: ""
+
+    fun saveScrobbleSecrets(lbToken: String? = null, lfmKey: String? = null, lfmSecret: String? = null, lfmSession: String? = null) {
+        val ed = secretPrefs.edit()
+        if (lbToken != null) ed.putString("scrobble_lb_token", lbToken.trim())
+        if (lfmKey != null) ed.putString("scrobble_lfm_key", lfmKey.trim())
+        if (lfmSecret != null) ed.putString("scrobble_lfm_secret", lfmSecret.trim())
+        if (lfmSession != null) ed.putString("scrobble_lfm_session", lfmSession.trim())
+        ed.apply()
+    }
+
+    fun getListenBrainzToken(): String = secretPrefs.getString("scrobble_lb_token", "") ?: ""
+    fun getLastFmApiKey(): String = secretPrefs.getString("scrobble_lfm_key", "") ?: ""
+    fun getLastFmApiSecret(): String = secretPrefs.getString("scrobble_lfm_secret", "") ?: ""
+    fun getLastFmSessionKey(): String = secretPrefs.getString("scrobble_lfm_session", "") ?: ""
+
+    fun updateScrobbleConfig(config: com.savewave.app.model.ScrobbleConfig) {
+        synchronized(lock) {
+            persistLocked(_state.value.copy(scrobble = config))
+        }
+    }
+
+    fun enqueuePendingScrobble(event: com.savewave.app.model.PendingScrobbleEvent) {
+        synchronized(lock) {
+            val cur = _state.value
+            val next = (cur.pendingScrobbles + event).takeLast(500)
+            _state.value = cur.copy(pendingScrobbles = next)
+            dirty = true
+        }
+        flushTrigger.trySend(Unit)
+    }
+
+    fun applyScrobbleFlushResults(
+        lbSentIds: Set<String>,
+        lfmSentIds: Set<String>,
+        lbTtlCutoffSec: Long,
+        listenBrainzEnabled: Boolean,
+        lastFmEnabled: Boolean
+    ): Int {
+        synchronized(lock) {
+            val cur = _state.value
+            val remaining = cur.pendingScrobbles.mapNotNull { ev ->
+                val lbDone = ev.sentListenBrainz || ev.id in lbSentIds ||
+                    !listenBrainzEnabled || ev.listenedAtSec < lbTtlCutoffSec
+                val lfmDone = ev.sentLastFm || ev.id in lfmSentIds || !lastFmEnabled
+                if (lbDone && lfmDone) null
+                else ev.copy(sentListenBrainz = lbDone, sentLastFm = lfmDone)
+            }.takeLast(500)
+            if (remaining != cur.pendingScrobbles) {
+                persistLocked(cur.copy(pendingScrobbles = remaining))
+            }
+            return remaining.size
+        }
+    }
+
+    fun updateAutoBackupConfig(enabled: Boolean, intervalDays: Int, uploadToWebDav: Boolean) {
+        synchronized(lock) {
+            val cur = _state.value
+            val next = cur.autoBackup.copy(
+                enabled = enabled,
+                intervalDays = intervalDays.coerceIn(1, 30),
+                uploadToWebDav = uploadToWebDav
+            )
+            persistLocked(cur.copy(autoBackup = next))
+        }
+    }
+
+    fun markAutoBackupDone(timestampMs: Long) {
+        synchronized(lock) {
+            val cur = _state.value
+            persistLocked(cur.copy(autoBackup = cur.autoBackup.copy(lastAutoBackupMs = timestampMs)))
+        }
+    }
 
     fun saveYmToken(token: String) {
         secretPrefs.edit().putString("ym_token", token.trim()).apply()
@@ -698,8 +801,10 @@ class TrackStore private constructor(
             val cur = _state.value
             val nextEvents = (cur.feedbackEvents.filter { it.atEpochMs >= cutoff } +
                 TrackFeedbackEvent(trackId, cleanArtist, title.trim(), type, now)).takeLast(2000)
-            persistLocked(cur.copy(feedbackEvents = nextEvents), withBackup = false)
+            _state.value = cur.copy(feedbackEvents = nextEvents)
+            dirty = true
         }
+        flushTrigger.trySend(Unit)
     }
 
     fun saveDailyMix(mix: DailyMixState) {
@@ -1220,26 +1325,57 @@ class TrackStore private constructor(
                     matchConfidence = t.matchConfidence,
                     lyricsOffsetMs = t.lyricsOffsetMs,
                     replayGainDb = t.replayGainDb,
-                    userEdited = t.userEdited
+                    userEdited = t.userEdited,
+                    folderName = t.folderName,
+                    addedAtEpochMs = t.addedAtEpochMs,
+                    clipStartMs = t.clipStartMs,
+                    clipEndMs = t.clipEndMs,
+                    playCount = t.playCount,
+                    totalListenedMs = t.totalListenedMs,
+                    lastPlayedAtMs = t.lastPlayedAtMs
                 )
             }
         )
         return json.encodeToString(dto)
     }
 
-    fun importBackupJson(rawJson: String): Result<SyncResult> = runCatching {
+    fun importBackupJson(rawJson: String, mergeOnly: Boolean = false): Result<SyncResult> = runCatching {
         val dto = json.decodeFromString<TuneArkBackupDto>(rawJson)
         val existingAudioFiles = audioDir.listFiles()?.filter { it.isFile }.orEmpty()
+        val dedupedIncoming = dto.tracks.distinctBy { it.id }
         synchronized(lock) {
             val cur = _state.value
+            val incomingById = dedupedIncoming.associateBy { it.id }
             val existingById = cur.tracks.associateBy { it.id }
-            val mergedPlaylists = (cur.playlists + dto.playlists).distinctBy { it.id }
+            val mergedPlaylists = if (mergeOnly) {
+                (cur.playlists + dto.playlists).distinctBy { it.id }
+            } else {
+                (dto.playlists + cur.playlists).distinctBy { it.id }
+            }
             var added = 0
             var kept = 0
-            val incomingConverted = dto.tracks.mapNotNull { b ->
-                val prev = existingById[b.id]
-                if (prev != null) {
+
+            val updatedExisting = cur.tracks.map { prev ->
+                val b = incomingById[prev.id]
+                if (b != null) {
                     kept++
+                    prev.copy(
+                        healedSource = prev.healedSource ?: b.healedSource,
+                        healedUrl = prev.healedUrl ?: b.healedUrl,
+                        matchConfidence = maxOf(prev.matchConfidence, b.matchConfidence),
+                        clipStartMs = prev.clipStartMs ?: b.clipStartMs,
+                        clipEndMs = prev.clipEndMs ?: b.clipEndMs,
+                        playCount = maxOf(prev.playCount, b.playCount),
+                        totalListenedMs = maxOf(prev.totalListenedMs, b.totalListenedMs),
+                        lastPlayedAtMs = maxOf(prev.lastPlayedAtMs, b.lastPlayedAtMs),
+                        lyricsOffsetMs = if (prev.lyricsOffsetMs == 0) b.lyricsOffsetMs else prev.lyricsOffsetMs,
+                        replayGainDb = prev.replayGainDb ?: b.replayGainDb
+                    )
+                } else prev
+            }
+
+            val incomingConverted = dedupedIncoming.mapNotNull { b ->
+                if (b.id in existingById) {
                     null
                 } else {
                     added++
@@ -1263,14 +1399,27 @@ class TrackStore private constructor(
                         localExt = matchedFile?.extension?.lowercase(),
                         lyricsOffsetMs = b.lyricsOffsetMs,
                         replayGainDb = b.replayGainDb,
-                        userEdited = b.userEdited
+                        userEdited = b.userEdited,
+                        folderName = b.folderName,
+                        addedAtEpochMs = b.addedAtEpochMs,
+                        clipStartMs = if (matchedFile != null) b.clipStartMs else null,
+                        clipEndMs = if (matchedFile != null) b.clipEndMs else null,
+                        playCount = b.playCount,
+                        totalListenedMs = b.totalListenedMs,
+                        lastPlayedAtMs = b.lastPlayedAtMs
                     )
                 }
             }
-            val nextState = sanitizeMissingFiles(
+            val baseNext = if (mergeOnly) {
                 cur.copy(
                     playlists = mergedPlaylists,
-                    tracks = cur.tracks + incomingConverted,
+                    tracks = updatedExisting + incomingConverted,
+                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys
+                )
+            } else {
+                cur.copy(
+                    playlists = mergedPlaylists,
+                    tracks = updatedExisting + incomingConverted,
                     qualityMode = dto.qualityMode,
                     exportTemplate = dto.exportTemplate,
                     amoledTheme = dto.amoledTheme,
@@ -1289,7 +1438,8 @@ class TrackStore private constructor(
                     customBgBlurDp = if (dto.customBgBlurDp.isFinite()) dto.customBgBlurDp.coerceIn(0f, 28f) else cur.effectiveCustomBgBlurDp,
                     customBgFogOverlay = dto.customBgFogOverlay
                 )
-            )
+            }
+            val nextState = sanitizeMissingFiles(baseNext)
             persistLocked(nextState, withBackup = true)
             SyncResult(added = added, kept = kept)
         }
@@ -1362,6 +1512,87 @@ class TrackStore private constructor(
         if (t.userEdited) score += 50
         if (!t.coverUrl.isNullOrBlank()) score += 10
         return score
+    }
+
+    fun updateTrackResumePosition(trackId: String, positionMs: Long, durationMs: Long) {
+        if (durationMs < 600_000L) return
+        var changed = false
+        synchronized(lock) {
+            val cur = _state.value
+            val nextMap = cur.perTrackPositionsMs.toMutableMap()
+            if (positionMs < 5_000L || positionMs >= (durationMs * 0.95).toLong()) {
+                changed = nextMap.remove(trackId) != null
+            } else {
+                val prevVal = nextMap.remove(trackId)
+                nextMap[trackId] = positionMs
+                while (nextMap.size > 200) {
+                    val firstKey = nextMap.keys.firstOrNull() ?: break
+                    nextMap.remove(firstKey)
+                }
+                changed = prevVal != positionMs || cur.perTrackPositionsMs.size != nextMap.size
+            }
+            if (!changed) return
+            _state.value = cur.copy(perTrackPositionsMs = nextMap)
+            dirty = true
+        }
+        flushTrigger.trySend(Unit)
+    }
+
+    fun recordTrackPlayStats(trackId: String, incrementPlayCount: Boolean = false, listenedDeltaMs: Long = 0L) {
+        if (!incrementPlayCount && listenedDeltaMs <= 0L) return
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val cur = _state.value
+            var changed = false
+            val nextTracks = cur.tracks.map { t ->
+                if (t.id == trackId) {
+                    changed = true
+                    t.copy(
+                        playCount = if (incrementPlayCount) t.playCount + 1 else t.playCount,
+                        totalListenedMs = (t.totalListenedMs + listenedDeltaMs.coerceAtLeast(0L)).coerceAtLeast(0L),
+                        lastPlayedAtMs = if (incrementPlayCount || t.lastPlayedAtMs == 0L) now else t.lastPlayedAtMs
+                    )
+                } else t
+            }
+            if (!changed) return
+            _state.value = cur.copy(tracks = nextTracks)
+            dirty = true
+        }
+        flushTrigger.trySend(Unit)
+    }
+
+    fun batchUpdateTrackMetadata(
+        trackIds: Collection<String>,
+        artist: String?,
+        album: String?,
+        coverUrl: String?
+    ): List<TrackItem> {
+        val targetSet = trackIds.toSet()
+        if (targetSet.isEmpty()) return emptyList()
+        val cleanArtist = artist?.trim()?.takeIf { it.isNotBlank() }
+        val cleanAlbum = album?.trim()?.takeIf { it.isNotBlank() }
+        val cleanCover = coverUrl?.trim()?.takeIf { it.startsWith("https://") }
+        if (cleanArtist == null && cleanAlbum == null && cleanCover == null) return emptyList()
+        return synchronized(lock) {
+            val cur = _state.value
+            val updated = mutableListOf<TrackItem>()
+            val nextTracks = cur.tracks.map { t ->
+                if (t.id in targetSet) {
+                    val nt = t.copy(
+                        artist = cleanArtist ?: t.artist,
+                        albumName = cleanAlbum ?: t.albumName,
+                        coverUrl = cleanCover ?: t.coverUrl,
+                        userEdited = true
+                    )
+                    updated += nt
+                    nt
+                } else t
+            }
+            if (updated.isNotEmpty()) {
+                persistLocked(cur.copy(tracks = nextTracks), withBackup = true)
+            }
+            updated
+        }
     }
 
     fun updatePlayback(transform: (PlaybackSnapshot) -> PlaybackSnapshot) {

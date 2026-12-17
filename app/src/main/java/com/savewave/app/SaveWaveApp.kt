@@ -6,6 +6,7 @@ import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
+import com.savewave.app.network.ScrobbleManager
 import com.savewave.app.station.YandexStationCastManager
 import com.savewave.app.vpn.BuiltInVpnManager
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,9 @@ class SaveWaveApp : Application() {
         private set
 
     lateinit var stationCastManager: YandexStationCastManager
+        private set
+
+    lateinit var scrobbleManager: ScrobbleManager
         private set
 
     fun isNetworkAllowed(): Boolean = !trackStore.state.value.offlineOnly
@@ -105,6 +109,11 @@ class SaveWaveApp : Application() {
         NewPipe.init(OkHttpDownloader(httpClient))
         artworkLyricsRepo = ArtworkAndLyricsRepository(this, httpClient)
         stationCastManager = YandexStationCastManager(this, trackStore, httpClient)
+        scrobbleManager = ScrobbleManager(trackStore, httpClient)
+        val abCfg = trackStore.state.value.autoBackup
+        if (abCfg.enabled) {
+            com.savewave.app.export.AutoBackupWorker.schedule(this, true, abCfg.intervalDays, abCfg.uploadToWebDav)
+        }
 
         if (isNetworkAllowed() && trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

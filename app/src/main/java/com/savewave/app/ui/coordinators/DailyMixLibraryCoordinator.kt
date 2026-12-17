@@ -158,7 +158,7 @@ internal class DailyMixLibraryCoordinator(
                 coverUrl = item.coverUrl
             )
             val qualityMode = store.state.value.qualityMode
-            val downloaded = resolveAndDownloadToDir(stub, item.sourceUrl, store.mixCacheDir, qualityMode)
+            val downloaded = resolveAndDownloadToDir(stub, item.previewUrl ?: item.sourceUrl, store.mixCacheDir, qualityMode)
             if (downloaded != null) {
                 val (file, ext) = downloaded
                 withContext(Dispatchers.IO) {
@@ -214,6 +214,7 @@ internal class DailyMixLibraryCoordinator(
             val currentlyLiked = isTrackLiked(item.artist, item.title)
             if (currentlyLiked) {
                 withContext(Dispatchers.IO) { store.unlikeTrack(item.artist, item.title) }
+                com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
                 onBanner("Убрано из «Мне нравится»")
                 return@launch
             }
@@ -231,6 +232,7 @@ internal class DailyMixLibraryCoordinator(
                     cachedAudioFile = cachedFile
                 )
             }
+            com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
             if (outcome.needsDownload) {
                 HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
                 onBanner("♥ Добавлено в «Мне нравится» (аудиотека) и поставлено в загрузку")
@@ -244,6 +246,7 @@ internal class DailyMixLibraryCoordinator(
         scope.launch {
             if (isTrackLiked(track.artist, track.title)) {
                 withContext(Dispatchers.IO) { store.unlikeTrack(track.artist, track.title) }
+                com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
                 onBanner("Убрано из «Мне нравится»")
             } else {
                 val cached = track.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }?.takeIf { it.isFile }
@@ -260,6 +263,7 @@ internal class DailyMixLibraryCoordinator(
                         cachedAudioFile = cached
                     )
                 }
+                com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
                 onBanner(
                     if (outcome.needsDownload) {
                         HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
@@ -287,6 +291,7 @@ internal class DailyMixLibraryCoordinator(
         scope.launch {
             if (isTrackLiked(player.artist, player.title)) {
                 withContext(Dispatchers.IO) { store.unlikeTrack(player.artist, player.title) }
+                com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
                 onBanner("Убрано из «Мне нравится»")
             } else {
                 val cached = findMixCachedFile(player.currentTrackId)
@@ -300,6 +305,7 @@ internal class DailyMixLibraryCoordinator(
                     )
                 }
                 if (outcome.needsDownload) HealWorker.enqueueSingleTrack(app, outcome.savedTrack.id)
+                com.savewave.app.widget.SaveWaveWidgetProvider.refreshAll(app)
                 onBanner("♥ Добавлено в «Мне нравится» (аудиотека)")
             }
         }

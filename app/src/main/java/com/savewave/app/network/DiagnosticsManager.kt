@@ -1,6 +1,7 @@
 package com.savewave.app.network
 
 import com.savewave.app.healer.AudioHealer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,8 +45,8 @@ object DiagnosticsLog {
     fun record(tag: String, message: String) {
         val scrubbed = SECRET_QUERY_RE.replace(message.trim(), "$1=***")
             .take(220)
-        val line = "${fmt.format(Date())} [$tag] $scrubbed"
         synchronized(lock) {
+            val line = "${fmt.format(Date())} [$tag] $scrubbed"
             if (entries.size >= MAX_ENTRIES) entries.removeFirst()
             entries.addLast(line)
             _logs.value = entries.toList().asReversed()
@@ -107,6 +108,8 @@ object NetworkDiagnostics {
                         ServiceProbeResult(name, ok, resp.code, dt, if (ok) "OK (${resp.code})" else "HTTP ${resp.code}")
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 val dt = System.currentTimeMillis() - t0
                 val err = t.javaClass.simpleName + ": " + (t.message?.take(60) ?: "сбой")

@@ -1,10 +1,14 @@
 package com.savewave.app
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -69,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.savewave.app.importer.LinkResolver
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.ReleaseUpdateInfo
 import com.savewave.app.station.StationConnStatus
@@ -87,21 +92,53 @@ import com.savewave.app.ui.SaveWaveViewModel
 import com.savewave.app.ui.VkWebViewImportDialog
 import com.savewave.app.ui.YmWebViewImportDialog
 import com.savewave.app.widget.SaveWaveWidgetProvider
+import com.savewave.app.widget.TuneArkQuickWidgetProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+
+private data class IncomingShareAction(
+    val url: String? = null,
+    val uris: List<Uri> = emptyList(),
+    val autoPlay: Boolean = false,
+    val voiceQuery: String? = null
+)
 
 class MainActivity : ComponentActivity() {
-    private var incomingShareUrl by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var incomingShareAction by androidx.compose.runtime.mutableStateOf<IncomingShareAction?>(null)
+    private var incomingShareSignal by androidx.compose.runtime.mutableIntStateOf(0)
     private var openPlayerSignal by androidx.compose.runtime.mutableIntStateOf(0)
+    private var openImportSignal by androidx.compose.runtime.mutableIntStateOf(0)
     private var openUpdateSignal by androidx.compose.runtime.mutableIntStateOf(0)
+    private var widgetQuickActionSignal by androidx.compose.runtime.mutableIntStateOf(0)
+    private var widgetQuickAction by androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    private fun applyIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        extractIncomingShare(intent)?.let {
+            incomingShareAction = it
+            incomingShareSignal++
+        }
+        intent.getStringExtra(SaveWaveWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
+            widgetQuickAction = it
+            widgetQuickActionSignal++
+            intent.removeExtra(SaveWaveWidgetProvider.EXTRA_WIDGET_ACTION)
+        }
+        if (intent.getBooleanExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER, false)) {
+            openPlayerSignal++
+            intent.removeExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER)
+        }
+        if (intent.getBooleanExtra(AppUpdater.EXTRA_OPEN_UPDATES, false)) {
+            openUpdateSignal++
+            intent.removeExtra(AppUpdater.EXTRA_OPEN_UPDATES)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        incomingShareUrl = extractSharedUrl(intent)
-        if (intent?.getBooleanExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER, false) == true) {
-            openPlayerSignal++
-        }
-        if (intent?.getBooleanExtra(AppUpdater.EXTRA_OPEN_UPDATES, false) == true) {
-            openUpdateSignal++
+        if (savedInstanceState == null) {
+            applyIncomingIntent(intent)
         }
         setContent {
             val vm: SaveWaveViewModel = viewModel()
@@ -123,11 +160,23 @@ class MainActivity : ComponentActivity() {
                     }
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 }
-                val shareUrl = incomingShareUrl
-                LaunchedEffect(shareUrl) {
-                    if (!shareUrl.isNullOrBlank()) {
-                        vm.setSharedUrl(shareUrl)
-                        incomingShareUrl = null
+                val pendingShare = incomingShareAction
+                LaunchedEffect(incomingShareSignal) {
+                    if (pendingShare != null) {
+                        when {
+                            pendingShare.voiceQuery != null -> {
+                                vm.playFromVoiceSearch(pendingShare.voiceQuery)
+                                openPlayerSignal++
+                            }
+                            !pendingShare.url.isNullOrBlank() -> {
+                                vm.setSharedUrl(pendingShare.url)
+                                openImportSignal++
+                            }
+                            pendingShare.uris.isNotEmpty() -> {
+                                vm.importSharedUris(pendingShare.uris, autoPlayFirst = pendingShare.autoPlay)
+                            }
+                        }
+                        incomingShareAction = null
                     }
                 }
                 LiquidGlassBackdrop(
@@ -136,7 +185,15 @@ class MainActivity : ComponentActivity() {
                     customBgBlurDp = db.effectiveCustomBgBlurDp,
                     customBgFogOverlay = db.customBgFogOverlay
                 ) {
-                    SaveWaveRoot(vm, openPlayerSignal = openPlayerSignal, openUpdateSignal = openUpdateSignal)
+                    SaveWaveRoot(
+                        vm = vm,
+                        openPlayerSignal = openPlayerSignal,
+                        openImportSignal = openImportSignal,
+                        openUpdateSignal = openUpdateSignal,
+                        widgetQuickActionSignal = widgetQuickActionSignal,
+                        widgetQuickAction = widgetQuickAction,
+                        onConsumeWidgetQuickAction = { widgetQuickAction = null }
+                    )
                 }
             }
         }
@@ -145,32 +202,71 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractSharedUrl(intent)?.let { incomingShareUrl = it }
-        if (intent.getBooleanExtra(SaveWaveWidgetProvider.EXTRA_OPEN_PLAYER, false)) {
-            openPlayerSignal++
-        }
-        if (intent.getBooleanExtra(AppUpdater.EXTRA_OPEN_UPDATES, false)) {
-            openUpdateSignal++
+        applyIncomingIntent(intent)
+    }
+
+    private fun isSafeExternalFileUri(uri: Uri): Boolean {
+        val rawPath = uri.path ?: return false
+        val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return false
+        val appDataCanonical = runCatching { filesDir.parentFile?.canonicalPath }.getOrNull()
+        val blocked = canonical.startsWith("/data/data/") ||
+            canonical.startsWith("/data/user/") ||
+            (appDataCanonical != null && canonical.startsWith(appDataCanonical))
+        return !blocked
+    }
+
+    private fun extractIncomingShare(intent: Intent?): IncomingShareAction? {
+        if (intent == null) return null
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return null
+                return when {
+                    uri.scheme.equals("https", ignoreCase = true) -> {
+                        if (LinkResolver.isSupportedWebHost(uri.host)) IncomingShareAction(url = uri.toString()) else null
+                    }
+                    uri.scheme.equals("content", ignoreCase = true) -> {
+                        IncomingShareAction(uris = listOf(uri), autoPlay = true)
+                    }
+                    uri.scheme.equals("file", ignoreCase = true) -> {
+                        if (isSafeExternalFileUri(uri)) IncomingShareAction(uris = listOf(uri), autoPlay = true) else null
+                    }
+                    else -> null
+                }
+            }
+            Intent.ACTION_SEND -> {
+                if (intent.type == "text/plain") {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!text.isNullOrBlank()) {
+                        val extracted = Regex("""https://\S+""").find(text)?.value?.trimEnd('.', ',', ';', ')', ']') ?: text.trim()
+                        return IncomingShareAction(url = extracted)
+                    }
+                }
+                val uris = collectStreamUris(intent)
+                return if (uris.isNotEmpty()) IncomingShareAction(uris = uris, autoPlay = false) else null
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = collectStreamUris(intent)
+                return if (uris.isNotEmpty()) IncomingShareAction(uris = uris, autoPlay = false) else null
+            }
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> {
+                val q = intent.getStringExtra(SearchManager.QUERY).orEmpty()
+                return IncomingShareAction(voiceQuery = q)
+            }
+            else -> return null
         }
     }
 
-    private fun extractSharedUrl(intent: Intent?): String? {
-        if (intent == null) return null
-        if (intent.action == Intent.ACTION_VIEW) {
-            val uri = intent.data ?: return null
-            if (!uri.scheme.equals("https", ignoreCase = true)) return null
-            val host = uri.host?.lowercase().orEmpty()
-            val allowed = setOf(
-                "vk.com", "m.vk.com", "music.yandex.ru", "music.yandex.com",
-                "open.spotify.com", "spotify.link", "soundcloud.com", "m.soundcloud.com",
-                "deezer.com", "www.deezer.com", "music.apple.com",
-                "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"
-            )
-            return if (host in allowed) uri.toString() else null
+    private fun collectStreamUris(intent: Intent): List<Uri> {
+        val out = linkedSetOf<Uri>()
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { out += it }
+        IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { out += it }
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { out += it }
+            }
         }
-        if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") return null
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-        return Regex("""https://\S+""").find(text)?.value?.trimEnd('.', ',', ';', ')', ']') ?: text.trim()
+        return out.toList()
     }
 }
 
@@ -178,7 +274,11 @@ class MainActivity : ComponentActivity() {
 private fun SaveWaveRoot(
     vm: SaveWaveViewModel = viewModel(),
     openPlayerSignal: Int = 0,
-    openUpdateSignal: Int = 0
+    openImportSignal: Int = 0,
+    openUpdateSignal: Int = 0,
+    widgetQuickActionSignal: Int = 0,
+    widgetQuickAction: String? = null,
+    onConsumeWidgetQuickAction: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -191,6 +291,7 @@ private fun SaveWaveRoot(
     }
 
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var pendingShazamTrigger by rememberSaveable { mutableStateOf(false) }
     var showVkWebView by rememberSaveable { mutableStateOf(false) }
     var showYmWebView by rememberSaveable { mutableStateOf(false) }
     val banner by vm.bannerMessage.collectAsState()
@@ -199,6 +300,7 @@ private fun SaveWaveRoot(
     val showCarMode by vm.showCarMode.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val dismissedUpdate by vm.dismissedUpdateVersion.collectAsState()
+    val pendingUndoTracks by vm.pendingUndoTracks.collectAsState()
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(openUpdateSignal) {
@@ -209,11 +311,69 @@ private fun SaveWaveRoot(
         if (openPlayerSignal > 0) tabIndex = 3
     }
 
+    LaunchedEffect(openImportSignal) {
+        if (openImportSignal > 0) tabIndex = 1
+    }
+
+    LaunchedEffect(widgetQuickActionSignal) {
+        val act = widgetQuickAction ?: return@LaunchedEffect
+        when (act) {
+            TuneArkQuickWidgetProvider.ACTION_RESUME -> {
+                tabIndex = 3
+                if (!vm.playerState.value.isPlaying) vm.togglePlayPause()
+            }
+            TuneArkQuickWidgetProvider.ACTION_DAILY_MIX -> {
+                tabIndex = 2
+                vm.setLibraryGrouping(com.savewave.app.model.LibraryGrouping.PLAYLISTS)
+                vm.ensureDailyMix(force = false)
+                withTimeoutOrNull(15_000L) {
+                    vm.isGeneratingMix.first { !it }
+                }
+                if (vm.dbState.value.dailyMix.items.isNotEmpty()) {
+                    vm.playAllDailyMix()
+                }
+            }
+            TuneArkQuickWidgetProvider.ACTION_SHAZAM -> {
+                tabIndex = 0
+                pendingShazamTrigger = true
+            }
+            TuneArkQuickWidgetProvider.ACTION_LIKED -> {
+                tabIndex = 2
+                val st = vm.dbState.value
+                val likedId = st.likedPlaylistId ?: com.savewave.app.mix.DailyMixEngine.LIKED_PLAYLIST_ID
+                vm.selectPlaylist(likedId)
+                val likedTracks = st.tracks.filter { t ->
+                    t.isPlayableOffline && (
+                        t.playlistId == likedId ||
+                            com.savewave.app.mix.DailyMixEngine.trackKey(t.artist, t.title) in st.likedTrackKeys
+                        )
+                }
+                if (likedTracks.isNotEmpty()) vm.playTracks(likedTracks)
+            }
+        }
+        onConsumeWidgetQuickAction()
+    }
+
     LaunchedEffect(banner) {
         val msg = banner
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             vm.clearBanner()
+        }
+    }
+
+    LaunchedEffect(pendingUndoTracks) {
+        if (pendingUndoTracks.isNotEmpty()) {
+            val res = snackbarHostState.showSnackbar(
+                message = "Удалено треков: ${pendingUndoTracks.size}",
+                actionLabel = "Отменить",
+                duration = androidx.compose.material3.SnackbarDuration.Short
+            )
+            if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                vm.undoLastDelete()
+            } else {
+                vm.dismissUndoDelete()
+            }
         }
     }
 
@@ -364,7 +524,11 @@ private fun SaveWaveRoot(
                 }
                 Box(modifier = Modifier.weight(1f)) {
                     when (tabIndex.coerceIn(0, 4)) {
-                        0 -> CrossSearchTab(vm)
+                        0 -> CrossSearchTab(
+                            vm,
+                            pendingShazamTrigger = pendingShazamTrigger,
+                            onConsumeShazamTrigger = { pendingShazamTrigger = false }
+                        )
                         1 -> ImportTab(
                             vm,
                             onOpenVkWebView = { showVkWebView = true },

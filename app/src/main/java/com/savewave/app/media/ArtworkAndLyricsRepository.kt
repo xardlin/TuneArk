@@ -44,6 +44,16 @@ data class CachedLyrics(
     val source: String = "lrclib"
 )
 
+data class LyricsSearchOption(
+    val id: String,
+    val trackName: String,
+    val artistName: String,
+    val albumName: String?,
+    val durationSec: Long,
+    val plainLyrics: String?,
+    val syncedLyrics: String?
+)
+
 class ArtworkAndLyricsRepository(
     context: Context,
     private val baseClient: OkHttpClient
@@ -265,6 +275,50 @@ class ArtworkAndLyricsRepository(
             }
         }
         fetched
+    }
+
+    suspend fun searchLyricsOptions(query: String): List<LyricsSearchOption> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        try {
+            val searchUrl = "https://lrclib.net/api/search".toHttpUrlOrNull()!!.newBuilder()
+                .addQueryParameter("q", clean)
+                .build()
+            val rawArr = executeJsonGet(searchUrl.toString()) ?: return@withContext emptyList()
+            val arr = runCatching { json.parseToJsonElement(rawArr).jsonArray }.getOrNull() ?: return@withContext emptyList()
+            arr.take(8).mapNotNull { el ->
+                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val plain = obj["plainLyrics"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it != "null" }
+                val synced = obj["syncedLyrics"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it != "null" }
+                if (plain == null && synced == null) return@mapNotNull null
+                val id = obj["id"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { sha256("${plain.orEmpty()}|${synced.orEmpty()}") }
+                val trackName = obj["trackName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Без названия" }
+                val artistName = obj["artistName"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Неизвестный" }
+                val albumName = obj["albumName"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                val dur = obj["duration"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toLong()?.coerceAtLeast(0L) ?: 0L
+                LyricsSearchOption(id, trackName, artistName, albumName, dur, plain, synced)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun saveManualLyrics(artist: String, title: String, option: LyricsSearchOption): CachedLyrics = withContext(Dispatchers.IO) {
+        val cleanArtist = TrackMatcher.normalize(artist)
+        val cleanTitle = TrackMatcher.normalize(title)
+        val key = sha256("$cleanArtist|$cleanTitle")
+        val cached = CachedLyrics(
+            plainLyrics = option.plainLyrics,
+            syncedLyrics = option.syncedLyrics,
+            source = "lrclib:${option.id}"
+        )
+        runCatching {
+            val cacheFile = File(lyricsDir, "$key.json")
+            AtomicFiles.writeTextAtomic(cacheFile, json.encodeToString(cached))
+        }
+        cached
     }
 
     private fun fetchFromLrcLib(artist: String, title: String, durationSec: Long, fallbackQuery: String): CachedLyrics? {

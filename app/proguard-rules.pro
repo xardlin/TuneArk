@@ -18,3 +18,10 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+-keep class org.jaudiotagger.tag.id3.framebody.** { *; }
+-keep class org.jcodec.containers.mp4.boxes.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
+-dontwarn javax.swing.**
+-dontwarn sun.security.**

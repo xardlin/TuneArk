@@ -28,9 +28,10 @@ sealed class HttpRangeSpec {
 }
 
 class StationLocalHttpServer(
-    private val audioDir: File,
+    private val allowedDirs: List<File>,
     private val appContext: Context? = null
 ) {
+    constructor(audioDir: File, appContext: Context? = null) : this(listOf(audioDir), appContext)
 
     private sealed class MediaSource {
         data class LocalFile(val file: File) : MediaSource()
@@ -95,10 +96,15 @@ class StationLocalHttpServer(
         return ss.localPort
     }
 
+    private fun isInsideAllowedDir(canonicalFile: File): Boolean =
+        allowedDirs.any { dir ->
+            val root = dir.canonicalFile
+            canonicalFile.path.startsWith(root.path + File.separator)
+        }
+
     fun registerTrack(trackKey: String, file: File): Boolean {
-        val canonicalRoot = audioDir.canonicalFile
         val canonicalFile = runCatching { file.canonicalFile }.getOrNull() ?: return false
-        if (!canonicalFile.isFile || !canonicalFile.path.startsWith(canonicalRoot.path + File.separator)) {
+        if (!canonicalFile.isFile || !isInsideAllowedDir(canonicalFile)) {
             return false
         }
         activeTokenSources[trackKey] = MediaSource.LocalFile(canonicalFile)
@@ -190,8 +196,7 @@ class StationLocalHttpServer(
                         writeSimpleError(out, 404, "Not Found")
                         return
                     }
-                    val canonicalRoot = audioDir.canonicalFile
-                    if (!file.canonicalPath.startsWith(canonicalRoot.path + File.separator)) {
+                    if (!isInsideAllowedDir(file.canonicalFile)) {
                         writeSimpleError(out, 403, "Forbidden")
                         return
                     }

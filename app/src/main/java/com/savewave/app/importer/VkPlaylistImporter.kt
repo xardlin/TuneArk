@@ -5,7 +5,6 @@ import com.savewave.app.healer.CrossSearchResult
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -78,7 +77,8 @@ class VkPlaylistImporter(private val client: OkHttpClient) {
         query: String,
         accessToken: String,
         clientId: String,
-        cookieHeader: String
+        cookieHeader: String,
+        probeQuality: Boolean = true
     ): List<CrossSearchResult> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isBlank()) return@withContext emptyList()
@@ -128,7 +128,9 @@ class VkPlaylistImporter(private val client: OkHttpClient) {
                     )
                 }
             }.getOrDefault(emptyList())
-            if (apiItems.isNotEmpty()) return@withContext enrichVkQuality(apiItems)
+            if (apiItems.isNotEmpty()) {
+                return@withContext if (probeQuality) enrichVkQuality(apiItems) else apiItems
+            }
         }
 
         if (cookieHeader.isNotBlank()) {
@@ -154,7 +156,9 @@ class VkPlaylistImporter(private val client: OkHttpClient) {
                     )
                 }
             }.getOrDefault(emptyList())
-            if (htmlItems.isNotEmpty()) return@withContext enrichVkQuality(htmlItems)
+            if (htmlItems.isNotEmpty()) {
+                return@withContext if (probeQuality) enrichVkQuality(htmlItems) else htmlItems
+            }
         }
         emptyList()
     }
