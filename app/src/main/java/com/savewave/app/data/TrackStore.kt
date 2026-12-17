@@ -2,6 +2,8 @@ package com.savewave.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.savewave.app.healer.TrackMatcher
@@ -45,7 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
+import java.security.MessageDigest
 
 class TrackStore(private val context: Context) {
 
@@ -58,19 +60,27 @@ class TrackStore(private val context: Context) {
 
     private val stateFile = File(context.filesDir, "savewave_state.json")
     private val backupFile = File(context.filesDir, "savewave_state.json.bak")
+    private val playbackFile = File(context.filesDir, "playback_state.json")
     val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
     val mixCacheDir: File = File(context.cacheDir, "mix_cache").apply { mkdirs() }
 
     private val lock = Any()
+    private val playbackWriteLock = Any()
     @Volatile
     private var dirty = false
+    @Volatile
+    private var playbackDirty = false
+    @Volatile
+    private var primaryVerifiedOnDisk = false
     private val _state = MutableStateFlow(loadInitial())
     val state: StateFlow<AppDatabaseState> = _state.asStateFlow()
 
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flushTrigger = Channel<Unit>(Channel.CONFLATED)
+    private val playbackFlushTrigger = Channel<Unit>(Channel.CONFLATED)
 
     init {
+        if (dirty) flushTrigger.trySend(Unit)
         flushScope.launch {
             for (signal in flushTrigger) {
                 delay(1200L)
@@ -82,6 +92,21 @@ class TrackStore(private val context: Context) {
                     if (dirty) {
                         delay(2000L)
                         flushTrigger.trySend(Unit)
+                    }
+                }
+            }
+        }
+        flushScope.launch {
+            for (signal in playbackFlushTrigger) {
+                delay(350L)
+                try {
+                    flushPlaybackNow()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    if (playbackDirty) {
+                        delay(1500L)
+                        playbackFlushTrigger.trySend(Unit)
                     }
                 }
             }
@@ -102,22 +127,32 @@ class TrackStore(private val context: Context) {
     }
 
     private fun loadInitial(): AppDatabaseState {
+        val loadedPlayback = if (playbackFile.isFile) {
+            runCatching { json.decodeFromString<PlaybackSnapshot>(playbackFile.readText(Charsets.UTF_8)) }.getOrNull()
+        } else null
         for (candidate in listOf(stateFile, backupFile)) {
             if (!candidate.isFile) continue
             try {
                 val decoded = json.decodeFromString<AppDatabaseState>(candidate.readText(Charsets.UTF_8))
                 val sanitized = sanitizeMissingFiles(decoded)
-                return sanitized
+                if (candidate == stateFile) {
+                    primaryVerifiedOnDisk = true
+                } else if (candidate == backupFile) {
+                    val promoted = runCatching { AtomicFiles.copyAtomic(backupFile, stateFile, sync = true) }.getOrDefault(false)
+                    primaryVerifiedOnDisk = promoted
+                    if (!promoted) dirty = true
+                }
+                return if (loadedPlayback != null) sanitized.copy(playback = loadedPlayback) else sanitized
             } catch (_: Exception) {
             }
         }
-        return AppDatabaseState()
+        return if (loadedPlayback != null) AppDatabaseState(playback = loadedPlayback) else AppDatabaseState()
     }
 
     private fun sanitizeMissingFiles(raw: AppDatabaseState): AppDatabaseState {
         val fixedTracks = raw.tracks.map { t ->
             val path = t.localPath
-            if (t.status == TrackStatus.READY_OFFLINE && (path.isNullOrBlank() || !File(path).isFile)) {
+            if (t.status == TrackStatus.READY_OFFLINE && !isLocalMediaPresentFast(path)) {
                 t.copy(
                     localPath = null,
                     status = if (t.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL
@@ -144,31 +179,40 @@ class TrackStore(private val context: Context) {
 
     private fun persistLocked(next: AppDatabaseState, withBackup: Boolean = true) {
         val encoded = json.encodeToString(next)
-        val tmp = File(context.filesDir, "savewave_state.tmp")
-        FileOutputStream(tmp).use { fos ->
-            fos.write(encoded.toByteArray(Charsets.UTF_8))
-            fos.fd.sync()
+        if (withBackup && primaryVerifiedOnDisk && stateFile.isFile) {
+            runCatching { AtomicFiles.copyAtomic(stateFile, backupFile, sync = false) }
         }
-        if (!tmp.renameTo(stateFile)) {
-            stateFile.writeText(encoded, Charsets.UTF_8)
-            tmp.delete()
-        }
-        if (withBackup && stateFile.isFile) {
-            runCatching { stateFile.copyTo(backupFile, overwrite = true) }
-        }
+        AtomicFiles.writeTextAtomic(stateFile, encoded, sync = true)
+        primaryVerifiedOnDisk = true
         dirty = false
         _state.value = next
     }
 
-    fun flushNow(withBackup: Boolean = true) {
-        synchronized(lock) {
-            if (!dirty && !withBackup) return
-            if (dirty) {
-                persistLocked(_state.value, withBackup = withBackup)
-            } else if (withBackup && stateFile.isFile) {
-                runCatching { stateFile.copyTo(backupFile, overwrite = true) }
+    fun flushPlaybackNow() {
+        synchronized(playbackWriteLock) {
+            val snap = synchronized(lock) {
+                if (!playbackDirty) return
+                playbackDirty = false
+                _state.value.playback
+            }
+            try {
+                AtomicFiles.writeTextAtomic(playbackFile, json.encodeToString(snap), sync = false)
+            } catch (t: Throwable) {
+                synchronized(lock) { playbackDirty = true }
+                throw t
             }
         }
+    }
+
+    fun flushNow(withBackup: Boolean = true) {
+        synchronized(lock) {
+            if (dirty) {
+                persistLocked(_state.value, withBackup = withBackup)
+            } else if (withBackup && primaryVerifiedOnDisk && stateFile.isFile) {
+                runCatching { AtomicFiles.copyAtomic(stateFile, backupFile, sync = false) }
+            }
+        }
+        runCatching { flushPlaybackNow() }
     }
 
     fun upsertPlaylistAndTracks(playlist: PlaylistEntry, incomingTracks: List<TrackItem>) {
@@ -183,7 +227,7 @@ class TrackStore(private val context: Context) {
                         originalAvailable = inc.originalAvailable,
                         directStreamUrl = inc.directStreamUrl ?: prev.directStreamUrl
                     )
-                } else if (prev != null && prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true) {
+                } else if (prev != null && prev.isPlayableOffline && isLocalMediaPresentFast(prev.localPath)) {
                     prev.copy(
                         artist = inc.artist,
                         title = inc.title,
@@ -254,7 +298,7 @@ class TrackStore(private val context: Context) {
                 ymTrackId = prev.ymTrackId ?: inc.ymTrackId
             )
         }
-        val hasLocal = prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true
+        val hasLocal = prev.isPlayableOffline && isLocalMediaPresentFast(prev.localPath)
         return if (hasLocal) {
             prev.copy(
                 albumName = prev.albumName ?: inc.albumName,
@@ -298,14 +342,20 @@ class TrackStore(private val context: Context) {
         }
     }
 
-    fun consumeHealQueue(limit: Int): List<String> {
-        return synchronized(lock) {
+    fun peekHealQueue(limit: Int): List<String> = synchronized(lock) {
+        _state.value.healQueueIds.take(limit)
+    }
+
+    fun removeFromHealQueue(ids: Collection<String>) {
+        val dropSet = ids.toSet()
+        if (dropSet.isEmpty()) return
+        synchronized(lock) {
             val cur = _state.value
-            if (cur.healQueueIds.isEmpty()) return@synchronized emptyList()
-            val batch = cur.healQueueIds.take(limit)
-            val rest = cur.healQueueIds.drop(limit)
-            persistLocked(cur.copy(healQueueIds = rest), withBackup = false)
-            batch
+            if (cur.healQueueIds.none { it in dropSet }) return
+            val rest = cur.healQueueIds.filterNot { it in dropSet }
+            _state.value = cur.copy(healQueueIds = rest)
+            dirty = true
+            flushTrigger.trySend(Unit)
         }
     }
 
@@ -339,7 +389,7 @@ class TrackStore(private val context: Context) {
             val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
             doomedTracks.mapNotNull { it.localPath }.filter { it !in remainingPaths } to doomedIds
         }
-        pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
+        pathsToDelete.forEach { path -> deleteAppOwnedAudioFile(path) }
         if (playlistId == null) {
             runCatching {
                 audioDir.listFiles()?.forEach { f -> if (f.isFile) f.delete() }
@@ -362,7 +412,7 @@ class TrackStore(private val context: Context) {
             val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
             doomedTracks.mapNotNull { it.localPath }.filter { it !in remainingPaths } to doomedIds
         }
-        pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
+        pathsToDelete.forEach { path -> deleteAppOwnedAudioFile(path) }
         return removedIds
     }
 
@@ -394,18 +444,31 @@ class TrackStore(private val context: Context) {
             val keptPaths = nextTracks.mapNotNull { it.localPath }.toSet()
             targets.mapNotNull { it.localPath }.filter { it !in keptPaths } to resetSet
         }
-        pathsToDelete.forEach { path -> runCatching { File(path).delete() } }
+        pathsToDelete.forEach { path -> deleteAppOwnedAudioFile(path) }
         return resetIds
     }
 
     fun reconcileMissingLocalFiles(): Int {
+        val snapshotTracks = _state.value.tracks
+        val snapshotPathsById = snapshotTracks.associate { it.id to it.localPath }
+        val hasContentUris = snapshotTracks.any { it.status == TrackStatus.READY_OFFLINE && it.localPath?.startsWith("content://") == true }
+        val existingMediaIds: Set<Long>? = if (hasContentUris) queryExistingMediaStoreIds() else null
         return synchronized(lock) {
             val cur = _state.value
             var changed = 0
             val fixed = cur.tracks.map { t ->
                 val path = t.localPath
                 var next = t
-                if (next.status == TrackStatus.READY_OFFLINE && (path.isNullOrBlank() || !File(path).isFile)) {
+                val isPresent = when {
+                    path.isNullOrBlank() -> false
+                    path.startsWith("content://") -> {
+                        val id = path.substringAfterLast('/').toLongOrNull()
+                        val unchangedSinceSnapshot = snapshotPathsById[t.id] == path
+                        if (id != null && existingMediaIds != null && unchangedSinceSnapshot) id in existingMediaIds else true
+                    }
+                    else -> File(path).isFile
+                }
+                if (next.status == TrackStatus.READY_OFFLINE && !isPresent) {
                     changed++
                     next = next.copy(
                         localPath = null,
@@ -501,7 +564,7 @@ class TrackStore(private val context: Context) {
                 cur.playlists + playlist
             }
             val prev = cur.tracks.firstOrNull { it.id == incoming.id }
-            val merged = if (prev != null && prev.isPlayableOffline && prev.localPath?.let { File(it).isFile } == true) {
+            val merged = if (prev != null && prev.isPlayableOffline && isLocalMediaPresentFast(prev.localPath)) {
                 prev.copy(
                     coverUrl = incoming.coverUrl ?: prev.coverUrl,
                     albumName = incoming.albumName ?: prev.albumName,
@@ -638,22 +701,25 @@ class TrackStore(private val context: Context) {
         val now = System.currentTimeMillis()
         val cutoff = now - 30L * 86_400_000L
 
-        val destFilePreCopied: Pair<String, File>? = if (cachedAudioFile != null && cachedAudioFile.isFile && cachedAudioFile.length() >= 4096L) {
+        val keyHash = sha16(key)
+        val alreadyOffline = synchronized(lock) {
+            val cur = _state.value
+            val existing = cur.tracks.firstOrNull { trackMatchKey(it) == key && key.isNotBlank() }
+            existing != null && existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
+        }
+
+        val destFilePreCopied: Pair<String, File>? = if (!alreadyOffline && cachedAudioFile != null && cachedAudioFile.isFile && cachedAudioFile.length() >= 4096L) {
             val ext = cachedAudioFile.extension.lowercase().ifBlank { "m4a" }
-            val safeId = "fav_" + key.hashCode().toUInt().toString(16)
+            val safeId = "fav_$keyHash"
             val targetFile = File(audioDir, "$safeId.$ext")
             if (targetFile.isFile && targetFile.length() >= 4096L) {
                 ext to targetFile
             } else {
-                val partFile = File(audioDir, "$safeId.$ext.part.${Thread.currentThread().id}")
+                val partFile = File.createTempFile("${safeId}_", ".$ext.part", audioDir)
                 val ok = runCatching {
                     cachedAudioFile.copyTo(partFile, overwrite = true)
                     if (partFile.isFile && partFile.length() >= 4096L) {
-                        java.nio.file.Files.move(
-                            partFile.toPath(),
-                            targetFile.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                        )
+                        AtomicFiles.moveReplacing(partFile, targetFile)
                         true
                     } else false
                 }.getOrDefault(false)
@@ -662,7 +728,8 @@ class TrackStore(private val context: Context) {
             }
         } else null
 
-        return synchronized(lock) {
+        var orphanToDelete: File? = null
+        val outcome = synchronized(lock) {
             val cur = _state.value
             val targetPid = cur.likedPlaylistId ?: DailyMixEngine.LIKED_PLAYLIST_ID
             val playlists = if (cur.playlists.any { it.id == targetPid }) {
@@ -678,7 +745,8 @@ class TrackStore(private val context: Context) {
             val nextLikedKeys = if (key.isNotBlank()) cur.likedTrackKeys + key else cur.likedTrackKeys
 
             val (nextTracks, resultTrack, addedNew) = if (existing != null) {
-                val upgraded = if (!existing.isPlayableOffline && destFilePreCopied != null) {
+                val existingReady = existing.isPlayableOffline && isLocalMediaPresentFast(existing.localPath)
+                val upgraded = if (!existingReady && destFilePreCopied != null) {
                     existing.copy(
                         status = TrackStatus.READY_OFFLINE,
                         localPath = destFilePreCopied.second.absolutePath,
@@ -686,11 +754,17 @@ class TrackStore(private val context: Context) {
                         healedSource = "Плейлист дня",
                         lastError = null
                     )
-                } else existing
+                } else {
+                    if (destFilePreCopied != null && cur.tracks.none { it.localPath == destFilePreCopied.second.absolutePath }) {
+                        orphanToDelete = destFilePreCopied.second
+                    }
+                    existing
+                }
                 val mapped = if (upgraded != existing) cur.tracks.map { if (it.id == existing.id) upgraded else it } else cur.tracks
                 Triple(mapped, upgraded, false)
             } else {
-                val tid = "fav_${System.currentTimeMillis().toString(36)}_${key.hashCode().toUInt().toString(16)}"
+                val baseTid = "fav_$keyHash"
+                val tid = if (cur.tracks.none { it.id == baseTid }) baseTid else "${baseTid}_${now.toString(36)}"
                 val created = TrackItem(
                     id = tid,
                     playlistId = targetPid,
@@ -729,6 +803,8 @@ class TrackStore(private val context: Context) {
                 addedNewEntry = addedNew
             )
         }
+        orphanToDelete?.let { deleteAppOwnedAudioFile(it.absolutePath) }
+        return outcome
     }
 
     fun unlikeTrack(artist: String, title: String) {
@@ -943,7 +1019,7 @@ class TrackStore(private val context: Context) {
             val keptPaths = kept.mapNotNull { it.localPath }.toSet()
             doomed.mapNotNull { it.localPath }.filter { it !in keptPaths } to DedupeResult(doomed.size, groupsMerged)
         }
-        pathsToDelete.forEach { p -> runCatching { File(p).delete() } }
+        pathsToDelete.forEach { p -> deleteAppOwnedAudioFile(p) }
         return result
     }
 
@@ -964,6 +1040,10 @@ class TrackStore(private val context: Context) {
                     return@mapNotNull null
                 }
                 if (scannedMatch != null) {
+                    val oldPath = t.localPath
+                    if (!oldPath.isNullOrBlank() && oldPath != scannedMatch.localPath && isAppOwnedAudioFile(oldPath)) {
+                        doomedLocalPaths += oldPath
+                    }
                     return@mapNotNull if (t.userEdited) {
                         t.copy(folderName = scannedMatch.folderName ?: t.folderName)
                     } else {
@@ -1017,12 +1097,9 @@ class TrackStore(private val context: Context) {
             val keptPaths = finalTracks.mapNotNull { it.localPath }.toSet()
             doomedLocalPaths.filter { it !in keptPaths } to SyncResult(added = newLocalOnly.size, kept = relinked)
         }
-        pathsToDelete.forEach { p -> runCatching { File(p).delete() } }
+        pathsToDelete.forEach { p -> deleteAppOwnedAudioFile(p) }
         return result
     }
-
-    fun adoptLocalTracks(localPlaylist: PlaylistEntry, scannedTracks: List<TrackItem>): SyncResult =
-        adoptLocalScan(LocalScanResult(listOf(localPlaylist), scannedTracks), replaceStaleLocal = false)
 
     fun exportBackupJson(): String {
         val cur = _state.value
@@ -1079,7 +1156,7 @@ class TrackStore(private val context: Context) {
                     null
                 } else {
                     added++
-                    val matchedFile = findMatchingAudioFile(existingAudioFiles, b.id)
+                    val matchedFile = findMatchingAudioFile(existingAudioFiles, b.id, b.artist, b.title)
                     TrackItem(
                         id = b.id,
                         playlistId = b.playlistId,
@@ -1125,12 +1202,22 @@ class TrackStore(private val context: Context) {
         }
     }
 
-    private fun findMatchingAudioFile(files: List<File>, trackId: String): File? {
+    private fun findMatchingAudioFile(files: List<File>, trackId: String, artist: String = "", title: String = ""): File? {
         val cleanPrefix = trackId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").trim('_').take(48)
-        if (cleanPrefix.isBlank()) return null
+        val healerStem = com.savewave.app.healer.AudioHealer.safeTrackFileId(trackId)
+        val key = DailyMixEngine.trackKey(artist, title)
+        val favStem = if (key.isNotBlank()) "fav_${sha16(key)}" else ""
         return files.firstOrNull { f ->
-            f.nameWithoutExtension.startsWith("${cleanPrefix}_") || f.nameWithoutExtension == cleanPrefix
+            val stem = f.nameWithoutExtension
+            stem == healerStem ||
+                (cleanPrefix.isNotBlank() && stem == cleanPrefix) ||
+                (favStem.isNotBlank() && stem == favStem)
         }
+    }
+
+    private fun sha16(raw: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.take(8).joinToString("") { "%02x".format(it) }
     }
 
     private fun trackMatchKey(t: TrackItem): String {
@@ -1139,9 +1226,43 @@ class TrackStore(private val context: Context) {
         return "${TrackMatcher.normalize(t.artist)}|$title"
     }
 
+    private fun isLocalMediaPresentFast(path: String?): Boolean =
+        !path.isNullOrBlank() && (path.startsWith("content://") || File(path).isFile)
+
+    private fun isAppOwnedAudioFile(path: String): Boolean {
+        if (path.startsWith("content://")) return false
+        return runCatching {
+            val cp = File(path).canonicalPath
+            cp.startsWith(audioDir.canonicalPath + File.separator) ||
+                cp.startsWith(mixCacheDir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+    }
+
+    private fun deleteAppOwnedAudioFile(path: String?) {
+        if (path.isNullOrBlank() || !isAppOwnedAudioFile(path)) return
+        runCatching { File(path).delete() }
+    }
+
+    private fun queryExistingMediaStoreIds(): Set<Long>? = runCatching {
+        val cursor = context.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Audio.Media._ID),
+            null,
+            null,
+            null
+        ) ?: return@runCatching null
+        cursor.use { c ->
+            val col = c.getColumnIndex(MediaStore.Audio.Media._ID)
+            if (col < 0) return@runCatching null
+            val ids = HashSet<Long>()
+            while (c.moveToNext()) ids += c.getLong(col)
+            ids
+        }
+    }.getOrNull()
+
     private fun scoreTrackPriority(t: TrackItem): Int {
         var score = 0
-        if (t.isPlayableOffline && t.localPath?.let { File(it).isFile } == true) score += 1000
+        if (t.isPlayableOffline && isLocalMediaPresentFast(t.localPath)) score += 1000
         if (t.originalAvailable) score += 200
         if (!t.healedUrl.isNullOrBlank()) score += 100
         if (t.userEdited) score += 50
@@ -1152,7 +1273,11 @@ class TrackStore(private val context: Context) {
     fun updatePlayback(transform: (PlaybackSnapshot) -> PlaybackSnapshot) {
         synchronized(lock) {
             val cur = _state.value
-            persistLocked(cur.copy(playback = transform(cur.playback)))
+            val nextPlayback = transform(cur.playback)
+            if (nextPlayback == cur.playback) return
+            _state.value = cur.copy(playback = nextPlayback)
+            playbackDirty = true
+            playbackFlushTrigger.trySend(Unit)
         }
     }
 

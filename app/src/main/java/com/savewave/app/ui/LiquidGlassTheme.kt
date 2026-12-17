@@ -188,10 +188,10 @@ object LiquidGlassPalettes {
         glowAlphaScale = 0.28f,
         cardFill = listOf(Color.White.copy(alpha = 0.86f), Color(0xFFF8FAFC).copy(alpha = 0.78f), Color.White.copy(alpha = 0.84f)),
         cardHighlightFill = listOf(Color(0xFFDBEAFE).copy(alpha = 0.90f), Color.White.copy(alpha = 0.88f), Color(0xFFEDE9FE).copy(alpha = 0.85f)),
-        cardBorder = listOf(Color(0xFF1E293B).copy(alpha = 0.16f), Color(0xFF2563EB).copy(alpha = 0.18f), Color(0xFF1E293B).copy(alpha = 0.10f)),
-        cardHighlightBorder = listOf(Color(0xFF1D4ED8).copy(alpha = 0.36f), Color(0xFF7C3AED).copy(alpha = 0.24f), Color(0xFF1E293B).copy(alpha = 0.16f)),
+        cardBorder = listOf(Color(0xFF1E293B).copy(alpha = 0.09f), Color(0xFF2563EB).copy(alpha = 0.10f), Color(0xFF1E293B).copy(alpha = 0.05f)),
+        cardHighlightBorder = listOf(Color(0xFF1D4ED8).copy(alpha = 0.30f), Color(0xFF7C3AED).copy(alpha = 0.20f), Color(0xFF1E293B).copy(alpha = 0.12f)),
         navFill = listOf(Color.White.copy(alpha = 0.92f), Color(0xFFF1F5F9).copy(alpha = 0.94f)),
-        navBorder = listOf(Color(0xFF1E293B).copy(alpha = 0.18f), Color(0xFF2563EB).copy(alpha = 0.24f), Color(0xFF1E293B).copy(alpha = 0.12f)),
+        navBorder = listOf(Color(0xFF1E293B).copy(alpha = 0.11f), Color(0xFF2563EB).copy(alpha = 0.14f), Color(0xFF1E293B).copy(alpha = 0.07f)),
         pillFill = listOf(Color.White.copy(alpha = 0.80f), Color(0xFFE2E8F0).copy(alpha = 0.68f)),
         pillSelectedFill = listOf(Color(0xFF2563EB).copy(alpha = 0.20f), Color(0xFF7C3AED).copy(alpha = 0.18f)),
         accent = Color(0xFF1D4ED8),
@@ -332,7 +332,7 @@ object LiquidGlassPalettes {
         val cardBorder = if (isLight) {
             listOf(Color(0xFF1E293B).copy(alpha = 0.18f), primary.copy(alpha = 0.24f), Color(0xFF1E293B).copy(alpha = 0.10f))
         } else {
-            listOf(Color.White.copy(alpha = 0.42f), primary.copy(alpha = 0.26f), Color.White.copy(alpha = 0.14f))
+            listOf(Color.White.copy(alpha = 0.18f), primary.copy(alpha = 0.12f), Color.White.copy(alpha = 0.05f))
         }
         val baseGlowScale = when (cfg.base) {
             CustomThemeBase.AMOLED -> 0.55f
@@ -406,10 +406,10 @@ object LiquidGlassPalettes {
         glowAlphaScale = alphaScale,
         cardFill = listOf(Color.White.copy(alpha = 0.15f), surfaceHigh.copy(alpha = 0.52f), surface.copy(alpha = 0.36f)),
         cardHighlightFill = listOf(primary.copy(alpha = 0.22f), surfaceHigh.copy(alpha = 0.54f), glow1.copy(alpha = 0.18f)),
-        cardBorder = listOf(Color.White.copy(alpha = 0.42f), primary.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f)),
-        cardHighlightBorder = listOf(Color.White.copy(alpha = 0.56f), primary.copy(alpha = 0.46f), secondary.copy(alpha = 0.26f)),
+        cardBorder = listOf(Color.White.copy(alpha = 0.18f), primary.copy(alpha = 0.10f), Color.White.copy(alpha = 0.05f)),
+        cardHighlightBorder = listOf(Color.White.copy(alpha = 0.40f), primary.copy(alpha = 0.36f), secondary.copy(alpha = 0.20f)),
         navFill = listOf(surfaceHigh.copy(alpha = 0.62f), surface.copy(alpha = 0.68f)),
-        navBorder = listOf(Color.White.copy(alpha = 0.42f), primary.copy(alpha = 0.28f), Color.White.copy(alpha = 0.14f)),
+        navBorder = listOf(Color.White.copy(alpha = 0.22f), primary.copy(alpha = 0.14f), Color.White.copy(alpha = 0.07f)),
         pillFill = listOf(Color.White.copy(alpha = 0.11f), surfaceHigh.copy(alpha = 0.48f)),
         pillSelectedFill = listOf(primary.copy(alpha = 0.28f), glow1.copy(alpha = 0.30f)),
         accent = primary,
@@ -510,7 +510,7 @@ fun GlassCard(
     val base = modifier
         .clip(shape)
         .background(fill)
-        .border(width = 1.dp, brush = border, shape = shape)
+        .border(width = if (highlight) 0.85.dp else 0.6.dp, brush = border, shape = shape)
     val clickableMod = if (onClick != null) base.clickable(onClick = onClick) else base
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(

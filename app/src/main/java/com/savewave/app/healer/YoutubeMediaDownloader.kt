@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.savewave.app.network.SafeHttpTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -248,26 +249,17 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         ctx: CoroutineContext,
         onBytes: (Long, Long) -> Unit
     ) {
-        val usesProxy = runCatching { client.proxySelector.select(URI.create(url)) }
-            .getOrNull().orEmpty().any { it.type() != Proxy.Type.DIRECT }
-        val dlClient = client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .apply {
-                if (!usesProxy) {
-                    proxy(Proxy.NO_PROXY)
-                    dns(AudioHealer.publicOnlyDns)
-                }
-            }
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(180, TimeUnit.SECONDS)
-            .build()
-
         var cur = url
         for (hop in 0..5) {
             ctx.ensureActive()
             require(AudioHealer.isSafePublicHttpsUrl(cur, vkHostsOnly = false)) { "Заблокирован небезопасный URL" }
+            val dlClient = SafeHttpTransfer.buildClientForUrl(
+                baseClient = client,
+                url = cur,
+                connectTimeoutSec = 12L,
+                readTimeoutSec = 25L,
+                callTimeoutSec = 180L
+            )
             val req = Request.Builder()
                 .url(cur)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")

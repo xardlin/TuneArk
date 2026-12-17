@@ -1,5 +1,6 @@
 package com.savewave.app
 
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
@@ -31,6 +32,7 @@ import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.DiagnosticsLog
+import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.station.HttpRangeSpec
 import com.savewave.app.station.StationLocalHttpServer
@@ -383,7 +385,9 @@ class SaveWaveCoreTest {
     fun `audio quality scoring honors MAX COMPATIBLE and DATA_SAVER modes`() {
         val opus160 = AudioHealer.scoreAudioStreamFormat("opus", 160, AudioQualityMode.MAX_QUALITY)
         val aac128 = AudioHealer.scoreAudioStreamFormat("m4a", 128, AudioQualityMode.MAX_QUALITY)
+        val opus128 = AudioHealer.scoreAudioStreamFormat("opus", 128, AudioQualityMode.MAX_QUALITY)
         val flac900 = AudioHealer.scoreAudioStreamFormat("flac", 900, AudioQualityMode.MAX_QUALITY)
+        assertTrue(aac128 > opus128)
         assertTrue(opus160 > aac128)
         assertTrue(flac900 > opus160)
 
@@ -698,5 +702,58 @@ class SaveWaveCoreTest {
             )
         }
         assertEquals(20, builtOffline.items.size)
+    }
+
+    @Test
+    fun `atomic files preserve content media skip guard bounds repeatAll and vpn cache preserves remarks`() {
+        val dir = java.nio.file.Files.createTempDirectory("tuneark_atomic_test").toFile()
+        try {
+            val state = java.io.File(dir, "state.json")
+            val bak = java.io.File(dir, "state.json.bak")
+            AtomicFiles.writeTextAtomic(state, """{"v":1}""", sync = false)
+            assertEquals("""{"v":1}""", state.readText())
+            AtomicFiles.copyAtomic(state, bak, sync = false)
+            AtomicFiles.writeTextAtomic(state, """{"v":2}""", sync = false)
+            assertEquals("""{"v":1}""", bak.readText())
+            assertEquals("""{"v":2}""", state.readText())
+            assertTrue(dir.listFiles()?.none { it.name.endsWith(".tmp") } == true)
+        } finally {
+            dir.deleteRecursively()
+        }
+
+        assertFalse(SaveWaveMediaService.shouldSkipAfterPlaybackError(1, 3, hasNext = false))
+        assertTrue(SaveWaveMediaService.shouldSkipAfterPlaybackError(1, 3, hasNext = true))
+        assertTrue(SaveWaveMediaService.shouldSkipAfterPlaybackError(2, 3, hasNext = true))
+        assertFalse(SaveWaveMediaService.shouldSkipAfterPlaybackError(3, 3, hasNext = true))
+        assertTrue(SaveWaveMediaService.shouldSkipAfterPlaybackError(24, 100, hasNext = true))
+        assertFalse(SaveWaveMediaService.shouldSkipAfterPlaybackError(25, 100, hasNext = true))
+
+        val rawSub = """
+            [
+              {"remarks":"Только Direct","outbounds":[{"protocol":"freedom"}]},
+              {"remarks":"Нидерланды-1","outbounds":[{"protocol":"vless","tag":"proxy"}]},
+              {"remarks":"Германия-2","outbounds":[{"protocol":"trojan","tag":"proxy"}]}
+            ]
+        """.trimIndent()
+        val parsed = XrayConfigSanitizer.parseSubscriptionProfiles(rawSub)
+        assertEquals(2, parsed.size)
+        assertEquals(listOf(0, 1), parsed.map { it.index })
+        assertEquals(listOf("Нидерланды-1", "Германия-2"), parsed.map { it.remarks })
+
+        val cached = XrayConfigSanitizer.serializeCache(parsed)
+        val reloaded = XrayConfigSanitizer.parseSubscriptionProfiles(cached)
+        assertEquals(2, reloaded.size)
+        assertEquals(listOf("Нидерланды-1", "Германия-2"), reloaded.map { it.remarks })
+
+        val directClient = com.savewave.app.network.SafeHttpTransfer.buildClientForUrl(
+            baseClient = OkHttpClient(),
+            url = "https://example.com/test.mp3",
+            connectTimeoutSec = 5L,
+            readTimeoutSec = 10L,
+            callTimeoutSec = 15L
+        )
+        assertFalse(directClient.followRedirects)
+        assertFalse(directClient.followSslRedirects)
+        assertEquals(java.net.Proxy.NO_PROXY, directClient.proxy)
     }
 }

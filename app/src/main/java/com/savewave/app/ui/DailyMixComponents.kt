@@ -47,31 +47,120 @@ import androidx.compose.ui.unit.dp
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.DailyMixItem
 import com.savewave.app.model.DailyMixState
+import kotlin.math.abs
+
+private val FALLBACK_ART_GRADIENTS = listOf(
+    Color(0xFF1E3A8A) to Color(0xFF0E7490),
+    Color(0xFF4C1D95) to Color(0xFF9D174D),
+    Color(0xFF065F46) to Color(0xFF0F766E),
+    Color(0xFF7C2D12) to Color(0xFFB45309),
+    Color(0xFF312E81) to Color(0xFF4338CA),
+    Color(0xFF831843) to Color(0xFF6D28D9),
+    Color(0xFF155E75) to Color(0xFF1D4ED8),
+    Color(0xFF3F6212) to Color(0xFF047857)
+)
+
+internal fun deterministicArtworkPair(seed: String): Pair<Color, Color> {
+    if (seed.isBlank()) return FALLBACK_ART_GRADIENTS[0]
+    val idx = abs(seed.hashCode()) % FALLBACK_ART_GRADIENTS.size
+    return FALLBACK_ART_GRADIENTS[idx]
+}
+
+internal fun extractBitmapTintColor(bitmap: Bitmap): Color? {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+    return runCatching {
+        val w = bitmap.width
+        val h = bitmap.height
+        val stepX = (w / 6).coerceAtLeast(1)
+        val stepY = (h / 6).coerceAtLeast(1)
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        var totalWeight = 0L
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val px = bitmap.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val sat = maxC - minC
+                val luma = (r * 299 + g * 587 + b * 114) / 1000
+                // Prefer colorful mid-tone pixels over pure black/white backgrounds
+                val weight = (1L + sat / 16L) * if (luma in 25..230) 2L else 1L
+                sumR += r * weight
+                sumG += g * weight
+                sumB += b * weight
+                totalWeight += weight
+                x += stepX
+            }
+            y += stepY
+        }
+        if (totalWeight <= 0L) return null
+        val r = (sumR / totalWeight).toInt().coerceIn(0, 255)
+        val g = (sumG / totalWeight).toInt().coerceIn(0, 255)
+        val b = (sumB / totalWeight).toInt().coerceIn(0, 255)
+        Color(red = r, green = g, blue = b)
+    }.getOrNull()
+}
 
 @Composable
 fun TrackArtworkThumbnail(
     localPath: String?,
     coverUrl: String?,
     size: Dp = 42.dp,
-    viewModel: SaveWaveViewModel
+    viewModel: SaveWaveViewModel,
+    tintSeed: String = "",
+    cornerRadius: Dp = 11.dp
 ) {
-    val pal = LocalLiquidPalette.current
     val bmp by produceState<Bitmap?>(initialValue = null, key1 = localPath, key2 = coverUrl) {
+        value = null
         value = if (!localPath.isNullOrBlank() || !coverUrl.isNullOrBlank()) {
             viewModel.loadArtworkBitmapForUi(localPath, coverUrl, maxPx = 160)
         } else null
     }
-    val shape = RoundedCornerShape(10.dp)
+    TrackArtworkBox(
+        bitmap = bmp,
+        size = size,
+        tintSeed = tintSeed,
+        cornerRadius = cornerRadius
+    )
+}
+
+@Composable
+fun TrackArtworkBox(
+    bitmap: Bitmap?,
+    size: Dp = 42.dp,
+    tintSeed: String = "",
+    cornerRadius: Dp = 11.dp
+) {
+    val pal = LocalLiquidPalette.current
+    val shape = RoundedCornerShape(cornerRadius)
+    val loaded = bitmap?.takeIf { !it.isRecycled }
+    val fallbackPair = deterministicArtworkPair(tintSeed)
+    val boxBg = if (loaded != null) {
+        Brush.linearGradient(pal.pillFill)
+    } else if (tintSeed.isNotBlank()) {
+        Brush.linearGradient(
+            listOf(
+                fallbackPair.first.copy(alpha = if (pal.isLight) 0.24f else 0.48f),
+                fallbackPair.second.copy(alpha = if (pal.isLight) 0.16f else 0.34f)
+            )
+        )
+    } else {
+        Brush.linearGradient(pal.pillFill)
+    }
     Box(
         modifier = Modifier
             .size(size)
             .clip(shape)
-            .background(Brush.linearGradient(pal.pillFill))
-            .border(1.dp, Brush.linearGradient(pal.cardBorder), shape),
+            .background(boxBg),
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bmp
-        if (loaded != null && !loaded.isRecycled) {
+        if (loaded != null) {
             Image(
                 bitmap = loaded.asImageBitmap(),
                 contentDescription = null,
@@ -82,8 +171,8 @@ fun TrackArtworkThumbnail(
             Icon(
                 Icons.Default.MusicNote,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = pal.accent.copy(alpha = 0.72f)
+                modifier = Modifier.size((size.value * 0.42f).dp),
+                tint = if (tintSeed.isNotBlank()) Color.White.copy(alpha = if (pal.isLight) 0.85f else 0.78f) else pal.accent.copy(alpha = 0.72f)
             )
         }
     }
@@ -205,7 +294,14 @@ private fun DailyMixRowCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TrackArtworkThumbnail(localPath = null, coverUrl = item.coverUrl, size = 44.dp, viewModel = viewModel)
+                TrackArtworkThumbnail(
+                    localPath = null,
+                    coverUrl = item.coverUrl,
+                    size = 46.dp,
+                    viewModel = viewModel,
+                    tintSeed = "${item.artist}|${item.title}",
+                    cornerRadius = 11.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "${item.artist} — ${item.title}",

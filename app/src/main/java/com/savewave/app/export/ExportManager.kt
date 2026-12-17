@@ -3,6 +3,7 @@ package com.savewave.app.export
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -13,12 +14,17 @@ import com.savewave.app.model.WebDavConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
 import java.io.File
+import java.io.InputStream
 
 class ExportManager(
     private val context: Context,
@@ -31,15 +37,16 @@ class ExportManager(
         template: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val ready = tracks.filter { !it.localPath.isNullOrBlank() && File(it.localPath!!).isFile }
+            val ready = tracks.filter { isReadyLocalSource(it.localPath) }
             require(ready.isNotEmpty()) { "Нет скачанных треков для экспорта." }
             val safeFolder = sanitizeSegment(folderName).ifBlank { "TuneArk" }
             var exported = 0
 
             val seenTargets = mutableSetOf<String>()
             for (track in ready) {
-                val src = File(track.localPath!!)
-                val ext = extractTrackExt(track, src)
+                val srcPath = track.localPath!!
+                val srcFile = if (srcPath.startsWith("content://")) null else File(srcPath)
+                val ext = extractTrackExt(track, srcFile)
                 val (relSubPath, fileName) = resolveExportTarget(track, ext, safeFolder, template, seenTargets)
                 val mime = mimeForExt(ext)
 
@@ -58,15 +65,18 @@ class ExportManager(
                         ?: continue
                     try {
                         val out = context.contentResolver.openOutputStream(uri)
-                        if (out == null) {
+                        val inp = openLocalSourceStream(srcPath)
+                        if (out == null || inp == null) {
+                            runCatching { out?.close() }
+                            runCatching { inp?.close() }
                             context.contentResolver.delete(uri, null, null)
                             continue
                         }
-                        out.use { o -> src.inputStream().use { inp -> inp.copyTo(o) } }
+                        out.use { o -> inp.use { i -> i.copyTo(o) } }
                         values.clear()
                         values.put(MediaStore.Audio.Media.IS_PENDING, 0)
                         context.contentResolver.update(uri, values, null, null)
-                        writeLrcSidecarLegacyOrDocuments(src, fileName)
+                        if (srcFile != null) writeLrcSidecarLegacyOrDocuments(srcFile, fileName)
                         exported++
                     } catch (_: Exception) {
                         runCatching { context.contentResolver.delete(uri, null, null) }
@@ -76,20 +86,22 @@ class ExportManager(
                     val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                     val sub = relSubPath.removePrefix("${Environment.DIRECTORY_MUSIC}/")
                     val destDir = File(root, sub).apply { mkdirs() }
+                    val srcLen = localSourceLength(srcPath)
                     var destFile = File(destDir, fileName)
-                    if (destFile.exists() && destFile.length() != src.length()) {
+                    if (destFile.exists() && srcLen > 0L && destFile.length() != srcLen) {
                         val dot = fileName.lastIndexOf('.')
                         val stem = if (dot > 0) fileName.substring(0, dot) else fileName
                         val suffix = if (dot > 0) fileName.substring(dot) else ""
                         var n = 2
-                        while (destFile.exists() && destFile.length() != src.length()) {
+                        while (destFile.exists() && destFile.length() != srcLen) {
                             destFile = File(destDir, "$stem ($n)$suffix")
                             n++
                         }
                     }
-                    src.copyTo(destFile, overwrite = true)
+                    val inp = openLocalSourceStream(srcPath) ?: continue
+                    inp.use { i -> destFile.outputStream().use { o -> i.copyTo(o) } }
                     MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), arrayOf(mime), null)
-                    writeLrcSidecarLegacyOrDocuments(src, fileName, legacyDir = destDir)
+                    if (srcFile != null) writeLrcSidecarLegacyOrDocuments(srcFile, fileName, legacyDir = destDir)
                     exported++
                 }
             }
@@ -111,7 +123,8 @@ class ExportManager(
                 for (t in sourceTracks) {
                     val dur = t.durationSec.coerceAtLeast(0L)
                     appendLine("#EXTINF:$dur,${t.artist} - ${t.title}")
-                    val ext = extractTrackExt(t, t.localPath?.let { File(it) })
+                    val localFile = t.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }
+                    val ext = extractTrackExt(t, localFile)
                     val (relSubPath, fileName) = resolveExportTarget(t, ext, safeName, template, seenTargets)
                     appendLine("../../$relSubPath/$fileName")
                 }
@@ -191,11 +204,11 @@ class ExportManager(
             require(config.username.isNotBlank() && password.isNotBlank()) {
                 "Укажите логин и пароль (пароль приложения) WebDAV."
             }
-            val ready = tracks.filter { !it.localPath.isNullOrBlank() && File(it.localPath!!).isFile }
+            val ready = tracks.filter { isReadyLocalSource(it.localPath) }
             require(ready.isNotEmpty()) { "Нет оффлайн-треков для загрузки в облако." }
 
             val authHeader = Credentials.basic(config.username.trim(), password)
-            val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "SaveWave" }
+            val rootSeg = sanitizeSegment(config.remoteFolder).ifBlank { "TuneArk" }
             val plSeg = sanitizeSegment(playlistName).ifBlank { "Playlist" }
 
             ensureMkcol("$base/$rootSeg", authHeader)
@@ -203,18 +216,20 @@ class ExportManager(
 
             var uploaded = 0
             for (track in ready) {
-                val src = File(track.localPath!!)
-                val ext = track.localExt?.ifBlank { "m4a" } ?: src.extension.ifBlank { "m4a" }
+                val srcPath = track.localPath!!
+                val srcFile = if (srcPath.startsWith("content://")) null else File(srcPath)
+                val ext = extractTrackExt(track, srcFile)
                 val fileName = "${sanitizeSegment(track.artist)} - ${sanitizeSegment(track.title)}.$ext"
                 val remotePath = "$rootSeg/$plSeg/$fileName"
                 if (track.cloudUploadedPath == remotePath) {
                     uploaded++
                     continue
                 }
+                val body = buildRequestBody(srcPath, mimeForExt(ext).toMediaType()) ?: continue
                 val req = Request.Builder()
                     .url("$base/$rootSeg/$plSeg/${java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")}")
                     .header("Authorization", authHeader)
-                    .put(src.asRequestBody(mimeForExt(ext).toMediaType()))
+                    .put(body)
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 201 || resp.code == 204) {
@@ -311,6 +326,45 @@ class ExportManager(
         "ogg", "opus" -> "audio/ogg"
         "webm" -> "audio/webm"
         else -> "audio/mp4"
+    }
+
+    private fun isReadyLocalSource(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        if (!path.startsWith("content://")) return File(path).isFile
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun openLocalSourceStream(path: String): InputStream? = runCatching {
+        if (path.startsWith("content://")) context.contentResolver.openInputStream(Uri.parse(path))
+        else File(path).takeIf { it.isFile }?.inputStream()
+    }.getOrNull()
+
+    private fun localSourceLength(path: String): Long = runCatching {
+        if (path.startsWith("content://")) {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { it.length } ?: -1L
+        } else {
+            File(path).takeIf { it.isFile }?.length() ?: -1L
+        }
+    }.getOrDefault(-1L)
+
+    private fun buildRequestBody(path: String, mediaType: MediaType): RequestBody? {
+        if (!path.startsWith("content://")) {
+            val f = File(path)
+            return if (f.isFile) f.asRequestBody(mediaType) else null
+        }
+        val uri = Uri.parse(path)
+        val len = localSourceLength(path)
+        return object : RequestBody() {
+            override fun contentType(): MediaType = mediaType
+            override fun contentLength(): Long = len
+            override fun writeTo(sink: BufferedSink) {
+                val inp = context.contentResolver.openInputStream(uri)
+                    ?: error("Не удалось открыть локальный трек для загрузки")
+                inp.use { stream -> stream.source().use { src -> sink.writeAll(src) } }
+            }
+        }
     }
 
     private fun sanitizeSegment(raw: String): String =

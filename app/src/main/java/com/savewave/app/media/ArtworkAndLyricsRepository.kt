@@ -4,12 +4,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.util.LruCache
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.model.TrackItem
+import com.savewave.app.network.SafeHttpTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -23,6 +28,7 @@ import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Proxy
+import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -40,22 +46,23 @@ data class CachedLyrics(
 
 class ArtworkAndLyricsRepository(
     context: Context,
-    baseClient: OkHttpClient
+    private val baseClient: OkHttpClient
 ) {
+    private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
     private val lyricsDir = File(context.filesDir, "lyrics").apply { mkdirs() }
     private val memCache = LruCache<String, Bitmap>(48)
+    private val missingEmbeddedCache = LruCache<String, Boolean>(256)
+    private val coverLockStripes = Array(32) { Mutex() }
 
-    private val safeClient = baseClient.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .proxy(Proxy.NO_PROXY)
-        .dns(AudioHealer.publicOnlyDns)
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private fun safeClientForUrl(url: String): OkHttpClient = SafeHttpTransfer.buildClientForUrl(
+        baseClient = baseClient,
+        url = url,
+        connectTimeoutSec = 6L,
+        readTimeoutSec = 10L,
+        callTimeoutSec = 15L
+    )
 
     suspend fun loadCoverBitmap(
         coverUrl: String?,
@@ -65,21 +72,26 @@ class ArtworkAndLyricsRepository(
         val url = coverUrl?.trim()?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
             ?: return@withContext null
         val memKey = "$url|$maxPx|$preferRgb565"
-        memCache.get(memKey)?.let { return@withContext it }
+        memCache.get(memKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
-        val cacheFile = File(coversDir, "${sha256(url)}.img")
-        if (!cacheFile.isFile || cacheFile.length() == 0L) {
-            downloadCoverBytes(url, cacheFile)
-        }
-        if (!cacheFile.isFile || cacheFile.length() == 0L) return@withContext null
+        val urlHash = sha256(url)
+        val cacheFile = File(coversDir, "$urlHash.img")
+        val stripe = coverLockStripes[(urlHash.hashCode() and 0x7FFFFFFF) % coverLockStripes.size]
+        stripe.withLock {
+            memCache.get(memKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+            if (!cacheFile.isFile || cacheFile.length() == 0L) {
+                downloadCoverBytes(url, cacheFile)
+            }
+            if (!cacheFile.isFile || cacheFile.length() == 0L) return@withContext null
 
-        val bmp = decodeSampledBitmap(cacheFile, maxPx, preferRgb565)
-        if (bmp != null) {
-            memCache.put(memKey, bmp)
-        } else {
-            runCatching { cacheFile.delete() }
+            val bmp = decodeSampledBitmap(cacheFile, maxPx, preferRgb565)
+            if (bmp != null) {
+                memCache.put(memKey, bmp)
+            } else {
+                runCatching { cacheFile.delete() }
+            }
+            bmp
         }
-        bmp
     }
 
     suspend fun loadTrackArtwork(
@@ -91,12 +103,18 @@ class ArtworkAndLyricsRepository(
         allowFallbackLookup: Boolean = false
     ): Bitmap? {
         if (!localPath.isNullOrBlank()) {
-            val cacheKey = "emb|$localPath|$maxPx"
-            memCache.get(cacheKey)?.let { return it }
-            val emb = withContext(Dispatchers.IO) { decodeEmbeddedPicture(localPath, maxPx) }
-            if (emb != null) {
-                memCache.put(cacheKey, emb)
-                return emb
+            val isContent = localPath.startsWith("content://")
+            val stamp = if (isContent) 1L else File(localPath).let { if (it.isFile) it.lastModified() else 0L }
+            val cacheKey = "emb|$localPath|$stamp|$maxPx"
+            memCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
+            if (stamp > 0L && missingEmbeddedCache.get(cacheKey) != true) {
+                val emb = withContext(Dispatchers.IO) { decodeEmbeddedPicture(localPath, maxPx) }
+                if (emb != null) {
+                    memCache.put(cacheKey, emb)
+                    return emb
+                } else {
+                    missingEmbeddedCache.put(cacheKey, true)
+                }
             }
         }
         loadCoverBitmap(coverUrl, maxPx = maxPx, preferRgb565 = maxPx <= 256)?.let { return it }
@@ -108,11 +126,15 @@ class ArtworkAndLyricsRepository(
     }
 
     private fun decodeEmbeddedPicture(localPath: String, maxPx: Int): Bitmap? {
-        val file = File(localPath)
-        if (!file.isFile) return null
+        val isContent = localPath.startsWith("content://")
+        if (!isContent && !File(localPath).isFile) return null
         val mmr = MediaMetadataRetriever()
         return try {
-            mmr.setDataSource(localPath)
+            if (isContent) {
+                mmr.setDataSource(appContext, Uri.parse(localPath))
+            } else {
+                mmr.setDataSource(localPath)
+            }
             val bytes = mmr.embeddedPicture ?: return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -133,15 +155,15 @@ class ArtworkAndLyricsRepository(
 
     private fun downloadCoverBytes(initialUrl: String, destFile: File) {
         var current = initialUrl
-        val tmp = File(coversDir, "${destFile.name}.tmp")
         try {
             for (hop in 0..3) {
                 if (!AudioHealer.isSafePublicHttpsUrl(current, vkHostsOnly = false)) return
+                val client = safeClientForUrl(current)
                 val req = Request.Builder()
                     .url(current)
-                    .header("User-Agent", "SaveWave/1.0")
+                    .header("User-Agent", "TuneArk/1.0")
                     .build()
-                safeClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (resp.code in 300..399) {
                         val loc = resp.header("Location") ?: return
                         current = resp.request.url.resolve(loc)?.toString() ?: return
@@ -166,18 +188,13 @@ class ArtworkAndLyricsRepository(
                             bufOut.write(buf, 0, r)
                         }
                     }
-                    tmp.writeBytes(bufOut.toByteArray())
-                    if (!tmp.renameTo(destFile)) {
-                        destFile.writeBytes(bufOut.toByteArray())
-                    }
+                    AtomicFiles.writeBytesAtomic(destFile, bufOut.toByteArray(), sync = false)
                     return
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-        } finally {
-            if (tmp.exists()) runCatching { tmp.delete() }
         }
     }
 
@@ -310,10 +327,10 @@ class ArtworkAndLyricsRepository(
         if (!AudioHealer.isSafePublicHttpsUrl(url, vkHostsOnly = false)) return null
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaveWave/1.0 (https://github.com/savewave)")
+            .header("User-Agent", "TuneArk/1.0")
             .header("Accept", "application/json")
             .build()
-        return safeClient.newCall(req).execute().use { resp ->
+        return safeClientForUrl(url).newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) null else resp.body?.string()
         }
     }

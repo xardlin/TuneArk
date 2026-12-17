@@ -5,6 +5,7 @@ import android.media.MediaFormat
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.MatchCandidate
 import com.savewave.app.model.TrackItem
+import com.savewave.app.network.SafeHttpTransfer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -410,23 +411,13 @@ class AudioHealer(private val client: OkHttpClient) {
         connectTimeoutSec: Long,
         readTimeoutSec: Long,
         callTimeoutSec: Long
-    ): OkHttpClient {
-        val selectedProxies = runCatching { client.proxySelector.select(URI.create(initialUrl)) }.getOrNull().orEmpty()
-        val usesProxy = selectedProxies.any { it.type() != Proxy.Type.DIRECT }
-        return client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .apply {
-                if (!usesProxy) {
-                    proxy(Proxy.NO_PROXY)
-                    dns(publicOnlyDns)
-                }
-            }
-            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
-            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
-            .callTimeout(callTimeoutSec, TimeUnit.SECONDS)
-            .build()
-    }
+    ): OkHttpClient = SafeHttpTransfer.buildClientForUrl(
+        baseClient = client,
+        url = initialUrl,
+        connectTimeoutSec = connectTimeoutSec,
+        readTimeoutSec = readTimeoutSec,
+        callTimeoutSec = callTimeoutSec
+    )
 
     private suspend fun downloadValidatedUrl(
         initialUrl: String,
@@ -824,17 +815,6 @@ class AudioHealer(private val client: OkHttpClient) {
         return finalFile
     }
 
-    private fun safeTrackFileId(rawId: String): String {
-        val cleaned = rawId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_")
-            .trim('_')
-            .take(48)
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(rawId.toByteArray(Charsets.UTF_8))
-            .take(6)
-            .joinToString("") { "%02x".format(it) }
-        return if (cleaned.isNotBlank()) "${cleaned}_$digest" else "tr_$digest"
-    }
-
     private fun pickBestAudioStream(streams: List<AudioStream>, qualityMode: AudioQualityMode): AudioStream? {
         return streams.maxByOrNull { stream ->
             val suffix = stream.format?.suffix?.lowercase().orEmpty()
@@ -859,6 +839,17 @@ class AudioHealer(private val client: OkHttpClient) {
         private const val MAX_REDIRECTS = 5
         private val EXT_X_MAP_URI_RE = Regex("""URI="([^"]+)"""")
         private val CONTENT_RANGE_RE = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
+
+        fun safeTrackFileId(rawId: String): String {
+            val cleaned = rawId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_")
+                .trim('_')
+                .take(48)
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(rawId.toByteArray(Charsets.UTF_8))
+                .take(6)
+                .joinToString("") { "%02x".format(it) }
+            return if (cleaned.isNotBlank()) "${cleaned}_$digest" else "tr_$digest"
+        }
 
         fun parseContentRange(header: String?): ContentRangeInfo? {
             if (header.isNullOrBlank()) return null
@@ -931,10 +922,10 @@ class AudioHealer(private val client: OkHttpClient) {
                 AudioQualityMode.MAX_QUALITY -> {
                     val mult = when (s) {
                         "flac" -> 2.0
-                        "opus", "webm" -> 1.35
-                        "ogg", "oga" -> 1.25
-                        "m4a", "mp4", "aac" -> 1.10
-                        "mp3" -> 1.0
+                        "m4a", "mp4", "aac" -> 1.30
+                        "mp3" -> 1.20
+                        "ogg", "oga" -> 1.15
+                        "opus", "webm" -> 1.15
                         else -> 0.8
                     }
                     br * mult

@@ -81,12 +81,14 @@ class HealWorker(
         val targets: List<TrackItem> = if (!singleTrackId.isNullOrBlank()) {
             store.state.value.tracks.filter { it.id == singleTrackId }
         } else if (useQueue) {
-            val queuedIds = store.consumeHealQueue(MAX_BATCH_SIZE).toSet()
+            val queuedIds = store.peekHealQueue(MAX_BATCH_SIZE).toSet()
             if (queuedIds.isEmpty()) emptyList()
-            else store.state.value.tracks.filter { t ->
-                t.id in queuedIds &&
-                    !t.isPlayableOffline &&
-                    t.status != TrackStatus.METADATA_UNKNOWN
+            else {
+                val allQueuedTracks = store.state.value.tracks.filter { it.id in queuedIds }
+                val active = allQueuedTracks.filter { !it.isPlayableOffline && it.status != TrackStatus.METADATA_UNKNOWN }
+                val skipIds = queuedIds - active.map { it.id }.toSet()
+                if (skipIds.isNotEmpty()) store.removeFromHealQueue(skipIds)
+                active
             }
         } else {
             store.state.value.tracks.filter { t ->
@@ -387,6 +389,9 @@ class HealWorker(
                     if (cur.status == TrackStatus.HEALING) cur.copy(status = prevStatus) else cur
                 }
             }
+            if (settled || !isStopped) {
+                store.removeFromHealQueue(listOf(track.id))
+            }
         }
     }
 
@@ -408,7 +413,7 @@ class HealWorker(
 
     private fun createForegroundInfo(contentText: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_tuneark)
             .setContentTitle("TuneArk — подготовка оффлайна")
             .setContentText(contentText)
             .setOngoing(true)

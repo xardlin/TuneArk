@@ -68,9 +68,9 @@ object LocalAudioImporter {
 
     suspend fun scanAndAdoptMediaStore(
         context: Context,
-        audioDir: File,
+        @Suppress("UNUSED_PARAMETER") audioDir: File,
         groupByFolders: Boolean = false,
-        maxTracks: Int = 800
+        maxTracks: Int = 2500
     ): Result<LocalScanResult> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -119,23 +119,13 @@ object LocalAudioImporter {
                     val pname = if (groupByFolders) "Папка: $folder" else "Локальная музыка"
                     playlistsById.putIfAbsent(pid, PlaylistEntry(id = pid, name = pname, sourcePlatform = SourcePlatform.LOCAL_FILE))
                     val trackId = "loc_" + sha12("$mediaId|$displayName")
-                    val destFile = File(audioDir, "$trackId.$ext")
-                    if (!destFile.isFile || destFile.length() < 4096L) {
-                        val partFile = File(audioDir, "$trackId.$ext.part")
-                        val copied = runCatching {
-                            resolver.openInputStream(ContentUris.withAppendedId(uri, mediaId))?.use { inp ->
-                                FileOutputStream(partFile).use { fos -> inp.copyTo(fos, 16 * 1024) }
-                            }
-                            partFile.isFile && partFile.length() >= 4096L && (!destFile.exists() || destFile.delete()) && partFile.renameTo(destFile)
-                        }.getOrDefault(false)
-                        if (!copied) { runCatching { partFile.delete() }; continue }
-                    }
+                    val contentUri = ContentUris.withAppendedId(uri, mediaId).toString()
                     out += TrackItem(
                         id = trackId, playlistId = pid, artist = artist, title = title, albumName = album,
                         durationSec = durSec, sourcePlatform = SourcePlatform.LOCAL_FILE, originalAvailable = true,
                         status = TrackStatus.READY_OFFLINE, healedSource = "Память: $folder",
-                        localPath = destFile.absolutePath, localExt = ext,
-                        replayGainDb = AudioTagWriter.readReplayGainDb(destFile),
+                        localPath = contentUri, localExt = ext,
+                        replayGainDb = null,
                         folderName = folder, addedAtEpochMs = addedMs
                     )
                 }

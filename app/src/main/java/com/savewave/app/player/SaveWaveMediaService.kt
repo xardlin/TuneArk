@@ -177,7 +177,6 @@ class SaveWaveMediaService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                consecutiveErrors = 0
                 val tid = mediaItem?.mediaId
                 updateReplayGainForTrack(app, tid)
                 if (_stopAfterCurrent.value && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
@@ -190,6 +189,12 @@ class SaveWaveMediaService : MediaLibraryService() {
                     store.updatePlayback { it.copy(currentTrackId = tid, positionMs = 0L) }
                 }
                 pushWidgetUpdate(app)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    consecutiveErrors = 0
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -227,12 +232,12 @@ class SaveWaveMediaService : MediaLibraryService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 consecutiveErrors++
-                val maxSkips = player.mediaItemCount.coerceAtLeast(1)
-                if (consecutiveErrors < maxSkips && player.hasNextMediaItem()) {
+                if (shouldSkipAfterPlaybackError(consecutiveErrors, player.mediaItemCount, player.hasNextMediaItem())) {
                     player.seekToNextMediaItem()
                     player.prepare()
                     player.play()
                 } else {
+                    consecutiveErrors = 0
                     player.stop()
                 }
             }
@@ -632,17 +637,34 @@ class SaveWaveMediaService : MediaLibraryService() {
         private val _eqState = MutableStateFlow(EqUiState())
         val eqState: StateFlow<EqUiState> = _eqState.asStateFlow()
 
+        const val MAX_CONSECUTIVE_SKIP_ERRORS = 25
+
+        fun shouldSkipAfterPlaybackError(
+            consecutiveErrorsAfterIncrement: Int,
+            mediaItemCount: Int,
+            hasNext: Boolean
+        ): Boolean {
+            if (!hasNext) return false
+            val maxSkips = minOf(mediaItemCount.coerceAtLeast(1), MAX_CONSECUTIVE_SKIP_ERRORS)
+            return consecutiveErrorsAfterIncrement < maxSkips
+        }
+
         fun toPlayableMediaItem(track: TrackItem): MediaItem? {
             val path = track.localPath ?: return null
-            val file = File(path)
-            if (!file.isFile || file.length() <= 0L) return null
+            val mediaUri = if (path.startsWith("content://")) {
+                Uri.parse(path)
+            } else {
+                val file = File(path)
+                if (!file.isFile || file.length() <= 0L) return null
+                Uri.fromFile(file)
+            }
             val extras = Bundle().apply {
                 putString("playlistId", track.playlistId)
                 track.coverUrl?.let { putString("coverUrl", it) }
             }
             return MediaItem.Builder()
                 .setMediaId(track.id)
-                .setUri(Uri.fromFile(file))
+                .setUri(mediaUri)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(track.title)

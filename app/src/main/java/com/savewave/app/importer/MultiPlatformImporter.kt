@@ -37,7 +37,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
             val req = Request.Builder().url(withScheme).head().build()
             noRedirect.newCall(req).execute().use { resp ->
                 val loc = resp.header("Location")
-                if (!loc.isNullOrBlank() && loc.startsWith("https://")) loc else trimmed
+                if (!loc.isNullOrBlank() && com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(loc, vkHostsOnly = false)) loc else trimmed
             }
         }.getOrDefault(trimmed)
     }

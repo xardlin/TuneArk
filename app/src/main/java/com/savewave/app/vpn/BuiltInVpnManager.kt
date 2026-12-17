@@ -1,6 +1,7 @@
 package com.savewave.app.vpn
 
 import android.app.Application
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.data.TrackStore
 import com.savewave.app.model.ProxyConfig
 import go.Seq
@@ -114,10 +115,10 @@ class BuiltInVpnManager(
                 return false
             }
             val names = profiles.map { it.remarks }
-            val candidates = (listOf(preferredIndex) + listOf(0, 1, 2, 4, 5, 7))
+            val candidates = (listOf(preferredIndex) + profiles.indices.toList())
                 .filter { it in profiles.indices }
                 .distinct()
-                .take(4)
+                .take(6)
 
             val ctrl = ensureController()
             var lastErr = "Не удалось подключиться к серверу"
@@ -229,16 +230,10 @@ class BuiltInVpnManager(
                 }
             }
             require(fetchedProfiles.isNotEmpty()) { lastErr ?: "Не удалось загрузить подписку" }
-            val compactJson = "[" + fetchedProfiles.take(16).joinToString(",") {
-                XrayConfigSanitizer.renderConfigForPort(it, 20808)
-            } + "]"
-            val tmp = File(app.filesDir, "vpn_subscription_cache.tmp")
-            tmp.writeText(compactJson, Charsets.UTF_8)
-            if (!tmp.renameTo(subCacheFile)) {
-                subCacheFile.writeText(compactJson, Charsets.UTF_8)
-                tmp.delete()
-            }
-            _state.value = _state.value.copy(nodes = fetchedProfiles.take(16).map { it.remarks })
+            val cachedList = fetchedProfiles.take(16)
+            val compactJson = XrayConfigSanitizer.serializeCache(cachedList)
+            AtomicFiles.writeTextAtomic(subCacheFile, compactJson, sync = false)
+            _state.value = _state.value.copy(nodes = cachedList.map { it.remarks })
             Result.success(fetchedProfiles.size)
         } catch (ce: CancellationException) {
             throw ce

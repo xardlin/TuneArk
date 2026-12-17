@@ -86,7 +86,7 @@ class YandexStationCastManager(
     private val _state = MutableStateFlow(StationCastUiState())
     val state: StateFlow<StationCastUiState> = _state.asStateFlow()
 
-    private val httpServer = StationLocalHttpServer(store.audioDir)
+    private val httpServer = StationLocalHttpServer(store.audioDir, app.applicationContext)
     private var webSocket: WebSocket? = null
     private var currentToken: String = ""
     private var tokenFetchedAtMs: Long = 0L
@@ -489,12 +489,14 @@ class YandexStationCastManager(
         val queue = _state.value.activeQueue
         if (index !in queue.indices) return
         val track = queue[index]
-        val file = track.localPath?.let { File(it) }
-        if (file == null || !file.isFile) {
+        val path = track.localPath
+        val isContentUri = path?.startsWith("content://") == true
+        val file = if (!path.isNullOrBlank() && !isContentUri) File(path) else null
+        if (path.isNullOrBlank() || (!isContentUri && (file == null || !file.isFile))) {
             _state.value = _state.value.copy(lastError = "Файл не найден локально: ${track.title}")
             return
         }
-        val ext = (track.localExt ?: file.extension).lowercase().ifBlank { "mp3" }
+        val ext = (track.localExt ?: file?.extension ?: "mp3").lowercase().ifBlank { "mp3" }
         val gen = ++castGeneration
         lastAudioPlayAtMs = System.currentTimeMillis()
         lastStatusObserved = "loading"
@@ -521,7 +523,12 @@ class YandexStationCastManager(
             return
         }
         val trackKey = "tr_${gen}_${sha256Hex(track.id).take(10)}"
-        if (!httpServer.registerTrack(trackKey, file)) {
+        val registered = if (isContentUri) {
+            httpServer.registerContentUri(trackKey, android.net.Uri.parse(path))
+        } else {
+            httpServer.registerTrack(trackKey, file!!)
+        }
+        if (!registered) {
             _state.value = _state.value.copy(lastError = "Файл вне безопасного каталога")
             return
         }

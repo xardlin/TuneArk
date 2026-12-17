@@ -243,7 +243,7 @@ private fun SaveWaveRoot(
                             .fillMaxWidth()
                             .clip(miniShape)
                             .background(Brush.horizontalGradient(pal.navFill))
-                            .border(1.dp, Brush.linearGradient(pal.navBorder), miniShape)
+                            .border(0.7.dp, Brush.linearGradient(pal.navBorder), miniShape)
                             .clickable { tabIndex = 3 }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -280,7 +280,7 @@ private fun SaveWaveRoot(
                         .fillMaxWidth()
                         .clip(navShape)
                         .background(Brush.verticalGradient(pal.navFill))
-                        .border(1.dp, Brush.linearGradient(pal.navBorder), navShape)
+                        .border(0.7.dp, Brush.linearGradient(pal.navBorder), navShape)
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
@@ -292,7 +292,6 @@ private fun SaveWaveRoot(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(Brush.horizontalGradient(pal.pillSelectedFill))
-                                .border(1.dp, pal.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                         } else {
                             Modifier
                                 .weight(1f)

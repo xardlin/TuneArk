@@ -287,7 +287,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                     index = idx,
                     trackId = mi.mediaId,
                     title = m.title?.toString()?.takeIf { it.isNotBlank() } ?: "Трек ${idx + 1}",
-                    artist = m.artist?.toString()?.takeIf { it.isNotBlank() } ?: "SaveWave",
+                    artist = m.artist?.toString()?.takeIf { it.isNotBlank() } ?: "TuneArk",
                     coverUrl = m.extras?.getString("coverUrl")
                 )
             }
@@ -324,7 +324,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             isPlaying = mc.isPlaying,
             currentTrackId = tid,
             title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Ничего не играет",
-            artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "SaveWave",
+            artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "TuneArk",
             coverUrl = coverUrl,
             sourceLabel = track?.healedSource?.takeIf { it.isNotBlank() } ?: track?.sourcePlatform?.name,
             positionMs = posMs,
@@ -798,7 +798,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                         localExt = ext,
                         lastError = null
                     )
-                    withContext(Dispatchers.IO) { store.updateTrackIfPresent(saved.id) { finalTrack } }
+                    withContext(Dispatchers.IO) {
+                        store.updateTrackIfPresent(saved.id) { finalTrack }
+                        store.flushNow(withBackup = false)
+                    }
                     playTracks(listOf(finalTrack), finalTrack.id)
                 } else {
                     withContext(Dispatchers.IO) {
@@ -1567,7 +1570,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 withContext(Dispatchers.IO) { store.unlikeTrack(track.artist, track.title) }
                 _bannerMessage.value = "Убрано из «Мне нравится»"
             } else {
-                val cached = track.localPath?.let { File(it) }?.takeIf { it.isFile }
+                val cached = track.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }?.takeIf { it.isFile }
                 val outcome = withContext(Dispatchers.IO) {
                     store.likeTrackToLibrary(
                         artist = track.artist,
@@ -1891,7 +1894,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 store.updateTrackMetadata(trackId, artist, title, albumName, coverUrl, cleanCustomUrl)
             } ?: return@launch
 
-            if (!redownload && !updated.localPath.isNullOrBlank()) {
+            if (!redownload && !updated.localPath.isNullOrBlank() && !updated.localPath.startsWith("content://")) {
                 val f = File(updated.localPath)
                 if (f.isFile) {
                     val albumFallback = store.state.value.playlists.firstOrNull { it.id == updated.playlistId }?.name

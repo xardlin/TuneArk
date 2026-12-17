@@ -7,10 +7,12 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,12 +124,32 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         }
     }
     val trackCountsByPlaylist = remember(db.tracks) { db.tracks.groupingBy { it.playlistId }.eachCount() }
-    val readyCount = playlistTracks.count { it.isPlayableOffline }
-    val blockedCount = playlistTracks.count { !it.originalAvailable }
-    val confirmCount = playlistTracks.count { it.status == TrackStatus.NEEDS_CONFIRMATION }
-    val healingCount = playlistTracks.count { it.status == TrackStatus.HEALING }
-    val errorCount = playlistTracks.count { it.status == TrackStatus.UNRESOLVED }
-    val notDownloadedCount = playlistTracks.count { !it.isPlayableOffline && it.status != TrackStatus.HEALING }
+    val statusCounts = remember(playlistTracks) {
+        var ready = 0
+        var blocked = 0
+        var confirm = 0
+        var healing = 0
+        var error = 0
+        var notDl = 0
+        for (t in playlistTracks) {
+            if (t.isPlayableOffline) ready++
+            else if (t.status != TrackStatus.HEALING) notDl++
+            if (!t.originalAvailable) blocked++
+            when (t.status) {
+                TrackStatus.NEEDS_CONFIRMATION -> confirm++
+                TrackStatus.HEALING -> healing++
+                TrackStatus.UNRESOLVED -> error++
+                else -> Unit
+            }
+        }
+        intArrayOf(ready, blocked, confirm, healing, error, notDl)
+    }
+    val readyCount = statusCounts[0]
+    val blockedCount = statusCounts[1]
+    val confirmCount = statusCounts[2]
+    val healingCount = statusCounts[3]
+    val errorCount = statusCounts[4]
+    val notDownloadedCount = statusCounts[5]
 
     val normQuery = remember(searchQuery) { TrackMatcher.normalize(searchQuery) }
     val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery, db.offlineOnly, db.librarySort, db.librarySortAscending) {
@@ -467,16 +489,19 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                     leadingIcon = Icons.Default.AutoAwesome,
                     onClick = { viewModel.setLibraryGrouping(LibraryGrouping.DAILY_MIX) }
                 )
-                CompactGlassChip(
-                    label = "Все (${db.tracks.size})",
-                    selected = selectedId == null,
-                    onClick = { viewModel.selectPlaylist(null) }
-                )
+                if (db.playlists.size > 1) {
+                    CompactGlassChip(
+                        label = "Все плейлисты (${db.tracks.size})",
+                        selected = selectedId == null,
+                        onClick = { viewModel.selectPlaylist(null) }
+                    )
+                }
                 db.playlists.forEach { pl ->
                     val cnt = trackCountsByPlaylist[pl.id] ?: 0
+                    val isPlSelected = selectedId == pl.id || (db.playlists.size == 1 && selectedId == null)
                     CompactGlassChip(
                         label = "${pl.name} ($cnt)",
-                        selected = selectedId == pl.id,
+                        selected = isPlSelected,
                         onClick = { viewModel.selectPlaylist(pl.id) }
                     )
                 }
@@ -713,9 +738,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
         }
 
+        val selectionMode = selectedTrackIds.isNotEmpty()
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            contentPadding = PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             items(filteredTracks, key = { it.id }) { track ->
                 val isLiked = remember(track.artist, track.title, db.likedTrackKeys) {
@@ -725,6 +752,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 TrackRowCard(
                     track = track,
                     isSelected = track.id in selectedTrackIds,
+                    selectionMode = selectionMode,
                     isLiked = isLiked,
                     viewModel = viewModel,
                     onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
@@ -806,10 +834,12 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackRowCard(
     track: TrackItem,
     isSelected: Boolean,
+    selectionMode: Boolean,
     isLiked: Boolean,
     viewModel: SaveWaveViewModel,
     onToggleSelect: () -> Unit,
@@ -822,12 +852,32 @@ private fun TrackRowCard(
     onConfirm: (com.savewave.app.model.MatchCandidate) -> Unit
 ) {
     var showRowMenu by remember { mutableStateOf(false) }
-    val (badge, badgeColor) = when (track.status) {
-        TrackStatus.READY_OFFLINE -> {
-            val dur = formatTrackDuration(track.durationSec)
-            val meta = listOfNotNull(dur.takeIf { it.isNotBlank() }, track.folderName).joinToString(" • ")
-            (if (meta.isNotBlank()) "✓ $meta" else "✓ Оффлайн") to Color(0xFF34D399)
+    val pal = LocalLiquidPalette.current
+    val artSeed = remember(track.artist, track.title) { "${track.artist}|${track.title}" }
+    val coverBmp by produceState<Bitmap?>(initialValue = null, key1 = track.localPath, key2 = track.coverUrl) {
+        value = null
+        value = if (!track.localPath.isNullOrBlank() || !track.coverUrl.isNullOrBlank()) {
+            viewModel.loadArtworkBitmapForUi(track.localPath, track.coverUrl, maxPx = 160)
+        } else null
+    }
+    val dominantTint = remember(coverBmp, artSeed) {
+        val loaded = coverBmp
+        if (loaded != null && !loaded.isRecycled) {
+            extractBitmapTintColor(loaded) ?: deterministicArtworkPair(artSeed).first
+        } else {
+            deterministicArtworkPair(artSeed).first
         }
+    }
+    val hasCover = coverBmp != null && !coverBmp!!.isRecycled
+    val tintAlpha = when {
+        hasCover && pal.isLight -> 0.13f
+        hasCover -> 0.25f
+        pal.isLight -> 0.05f
+        else -> 0.09f
+    }
+    val dur = remember(track.durationSec) { formatTrackDuration(track.durationSec) }
+    val (statusLabel, statusColor) = when (track.status) {
+        TrackStatus.READY_OFFLINE -> null to Color(0xFF34D399)
         TrackStatus.BLOCKED_NEEDS_HEAL -> "Удалён — ждёт замены" to Color(0xFFFBBF24)
         TrackStatus.AVAILABLE_ORIGINAL -> "Не скачан" to MaterialTheme.colorScheme.onSurfaceVariant
         TrackStatus.HEALING -> "Ищем и качаем…" to MaterialTheme.colorScheme.primary
@@ -835,64 +885,132 @@ private fun TrackRowCard(
         TrackStatus.UNRESOLVED -> "Ошибка: ${track.lastError ?: "не найдено"}" to MaterialTheme.colorScheme.error
         TrackStatus.METADATA_UNKNOWN -> "Не удалось определить" to MaterialTheme.colorScheme.error
     }
-    GlassCard(
-        cornerRadius = 18.dp,
-        contentPadding = 10.dp,
-        onClick = { if (track.isPlayableOffline) onPlay() else onToggleSelect() },
-        modifier = Modifier.fillMaxWidth()
+    val cardShape = RoundedCornerShape(18.dp)
+    val cardFill = Brush.verticalGradient(if (isSelected) pal.cardHighlightFill else pal.cardFill)
+    val baseCardMod = Modifier
+        .fillMaxWidth()
+        .clip(cardShape)
+        .background(cardFill)
+        .background(
+            Brush.horizontalGradient(
+                listOf(
+                    dominantTint.copy(alpha = tintAlpha),
+                    dominantTint.copy(alpha = tintAlpha * 0.36f),
+                    Color.Transparent
+                )
+            )
+        )
+    val borderedMod = if (isSelected) {
+        baseCardMod.border(
+            1.dp,
+            Brush.linearGradient(listOf(pal.accent.copy(alpha = 0.72f), pal.accent.copy(alpha = 0.35f))),
+            cardShape
+        )
+    } else {
+        baseCardMod
+    }
+    Box(
+        modifier = borderedMod
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode || !track.isPlayableOffline) onToggleSelect() else onPlay()
+                },
+                onLongClick = onToggleSelect
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onToggleSelect() }
+                AnimatedVisibility(visible = selectionMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleSelect() },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                }
+                TrackArtworkBox(
+                    bitmap = coverBmp,
+                    size = 48.dp,
+                    tintSeed = artSeed,
+                    cornerRadius = 12.dp
                 )
-                TrackArtworkThumbnail(
-                    localPath = track.localPath,
-                    coverUrl = track.coverUrl,
-                    size = 40.dp,
-                    viewModel = viewModel
-                )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "${track.artist} — ${track.title}",
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
+                        track.title.ifBlank { track.artist },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 3.dp)) {
-                        if (track.status == TrackStatus.HEALING) {
-                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        if (track.status == TrackStatus.READY_OFFLINE) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color(0xFF34D399))
+                            )
+                        }
+                        val subMeta = buildString {
+                            append(track.artist)
+                            if (dur.isNotBlank()) append(" • $dur")
+                            val folder = track.folderName?.takeIf { it.isNotBlank() && it != "Музыка" }
+                            if (folder != null) append(" • $folder")
                         }
                         Text(
-                            badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeColor,
+                            subMeta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.14f))
-                                .border(1.dp, badgeColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (statusLabel != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            if (track.status == TrackStatus.HEALING) {
+                                CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
+                            }
+                            Text(
+                                statusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(statusColor.copy(alpha = 0.14f))
+                                    .border(1.dp, statusColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 if (track.status == TrackStatus.HEALING) {
-                    IconButton(onClick = onCancelDownload) {
-                        Icon(Icons.Default.Close, contentDescription = "Остановить", tint = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = onCancelDownload, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Остановить", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     }
                 } else if (track.isPlayableOffline) {
-                    IconButton(onClick = onPlay, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Слушать")
+                    IconButton(onClick = onPlay, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Слушать", modifier = Modifier.size(20.dp))
                     }
                 }
-                IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(32.dp)) {
                     Icon(
                         if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = if (isLiked) "Убрать из «Мне нравится»" else "Добавить в «Мне нравится»",
@@ -901,10 +1019,14 @@ private fun TrackRowCard(
                     )
                 }
                 Box {
-                    IconButton(onClick = { showRowMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Опции трека", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { showRowMenu = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Опции трека", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (isSelected) "Снять выбор" else "Выбрать") },
+                            onClick = { showRowMenu = false; onToggleSelect() }
+                        )
                         DropdownMenuItem(
                             text = { Text("В плейлист…") },
                             onClick = { showRowMenu = false; onAddToPlaylist() }

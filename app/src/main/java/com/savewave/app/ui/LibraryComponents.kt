@@ -248,15 +248,17 @@ fun CompactGlassChip(
     val fill = Brush.horizontalGradient(
         if (selected) pal.pillSelectedFill else pal.pillFill
     )
-    val border = Brush.linearGradient(
-        if (selected) pal.cardHighlightBorder else pal.cardBorder
-    )
+    val baseMod = modifier
+        .height(32.dp)
+        .clip(shape)
+        .background(fill)
+    val chipMod = if (selected) {
+        baseMod.border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
+    } else {
+        baseMod
+    }
     Row(
-        modifier = modifier
-            .height(32.dp)
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, border, shape)
+        modifier = chipMod
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -302,16 +304,17 @@ fun CompactGlassIcon(
     val fill = Brush.horizontalGradient(
         if (active) pal.pillSelectedFill else pal.pillFill
     )
-    val border = Brush.linearGradient(
-        if (active) pal.cardHighlightBorder else pal.cardBorder
-    )
+    val baseMod = Modifier
+        .size(34.dp)
+        .clip(shape)
+        .background(fill)
+    val iconMod = if (active) {
+        baseMod.border(0.75.dp, Brush.linearGradient(pal.cardHighlightBorder), shape)
+    } else {
+        baseMod
+    }
     Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, border, shape)
-            .clickable(onClick = onClick),
+        modifier = iconMod.clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(

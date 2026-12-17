@@ -1,9 +1,13 @@
 package com.savewave.app.station
 
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -23,7 +27,15 @@ sealed class HttpRangeSpec {
     data object Unsatisfiable : HttpRangeSpec()
 }
 
-class StationLocalHttpServer(private val audioDir: File) {
+class StationLocalHttpServer(
+    private val audioDir: File,
+    private val appContext: Context? = null
+) {
+
+    private sealed class MediaSource {
+        data class LocalFile(val file: File) : MediaSource()
+        data class ContentUri(val uri: Uri, val sizeBytes: Long) : MediaSource()
+    }
 
     private val lifecycleLock = Any()
     private val running = AtomicBoolean(false)
@@ -31,7 +43,7 @@ class StationLocalHttpServer(private val audioDir: File) {
     private var acceptThread: Thread? = null
     private var pool: ThreadPoolExecutor? = null
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
-    private val activeTokenTracks = ConcurrentHashMap<String, File>()
+    private val activeTokenSources = ConcurrentHashMap<String, MediaSource>()
 
     val sessionSecret: String = ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
@@ -89,7 +101,20 @@ class StationLocalHttpServer(private val audioDir: File) {
         if (!canonicalFile.isFile || !canonicalFile.path.startsWith(canonicalRoot.path + File.separator)) {
             return false
         }
-        activeTokenTracks[trackKey] = canonicalFile
+        activeTokenSources[trackKey] = MediaSource.LocalFile(canonicalFile)
+        return true
+    }
+
+    fun registerContentUri(trackKey: String, uri: Uri): Boolean {
+        val ctx = appContext ?: return false
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return false
+        val len = runCatching {
+            ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                if (afd.length >= 0L) afd.length else afd.parcelFileDescriptor.statSize
+            } ?: -1L
+        }.getOrDefault(-1L)
+        if (len <= 0L) return false
+        activeTokenSources[trackKey] = MediaSource.ContentUri(uri, len)
         return true
     }
 
@@ -111,7 +136,7 @@ class StationLocalHttpServer(private val audioDir: File) {
         pool = null
         activeSockets.toList().forEach { s -> runCatching { s.close() } }
         activeSockets.clear()
-        activeTokenTracks.clear()
+        activeTokenSources.clear()
     }
 
     private fun handleClientSafe(socket: Socket) {
@@ -153,22 +178,36 @@ class StationLocalHttpServer(private val audioDir: File) {
                 return
             }
             val trackKey = segs[2].substringBeforeLast('.')
-            val file = activeTokenTracks[trackKey]
-            if (file == null || !file.isFile) {
+            val source = activeTokenSources[trackKey]
+            if (source == null) {
                 writeSimpleError(out, 404, "Not Found")
                 return
             }
-            val canonicalRoot = audioDir.canonicalFile
-            if (!file.canonicalPath.startsWith(canonicalRoot.path + File.separator)) {
-                writeSimpleError(out, 403, "Forbidden")
-                return
+            val totalLen = when (source) {
+                is MediaSource.LocalFile -> {
+                    val file = source.file
+                    if (!file.isFile) {
+                        writeSimpleError(out, 404, "Not Found")
+                        return
+                    }
+                    val canonicalRoot = audioDir.canonicalFile
+                    if (!file.canonicalPath.startsWith(canonicalRoot.path + File.separator)) {
+                        writeSimpleError(out, 403, "Forbidden")
+                        return
+                    }
+                    file.length()
+                }
+                is MediaSource.ContentUri -> source.sizeBytes
             }
-            val totalLen = file.length()
             if (totalLen <= 0L) {
                 writeSimpleError(out, 404, "Empty")
                 return
             }
-            val ext = segs[2].substringAfterLast('.', file.extension).lowercase()
+            val defaultExt = when (source) {
+                is MediaSource.LocalFile -> source.file.extension
+                is MediaSource.ContentUri -> "mp3"
+            }
+            val ext = segs[2].substringAfterLast('.', defaultExt).lowercase()
             val mime = mimeForExt(ext)
             val range = if (method == "GET") parseHttpRange(rangeHeader, totalLen) else HttpRangeSpec.Full
             when (range) {
@@ -190,7 +229,7 @@ class StationLocalHttpServer(private val audioDir: File) {
                         "Content-Length: $sliceLen\r\n" +
                         "Connection: close\r\n\r\n"
                     out.write(hdr.toByteArray(Charsets.US_ASCII))
-                    if (method == "GET") streamRange(file, range.start, sliceLen, out)
+                    if (method == "GET") streamSourceRange(source, range.start, sliceLen, out)
                     out.flush()
                 }
                 is HttpRangeSpec.Full -> {
@@ -200,7 +239,7 @@ class StationLocalHttpServer(private val audioDir: File) {
                         "Content-Length: $totalLen\r\n" +
                         "Connection: close\r\n\r\n"
                     out.write(hdr.toByteArray(Charsets.US_ASCII))
-                    if (method == "GET") streamRange(file, 0L, totalLen, out)
+                    if (method == "GET") streamSourceRange(source, 0L, totalLen, out)
                     out.flush()
                 }
             }
@@ -208,6 +247,30 @@ class StationLocalHttpServer(private val audioDir: File) {
         } finally {
             activeSockets.remove(socket)
             runCatching { socket.close() }
+        }
+    }
+
+    private fun streamSourceRange(source: MediaSource, offset: Long, length: Long, out: BufferedOutputStream) {
+        when (source) {
+            is MediaSource.LocalFile -> streamRange(source.file, offset, length, out)
+            is MediaSource.ContentUri -> {
+                val ctx = appContext ?: return
+                ctx.contentResolver.openAssetFileDescriptor(source.uri, "r")?.use { afd ->
+                    FileInputStream(afd.fileDescriptor).use { fis ->
+                        val baseStart = if (afd.startOffset > 0L) afd.startOffset else 0L
+                        fis.channel.position(baseStart + offset)
+                        val buf = ByteArray(32 * 1024)
+                        var remaining = length
+                        while (remaining > 0L && running.get()) {
+                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                            val n = fis.read(buf, 0, toRead)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            remaining -= n
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -37,18 +37,36 @@ object XrayConfigSanitizer {
             is JsonObject -> buildJsonArray { add(parsed) }
             else -> return emptyList()
         }
-        return array.mapIndexedNotNull { idx, elem ->
-            val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
-            val outbounds = obj["outbounds"] as? JsonArray ?: return@mapIndexedNotNull null
+        val out = mutableListOf<VpnProfileEntry>()
+        for (elem in array) {
+            val wrapperObj = elem as? JsonObject ?: continue
+            val wrappedConfig = wrapperObj["config"] as? JsonObject
+            val obj = wrappedConfig ?: wrapperObj
+            val outbounds = obj["outbounds"] as? JsonArray ?: continue
             val hasProxyOutbound = outbounds.any { ob ->
                 val proto = (ob as? JsonObject)?.get("protocol")?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
                 proto.isNotBlank() && proto != "freedom" && proto != "blackhole" && proto != "dns"
             }
-            if (!hasProxyOutbound) return@mapIndexedNotNull null
-            val remarks = obj["remarks"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (!hasProxyOutbound) continue
+            val idx = out.size
+            val remarks = wrapperObj["remarks"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                .ifBlank { obj["remarks"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty() }
                 .ifBlank { "Сервер #${idx + 1}" }
-            VpnProfileEntry(index = idx, remarks = remarks, template = sanitizeProfileObject(obj))
+            out += VpnProfileEntry(index = idx, remarks = remarks, template = sanitizeProfileObject(obj))
         }
+        return out
+    }
+
+    fun serializeCache(profiles: List<VpnProfileEntry>): String {
+        val arr = buildJsonArray {
+            profiles.forEach { entry ->
+                add(buildJsonObject {
+                    put("remarks", entry.remarks)
+                    put("config", entry.template)
+                })
+            }
+        }
+        return arr.toString()
     }
 
     fun renderConfigForPort(profile: VpnProfileEntry, socksPort: Int): String {
