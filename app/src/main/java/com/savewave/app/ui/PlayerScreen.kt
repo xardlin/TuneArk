@@ -10,19 +10,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,13 +34,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -49,8 +56,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +98,9 @@ import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.station.DiscoveredStation
 import com.savewave.app.station.StationCastUiState
 import com.savewave.app.station.StationConnStatus
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private enum class PlayerViewMode(val label: String) {
     COVER("Обложка"),
@@ -115,7 +123,6 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     var showSleepDialog by remember { mutableStateOf(false) }
     var showEqDialog by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
-    var showCarMode by rememberSaveable { mutableStateOf(false) }
     var showStationDialog by rememberSaveable { mutableStateOf(false) }
     var showYandexOAuth by rememberSaveable { mutableStateOf(false) }
 
@@ -132,60 +139,91 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     } else player
 
     val durationFloat = effectivePlayer.durationMs.coerceAtLeast(1L).toFloat()
-    val displayPosMs = (dragPosMs?.toLong() ?: effectivePlayer.positionMs).coerceIn(0L, effectivePlayer.durationMs.coerceAtLeast(0L))
+    val displayPosMs = (dragPosMs?.roundToLong() ?: effectivePlayer.positionMs).coerceIn(0L, effectivePlayer.durationMs.coerceAtLeast(0L))
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.fillMaxWidth().height(36.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            val segShape = RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    .height(36.dp)
+                    .clip(segShape)
+                    .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.11f), Color(0xFF131B36).copy(alpha = 0.44f))))
+                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.10f))), segShape)
+                    .padding(2.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PlayerViewMode.entries.forEach { mode ->
-                    val text = if (mode == PlayerViewMode.QUEUE && player.queue.isNotEmpty()) {
-                        "${mode.label} (${player.queue.size})"
-                    } else {
-                        mode.label
+                    val selected = viewMode == mode
+                    val modeIcon = when (mode) {
+                        PlayerViewMode.COVER -> Icons.Default.Album
+                        PlayerViewMode.LYRICS -> Icons.Default.Lyrics
+                        PlayerViewMode.QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
                     }
-                    PlayerGlassPill(
-                        text = text,
-                        selected = viewMode == mode,
-                        onClick = { viewMode = mode }
-                    )
+                    val badge = if (mode == PlayerViewMode.QUEUE && player.queue.isNotEmpty()) {
+                        if (player.queue.size > 99) "99+" else player.queue.size.toString()
+                    } else null
+                    val itemShape = RoundedCornerShape(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clip(itemShape)
+                            .background(
+                                if (selected) Brush.horizontalGradient(listOf(Color(0xFF67E8F9).copy(alpha = 0.30f), Color(0xFF7C3AED).copy(alpha = 0.32f)))
+                                else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                            )
+                            .clickable(role = Role.Tab) { viewMode = mode }
+                            .padding(horizontal = if (badge != null) 9.dp else 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            modeIcon,
+                            contentDescription = mode.label,
+                            modifier = Modifier.size(17.dp),
+                            tint = if (selected) Color(0xFF67E8F9) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                        )
+                        if (badge != null) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PlayerGlassPill(
-                    text = "Режим авто",
-                    icon = Icons.Default.DirectionsCar,
-                    selected = showCarMode,
-                    onClick = { showCarMode = true }
-                )
-                PlayerGlassPill(
-                    text = if (isStationConnected) "Станция" else "Колонка",
-                    icon = if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
-                    selected = isStationConnected,
-                    onClick = {
-                        showStationDialog = true
-                        if (!isStationConnected) viewModel.discoverStations()
-                    }
-                )
-            }
+            Spacer(Modifier.weight(1f))
+            PlayerGlassPill(
+                text = null,
+                contentDescription = "Режим авто",
+                icon = Icons.Default.DirectionsCar,
+                selected = false,
+                onClick = { viewModel.setCarModeVisible(true) }
+            )
+            PlayerGlassPill(
+                text = if (isStationConnected) "Станция" else "Колонка",
+                icon = if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                selected = isStationConnected,
+                onClick = {
+                    showStationDialog = true
+                    if (!isStationConnected) viewModel.discoverStations()
+                }
+            )
         }
 
         Box(
@@ -211,7 +249,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             }
         }
 
-        GlassCard(cornerRadius = 24.dp, highlight = true, contentPadding = 12.dp) {
+        GlassCard(cornerRadius = 22.dp, highlight = true, contentPadding = 10.dp) {
             Slider(
                 value = displayPosMs.toFloat().coerceIn(0f, durationFloat),
                 onValueChange = { dragPosMs = it },
@@ -235,112 +273,125 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { viewModel.toggleShuffle() }) {
+                IconButton(onClick = { viewModel.toggleShuffle() }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.Shuffle,
                         contentDescription = "Перемешать",
+                        modifier = Modifier.size(20.dp),
                         tint = if (player.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = { viewModel.skipPrev() }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(32.dp))
+                IconButton(onClick = { viewModel.skipPrev() }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Назад", modifier = Modifier.size(28.dp))
                 }
                 FilledIconButton(
                     onClick = { viewModel.togglePlayPause() },
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(56.dp)
                         .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                     shape = CircleShape
                 ) {
                     Icon(
                         if (effectivePlayer.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Старт/Пауза",
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
-                IconButton(onClick = { viewModel.skipNext() }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(32.dp))
+                IconButton(onClick = { viewModel.skipNext() }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(28.dp))
                 }
-                IconButton(onClick = { viewModel.toggleRepeat() }) {
+                IconButton(onClick = { viewModel.toggleRepeat() }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.Repeat,
                         contentDescription = "Повтор",
+                        modifier = Modifier.size(20.dp),
                         tint = if (player.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().height(38.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box {
-                    val speedLabel = if (abs(player.playbackSpeed - 1.0f) < 0.01f) "1.0x" else "${player.playbackSpeed}x"
-                    TextButton(onClick = { showSpeedMenu = true }) {
-                        Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Скорость $speedLabel")
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    val speedLabel = if (abs(player.playbackSpeed - 1.0f) < 0.01f) "1.0x" else String.format(Locale.US, "%.2f", player.playbackSpeed).trimEnd('0').trimEnd('.') + "x"
+                    val speedNonDefault = abs(player.playbackSpeed - 1.0f) >= 0.01f
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSpeedMenu = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Speed,
+                            contentDescription = "Скорость",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (speedNonDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            speedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (speedNonDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
                         listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
                             DropdownMenuItem(
                                 text = { Text("${spd}x") },
-                                onClick = {
-                                    showSpeedMenu = false
-                                    viewModel.setPlaybackSpeed(spd)
-                                }
+                                onClick = { showSpeedMenu = false; viewModel.setPlaybackSpeed(spd) }
                             )
                         }
                     }
                 }
-
-                TextButton(onClick = { showEqDialog = true }) {
+                IconButton(onClick = { showEqDialog = true }, modifier = Modifier.weight(1f).height(38.dp)) {
                     Icon(
                         Icons.Default.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = if (eqState.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("EQ")
-                }
-
-                TextButton(onClick = { showSleepDialog = true }) {
-                    Icon(
-                        Icons.Default.Bedtime,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = if (player.sleepRemainingSec > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (player.sleepRemainingSec > 0L) formatMmSs(player.sleepRemainingSec * 1000L) else "Сон"
+                        contentDescription = "Эквалайзер",
+                        modifier = Modifier.size(19.dp),
+                        tint = if (eqState.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                IconButton(onClick = { viewModel.toggleStopAfterCurrent() }) {
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSleepDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Bedtime,
+                            contentDescription = "Таймер сна",
+                            modifier = Modifier.size(19.dp),
+                            tint = if (player.sleepRemainingSec > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (player.sleepRemainingSec > 0L) {
+                            Text(
+                                formatMmSs(player.sleepRemainingSec * 1000L),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = { viewModel.toggleStopAfterCurrent() }, modifier = Modifier.weight(1f).height(38.dp)) {
                     Icon(
                         Icons.Default.StopCircle,
                         contentDescription = "Стоп после трека",
+                        modifier = Modifier.size(19.dp),
                         tint = if (stopAfterCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
-    }
-
-    if (showCarMode) {
-        CarModeDialog(
-            player = effectivePlayer,
-            stopAfterCurrent = stopAfterCurrent,
-            onTogglePlayPause = { viewModel.togglePlayPause() },
-            onPrev = { viewModel.skipPrev() },
-            onNext = { viewModel.skipNext() },
-            onSeekRelative = { viewModel.seekRelative(it) },
-            onToggleStopAfterCurrent = { viewModel.toggleStopAfterCurrent() },
-            onDismiss = { showCarMode = false }
-        )
     }
 
     if (showStationDialog) {
@@ -399,9 +450,10 @@ private fun CoverArtworkPane(player: PlayerUiState, coverBitmap: Bitmap?) {
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
+                .fillMaxWidth(0.62f)
+                .widthIn(max = 220.dp)
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.linearGradient(
                         listOf(Color(0xFF2B2246), Color(0xFF1A2D42), Color(0xFF0E1322))
@@ -432,10 +484,10 @@ private fun CoverArtworkPane(player: PlayerUiState, coverBitmap: Bitmap?) {
                 )
             }
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             text = player.title,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -746,9 +798,10 @@ private fun EqualizerDialog(
 
 @Composable
 private fun PlayerGlassPill(
-    text: String,
+    text: String?,
     selected: Boolean,
     icon: ImageVector? = null,
+    contentDescription: String? = text,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -770,33 +823,37 @@ private fun PlayerGlassPill(
     } else {
         Brush.linearGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f)))
     }
+    val hasText = !text.isNullOrBlank()
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(36.dp)
             .clip(shape)
             .background(fill)
             .border(1.dp, border, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = if (hasText) 11.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (icon != null) {
             Icon(
                 icon,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
+                contentDescription = contentDescription,
+                modifier = Modifier.size(17.dp),
                 tint = if (selected) Color(0xFF67E8F9) else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-            maxLines = 1,
-            softWrap = false
-        )
+        if (hasText) {
+            Text(
+                text = text!!,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -804,11 +861,11 @@ private fun formatMmSs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val min = totalSec / 60L
     val sec = totalSec % 60L
-    return "%d:%02d".format(min, sec)
+    return String.format(Locale.US, "%d:%02d", min, sec)
 }
 
 @Composable
-private fun CarModeDialog(
+fun CarModeScreen(
     player: PlayerUiState,
     stopAfterCurrent: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -818,21 +875,22 @@ private fun CarModeDialog(
     onToggleStopAfterCurrent: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060911))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF060911)
-        ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compactLandscape = maxHeight < 480.dp
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.systemBars)
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = if (compactLandscape) {
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                } else {
+                    Modifier.fillMaxSize()
+                },
+                verticalArrangement = if (compactLandscape) Arrangement.spacedBy(16.dp) else Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -843,7 +901,6 @@ private fun CarModeDialog(
                     Text("Режим авто", style = MaterialTheme.typography.titleMedium, color = Color(0xFF67E8F9))
                     OutlinedButton(onClick = onDismiss) { Text("Закрыть") }
                 }
-                Spacer(Modifier.height(16.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         player.title,
@@ -863,7 +920,6 @@ private fun CarModeDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -883,7 +939,6 @@ private fun CarModeDialog(
                         Icon(Icons.Default.SkipNext, contentDescription = "Вперёд", modifier = Modifier.size(38.dp))
                     }
                 }
-                Spacer(Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

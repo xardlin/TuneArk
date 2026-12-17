@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -60,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.savewave.app.station.StationConnStatus
+import com.savewave.app.ui.CarModeScreen
 import com.savewave.app.ui.CrossSearchTab
 import com.savewave.app.ui.ExportCloudTab
 import com.savewave.app.ui.ImportTab
@@ -148,6 +151,7 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
     val banner by vm.bannerMessage.collectAsState()
     val busy by vm.busyMessage.collectAsState()
     val player by vm.playerState.collectAsState()
+    val showCarMode by vm.showCarMode.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(openPlayerSignal) {
@@ -178,7 +182,9 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
         return
     }
 
-    Scaffold(
+    val scopeCarMode = showCarMode
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -313,5 +319,32 @@ private fun SaveWaveRoot(vm: SaveWaveViewModel = viewModel(), openPlayerSignal: 
                 }
             }
         }
+    }
+    if (scopeCarMode) {
+        val stopAfterCurrent by vm.stopAfterCurrent.collectAsState()
+        val stationCast by vm.stationCastState.collectAsState()
+        val isStationConnected = stationCast.status == StationConnStatus.CONNECTED
+        val castActiveTrack = stationCast.activeQueue.getOrNull(stationCast.activeIndex)
+        val effectivePlayer = if (isStationConnected) {
+            player.copy(
+                isPlaying = stationCast.playerState.status == "playing",
+                title = castActiveTrack?.title ?: stationCast.playerState.title.ifBlank { player.title },
+                artist = castActiveTrack?.artist ?: stationCast.playerState.artist.ifBlank { player.artist },
+                positionMs = (stationCast.playerState.progressSec * 1000.0).toLong().coerceAtLeast(0L),
+                durationMs = (stationCast.playerState.durationSec * 1000.0).toLong().coerceAtLeast((castActiveTrack?.durationSec ?: 0L) * 1000L)
+            )
+        } else player
+        BackHandler { vm.setCarModeVisible(false) }
+        CarModeScreen(
+            player = effectivePlayer,
+            stopAfterCurrent = stopAfterCurrent,
+            onTogglePlayPause = { vm.togglePlayPause() },
+            onPrev = { vm.skipPrev() },
+            onNext = { vm.skipNext() },
+            onSeekRelative = { vm.seekRelative(it) },
+            onToggleStopAfterCurrent = { vm.toggleStopAfterCurrent() },
+            onDismiss = { vm.setCarModeVisible(false) }
+        )
+    }
     }
 }

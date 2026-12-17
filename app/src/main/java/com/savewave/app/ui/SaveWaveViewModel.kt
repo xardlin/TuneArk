@@ -200,6 +200,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
+    private val _showCarMode = MutableStateFlow(false)
+    val showCarMode: StateFlow<Boolean> = _showCarMode.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var lastLoadedTrackId: String? = null
@@ -210,6 +213,11 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         _selectedPlaylistId.value = store.state.value.playlists.firstOrNull()?.id
         connectPlayer()
         startProgressTicker()
+        reconcileDownloads()
+    }
+
+    fun setCarModeVisible(visible: Boolean) {
+        _showCarMode.value = visible
     }
 
     private fun connectPlayer() {
@@ -1136,7 +1144,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun reconcileDownloads() {
         viewModelScope.launch(Dispatchers.IO) {
-            store.reconcileMissingLocalFiles()
+            if (store.reconcileMissingLocalFiles() > 0) {
+                withContext(Dispatchers.Main) { syncPlayerUi() }
+            }
         }
     }
 
