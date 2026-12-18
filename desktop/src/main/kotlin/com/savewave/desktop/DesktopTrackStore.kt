@@ -3,6 +3,7 @@ package com.savewave.desktop
 import com.savewave.app.data.AtomicFiles
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
+import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.CloudAccountConfig
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
@@ -293,6 +294,51 @@ class DesktopTrackStore(
                     skipSilence = skipSilence ?: cur.skipSilence
                 )
             )
+        }
+    }
+
+    fun updateThemeSettings(
+        themeId: AppThemeId? = null,
+        fogSpeed: Float? = null,
+        fogIntensity: Float? = null,
+        dynamicCoverFog: Boolean? = null
+    ) {
+        synchronized(lock) {
+            val cur = _state.value
+            val nextTheme = themeId ?: cur.effectiveTheme
+            val nextSpeed = fogSpeed?.let { if (it.isFinite()) it.coerceIn(0f, 1.5f) else cur.effectiveFogSpeed } ?: cur.effectiveFogSpeed
+            val nextInt = fogIntensity?.let { if (it.isFinite()) it.coerceIn(0f, 1.4f) else cur.effectiveFogIntensity } ?: cur.effectiveFogIntensity
+            persistLocked(
+                cur.copy(
+                    themeId = nextTheme,
+                    amoledTheme = nextTheme == AppThemeId.AMOLED,
+                    fogSpeed = nextSpeed,
+                    fogIntensity = nextInt,
+                    dynamicCoverFog = dynamicCoverFog ?: cur.dynamicCoverFog
+                )
+            )
+        }
+    }
+
+    fun upsertImportedPlaylist(playlist: PlaylistEntry, incomingTracks: List<TrackItem>): SyncResult {
+        val now = System.currentTimeMillis()
+        val deduped = incomingTracks.distinctBy { it.id }.map { it.copy(addedAtEpochMs = if (it.addedAtEpochMs > 0L) it.addedAtEpochMs else now, updatedAtMs = now) }
+        return synchronized(lock) {
+            val cur = _state.value
+            val cleanPl = playlist.copy(updatedAtMs = now, lastSyncedMs = now)
+            val plIds = deduped.map { it.id }.toSet()
+            val nextPlaylists = cur.playlists.filterNot { it.id == cleanPl.id } + cleanPl
+            val existingKeys = cur.tracks.filter { it.playlistId == cleanPl.id }.map { "${it.artist.lowercase()}|${it.title.lowercase()}" }.toSet()
+            val addedTracks = deduped.filter { "${it.artist.lowercase()}|${it.title.lowercase()}" !in existingKeys }
+            persistLocked(
+                cur.copy(
+                    playlists = nextPlaylists,
+                    tracks = cur.tracks + addedTracks,
+                    deletedPlaylistIds = cur.deletedPlaylistIds - cleanPl.id,
+                    deletedTrackIds = cur.deletedTrackIds - plIds
+                )
+            )
+            SyncResult(added = addedTracks.size, kept = deduped.size - addedTracks.size)
         }
     }
 

@@ -60,6 +60,10 @@ import com.savewave.app.sync.LanSyncServer
 import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.importer.DesktopPlaylistImporter
+import com.savewave.desktop.media.DesktopArtworkAndLyrics
+import com.savewave.desktop.media.DesktopArtworkData
+import com.savewave.desktop.media.DesktopLyricsResult
 import com.savewave.desktop.media.SystemMediaBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -101,10 +105,16 @@ fun TuneArkDesktopApp(
     val cloudClient = remember { CloudSyncClient() }
     val dlnaClient = remember { DlnaCastClient() }
     val googleCastClient = remember { GoogleCastV2Client() }
+    val artworkLyricsRepo = remember { DesktopArtworkAndLyrics(store.dataDir) }
+    val playlistImporter = remember { DesktopPlaylistImporter() }
     val updateHttp = remember { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
     var updateInfo by remember { mutableStateOf<DesktopReleaseCheckResult?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.1.0"
+    var isImporting by remember { mutableStateOf(false) }
+    var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
+    var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
+    var lyricsLoading by remember { mutableStateOf(false) }
+    val currentAppVersion = "1.2.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
@@ -140,16 +150,48 @@ fun TuneArkDesktopApp(
     }
 
     DisposableEffect(Unit) {
-        onDispose { googleCastClient.disconnect() }
+        onDispose {
+            googleCastClient.disconnect()
+            artworkLyricsRepo.close()
+        }
+    }
+
+    LaunchedEffect(player.currentTrackId, db.tracks.size) {
+        val tr = player.currentTrackId?.let { id -> db.tracks.firstOrNull { it.id == id } }
+        if (tr == null) {
+            currentArtwork = null
+            currentLyrics = DesktopLyricsResult()
+            lyricsLoading = false
+            return@LaunchedEffect
+        }
+        lyricsLoading = true
+        try {
+            coroutineScope {
+                val artJob = async { artworkLyricsRepo.loadArtwork(tr) }
+                val lyrJob = async { artworkLyricsRepo.loadLyrics(tr) }
+                currentArtwork = artJob.await()
+                currentLyrics = lyrJob.await()
+            }
+        } finally {
+            lyricsLoading = false
+        }
     }
 
     LaunchedEffect(db.replayGainEnabled) {
         engine.setReplayGainEnabled(db.replayGainEnabled)
     }
 
-    MaterialTheme(colorScheme = TuneArkDesktopColors) {
-        DesktopLiquidBackdrop {
-            Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+    val dynamicTint = if (db.dynamicCoverFog && currentArtwork != null) {
+        currentArtwork!!.accentPrimary to currentArtwork!!.accentSecondary
+    } else null
+
+    DesktopLiquidBackdrop(
+        themeId = db.effectiveTheme,
+        fogSpeed = db.effectiveFogSpeed,
+        fogIntensity = db.effectiveFogIntensity,
+        dynamicGlowTint = dynamicTint
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                 Row(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -205,6 +247,31 @@ fun TuneArkDesktopApp(
                                 onAddTrackToPlaylist = { tid, pid ->
                                     if (store.addTrackToPlaylist(tid, pid, copy = true)) {
                                         scope.launch { snackbar.showSnackbar("Трек скопирован в плейлист") }
+                                    }
+                                },
+                                isImporting = isImporting,
+                                onImportUrl = { rawUrl ->
+                                    if (isImporting) return@DesktopLibraryTab
+                                    isImporting = true
+                                    scope.launch {
+                                        try {
+                                            playlistImporter.importUrl(rawUrl).onSuccess { (pl, tracks) ->
+                                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                                                snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
+                                            }.onFailure { snackbar.showSnackbar("Импорт: ${it.message}") }
+                                        } finally { isImporting = false }
+                                    }
+                                },
+                                onImportPlaylistFile = { file ->
+                                    if (isImporting) return@DesktopLibraryTab
+                                    isImporting = true
+                                    scope.launch {
+                                        try {
+                                            playlistImporter.importPlaylistFile(file).onSuccess { (pl, tracks) ->
+                                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                                                snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
+                                            }.onFailure { snackbar.showSnackbar("Файл: ${it.message}") }
+                                        } finally { isImporting = false }
                                     }
                                 }
                             )
@@ -427,6 +494,9 @@ fun TuneArkDesktopApp(
                                 },
                                 onOpenUpdateUrl = { url -> SystemMediaBridge.openExternalUrl(url) },
                                 onToggleReplayGain = { en -> store.updateDspSettings(replayGainEnabled = en) },
+                                onUpdateTheme = { tid, spd, inten, dyn ->
+                                    store.updateThemeSettings(themeId = tid, fogSpeed = spd, fogIntensity = inten, dynamicCoverFog = dyn)
+                                },
                                 onExportBackup = { file, pass ->
                                     scope.launch {
                                         val res = withContext(Dispatchers.Default) {
@@ -466,6 +536,9 @@ fun TuneArkDesktopApp(
 
                     DesktopNowPlayingPane(
                         player = player,
+                        artworkBitmap = currentArtwork?.bitmap,
+                        lyrics = currentLyrics,
+                        lyricsLoading = lyricsLoading,
                         volume01 = volume01,
                         eqBandsDb = eqBands,
                         mpvAvailable = engine.available,
@@ -489,4 +562,3 @@ fun TuneArkDesktopApp(
             }
         }
     }
-}

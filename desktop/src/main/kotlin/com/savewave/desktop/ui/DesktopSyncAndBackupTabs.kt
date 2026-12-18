@@ -1,5 +1,6 @@
 package com.savewave.desktop.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.savewave.app.cast.LanCastDevice
 import com.savewave.app.model.AppDatabaseState
+import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.CloudAccountConfig
 import com.savewave.app.model.CloudSyncTransportMode
 import com.savewave.app.network.DesktopReleaseCheckResult
@@ -272,6 +275,7 @@ fun DesktopBackupAndSettingsTab(
     onCheckUpdates: () -> Unit,
     onOpenUpdateUrl: (String) -> Unit,
     onToggleReplayGain: (Boolean) -> Unit,
+    onUpdateTheme: (AppThemeId?, Float?, Float?, Boolean?) -> Unit,
     onExportBackup: (File, String?) -> Unit,
     onImportBackup: (File, String?) -> Unit
 ) {
@@ -305,6 +309,51 @@ fun DesktopBackupAndSettingsTab(
                 ) {
                     Text("ReplayGain (выравнивание громкости)")
                     Switch(checked = db.replayGainEnabled, onCheckedChange = onToggleReplayGain)
+                }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            var sliderSpeed by remember(db.effectiveFogSpeed) { mutableStateOf(db.effectiveFogSpeed) }
+            var sliderIntensity by remember(db.effectiveFogIntensity) { mutableStateOf(db.effectiveFogIntensity) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Внешний вид и туман (Liquid Glass)", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppThemeId.entries.filter { it != AppThemeId.CUSTOM }.forEach { tid ->
+                        FilterChip(
+                            selected = db.effectiveTheme == tid,
+                            onClick = { onUpdateTheme(tid, null, null, null) },
+                            label = { Text(tid.label) }
+                        )
+                    }
+                }
+                Text("Скорость тумана (${(sliderSpeed * 100).toInt()}%)", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = sliderSpeed,
+                    onValueChange = { sliderSpeed = it },
+                    onValueChangeFinished = { onUpdateTheme(null, sliderSpeed, null, null) },
+                    valueRange = 0f..1.5f
+                )
+                Text("Яркость свечения (${(sliderIntensity * 100).toInt()}%)", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = sliderIntensity,
+                    onValueChange = { sliderIntensity = it },
+                    onValueChangeFinished = { onUpdateTheme(null, null, sliderIntensity, null) },
+                    valueRange = 0f..1.4f
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Подсветка тумана в тон обложки", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = db.dynamicCoverFog,
+                        onCheckedChange = { onUpdateTheme(null, null, null, it) }
+                    )
                 }
             }
         }

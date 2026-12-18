@@ -1,5 +1,6 @@
 package com.savewave.desktop
 
+import com.savewave.app.model.AppThemeId
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
@@ -7,6 +8,8 @@ import com.savewave.app.model.TrackStatus
 import com.savewave.app.sync.LibraryMergeEngine
 import com.savewave.desktop.audio.LibMpvCommands
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.importer.DesktopPlaylistImporter
+import com.savewave.desktop.media.DesktopArtworkAndLyrics
 import com.savewave.desktop.media.SystemMediaBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,6 +137,40 @@ class DesktopModuleTest {
         } finally {
             if (prev == null) System.clearProperty("tuneark.mediaKeys")
             else System.setProperty("tuneark.mediaKeys", prev)
+        }
+    }
+
+    @Test
+    fun desktopThemeSettingsImporterDedupeAndArtworkGuardsWorkSafely() = kotlinx.coroutines.runBlocking {
+        val root = Files.createTempDirectory("tuneark_desktop_v120").toFile()
+        try {
+            val store = DesktopTrackStore(dataDir = root)
+            store.updateThemeSettings(themeId = AppThemeId.EMERALD, fogSpeed = 0.8f, fogIntensity = 1.1f, dynamicCoverFog = false)
+            val reloaded = DesktopTrackStore(dataDir = root)
+            assertEquals(AppThemeId.EMERALD, reloaded.state.value.effectiveTheme)
+            assertEquals(0.8f, reloaded.state.value.effectiveFogSpeed, 0.01f)
+            assertFalse(reloaded.state.value.dynamicCoverFog)
+
+            val m3uFile = File(root, "road.m3u8")
+            m3uFile.writeText("\uFEFF#EXTM3U\n#EXTINF:180,Daft Punk - Voyager\nsong.mp3\n#EXTINF:180,Daft Punk - Voyager\nsong.mp3\n", Charsets.UTF_8)
+            val importer = DesktopPlaylistImporter()
+            val (pl, tracks) = importer.importPlaylistFile(m3uFile).getOrThrow()
+            assertEquals("road", pl.name)
+            val sync1 = reloaded.upsertImportedPlaylist(pl, tracks)
+            val sync2 = reloaded.upsertImportedPlaylist(pl, tracks)
+            assertEquals(1, sync1.added)
+            assertEquals(0, sync2.added)
+
+            val artRepo = DesktopArtworkAndLyrics(root)
+            try {
+                // Reject oversized embedded buffer (>4 MB) before ImageIO decode
+                assertEquals(null, artRepo.decodeBoundedImage(ByteArray(4_100_000)))
+                assertEquals(null, artRepo.decodeBoundedImage(byteArrayOf(1, 2, 3, 4)))
+            } finally {
+                artRepo.close()
+            }
+        } finally {
+            root.deleteRecursively()
         }
     }
 }

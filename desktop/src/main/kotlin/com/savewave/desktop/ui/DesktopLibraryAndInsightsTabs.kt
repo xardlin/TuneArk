@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
@@ -62,11 +63,15 @@ fun DesktopLibraryTab(
     onRenamePlaylist: (String, String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
-    onAddTrackToPlaylist: (String, String) -> Unit
+    onAddTrackToPlaylist: (String, String) -> Unit,
+    isImporting: Boolean,
+    onImportUrl: (String) -> Unit,
+    onImportPlaylistFile: (File) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<com.savewave.app.model.PlaylistEntry?>(null) }
     var playlistForMenuTrack by remember { mutableStateOf<String?>(null) }
     val selectedPl = remember(db.playlists, selectedPlaylistId) { db.playlists.firstOrNull { it.id == selectedPlaylistId } }
@@ -102,6 +107,10 @@ fun DesktopLibraryTab(
                     OutlinedButton(onClick = { showCreatePlaylist = true }, shape = RoundedCornerShape(14.dp)) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Text(" Плейлист")
+                    }
+                    OutlinedButton(enabled = !isImporting, onClick = { showImportDialog = true }, shape = RoundedCornerShape(14.dp)) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null)
+                        Text(if (isImporting) " Импорт…" else " Ссылка/M3U")
                     }
                     Button(
                         onClick = {
@@ -267,6 +276,50 @@ fun DesktopLibraryTab(
                 Button(enabled = editName.isNotBlank(), onClick = { onRenamePlaylist(targetPl.id, editName); playlistToRename = null }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { playlistToRename = null }) { Text("Отмена") } }
+        )
+    }
+
+    if (showImportDialog) {
+        var linkText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text("Импорт плейлиста или трека") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Вставьте ссылку ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Bandcamp или выберите файл M3U/M3U8/CUE.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = linkText,
+                        onValueChange = { linkText = it },
+                        label = { Text("HTTPS-ссылка") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val chooser = JFileChooser().apply { dialogTitle = "Выберите M3U / M3U8 / CUE файл" }
+                            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                showImportDialog = false
+                                chooser.selectedFile?.let(onImportPlaylistFile)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Выбрать файл (.m3u / .m3u8 / .cue)") }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = linkText.isNotBlank(),
+                    onClick = {
+                        val u = linkText
+                        showImportDialog = false
+                        onImportUrl(u)
+                    }
+                ) { Text("Импортировать") }
+            },
+            dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Отмена") } }
         )
     }
 }

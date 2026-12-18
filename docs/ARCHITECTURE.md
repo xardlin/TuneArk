@@ -16,10 +16,11 @@
 - `importer/`, `healer/TrackMatcher.kt`, `mix/`, `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
 
 ### `:desktop` (`desktop/src/main/kotlin/com/savewave/desktop`) — Compose Multiplatform Desktop
-- `DesktopTrackStore.kt` — единая JSON-схема медиатеки в каталоге ОС, сканер папок (`jaudiotagger` + ReplayGain) и редактор плейлистов с tombstones (`deletedPlaylistIds`, `deletedTrackIds`).
-- `audio/LibMpvNative.kt` & `LibMpvPlaybackEngine.kt` — обвязка `libmpv` через JNA (`compose.application.resources.dir` + системный fallback, gapless, speed, ReplayGain, `lavfi` EQ).
-- `ui/` (`DesktopLiquidBackdrop.kt`, `DesktopApp.kt`, `DesktopPlayerPane.kt`, `DesktopLibraryAndInsightsTabs.kt`, `DesktopSyncAndBackupTabs.kt`) — Liquid Glass UI, управление плейлистами, E2EE-синк, DLNA/Cast и проверка обновлений.
-- `media/SystemMediaBridge.kt` — глобальные медиа-клавиши Windows (`RegisterHotKey` без хуков), шорткаты окна и упаковка `.msi` (с встроенным `libmpv`) / `.dmg` / `.deb` с автопубликацией в GitHub Release.
+- `DesktopTrackStore.kt` — единая JSON-схема медиатеки в каталоге ОС, сканер папок (`jaudiotagger` + ReplayGain), редактор плейлистов с tombstones (`deletedPlaylistIds`, `deletedTrackIds`) и настройки темы.
+- `audio/LibMpvNative.kt` & `LibMpvPlaybackEngine.kt` — обвязка `libmpv` через JNA (`compose.application.resources.dir` + `SetDllDirectoryW` + системный fallback, gapless, speed, ReplayGain, `lavfi` EQ).
+- `media/` (`DesktopArtworkAndLyrics.kt`, `SystemMediaBridge.kt`) — декодирование обложек с защитой от pixel-bomb/OOM, LRC-тексты (`LrcParser` + `lrclib.net`), глобальные медиа-клавиши Windows (`RegisterHotKey`), шорткаты и упаковка `.msi`/`.dmg`/`.deb` с автопубликацией в GitHub Release.
+- `importer/DesktopPlaylistImporter.kt` — импорт плейлистов по ссылкам (`LinkResolver`, `YandexMusicImporter`, `VkPlaylistImporter`, `MultiPlatformImporter`) и `.m3u/.m3u8/.cue`.
+- `ui/` (`DesktopLiquidBackdrop.kt`, `DesktopApp.kt`, `DesktopPlayerPane.kt`, `DesktopLibraryAndInsightsTabs.kt`, `DesktopSyncAndBackupTabs.kt`) — темы Liquid Glass UI с динамическим тонированием под обложку, обложкой/LRC-текстом в плеере, редактором плейлистов, E2EE-синком и DLNA/Cast.
 
 ### `:app` (`app/src/main/java/com/savewave/app`) — Android и Android TV
 

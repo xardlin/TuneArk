@@ -23,8 +23,33 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.net.InetAddress
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.file.StandardOpenOption
 
-fun main() = application {
+private fun acquireInstanceLock(dataDir: File): Pair<FileChannel, FileLock>? = runCatching {
+    dataDir.mkdirs()
+    val ch = FileChannel.open(
+        File(dataDir, "instance.lock").toPath(),
+        StandardOpenOption.CREATE,
+        StandardOpenOption.WRITE
+    )
+    val lock = ch.tryLock()
+    if (lock == null) {
+        ch.close()
+        null
+    } else ch to lock
+}.getOrNull()
+
+fun main() {
+    val instanceGuard = acquireInstanceLock(DesktopTrackStore.defaultDataDir()) ?: return
+    val releaseLock: () -> Unit = {
+        runCatching { instanceGuard.second.release() }
+        runCatching { instanceGuard.first.close() }
+    }
+    Runtime.getRuntime().addShutdownHook(Thread { releaseLock() })
+
+    application {
     val store = remember { DesktopTrackStore() }
     val engine = remember { LibMpvPlaybackEngine() }
     val discovery = remember {
@@ -85,6 +110,7 @@ fun main() = application {
             discovery.stopAll()
             lanServer.stop()
             engine.release()
+            releaseLock()
             exitApplication()
         },
         title = "TuneArk Desktop",
@@ -116,5 +142,6 @@ fun main() = application {
                 engine.setVolume(v)
             }
         )
+    }
     }
 }

@@ -33,11 +33,6 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class LyricLine(
-    val timeMs: Long,
-    val text: String
-)
-
 @Serializable
 data class CachedLyrics(
     val plainLyrics: String? = null,
@@ -256,7 +251,7 @@ class ArtworkAndLyricsRepository(
         if (!localPath.isNullOrBlank()) {
             val embedded = AudioTagWriter.readEmbeddedLyrics(File(localPath))
             if (!embedded.isNullOrBlank()) {
-                val hasSynced = embedded.contains('[') && LRC_TIME_RE.containsMatchIn(embedded)
+                val hasSynced = LrcParser.isSynced(embedded)
                 return@withContext CachedLyrics(
                     plainLyrics = if (hasSynced) null else embedded,
                     syncedLyrics = if (hasSynced) embedded else null,
@@ -406,13 +401,11 @@ class ArtworkAndLyricsRepository(
 
     companion object {
         private const val MAX_COVER_BYTES = 2 * 1024 * 1024
-        private val LRC_TIME_RE = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-        private val LRC_OFFSET_RE = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
         private val companionJson = Json { ignoreUnknownKeys = true }
 
         internal fun saveCustomLyricsToDir(lyricsDir: File, artist: String, title: String, rawText: String): CachedLyrics {
             val cleanText = rawText.trim()
-            val isSynced = cleanText.contains('[') && LRC_TIME_RE.containsMatchIn(cleanText)
+            val isSynced = LrcParser.isSynced(cleanText)
             val cached = CachedLyrics(
                 plainLyrics = if (isSynced) null else cleanText.ifBlank { null },
                 syncedLyrics = if (isSynced) cleanText else null,
@@ -431,29 +424,6 @@ class ArtworkAndLyricsRepository(
             return cached
         }
 
-        fun parseLrc(lrc: String): List<LyricLine> {
-            val offsetMs = LRC_OFFSET_RE.find(lrc)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-            val out = mutableListOf<LyricLine>()
-            for (rawLine in lrc.lines()) {
-                val matches = LRC_TIME_RE.findAll(rawLine).toList()
-                if (matches.isEmpty()) continue
-                val text = LRC_TIME_RE.replace(rawLine, "").trim()
-                if (text.isBlank()) continue
-                for (m in matches) {
-                    val min = m.groupValues[1].toLongOrNull() ?: continue
-                    val sec = m.groupValues[2].toLongOrNull() ?: continue
-                    val fracStr = m.groupValues[3]
-                    val msPart = when (fracStr.length) {
-                        0 -> 0L
-                        1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-                        2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-                        else -> fracStr.take(3).toLongOrNull() ?: 0L
-                    }
-                    val totalMs = ((min * 60_000L) + (sec * 1000L) + msPart + offsetMs).coerceAtLeast(0L)
-                    out += LyricLine(totalMs, text)
-                }
-            }
-            return out.sortedBy { it.timeMs }
-        }
+        fun parseLrc(lrc: String): List<LyricLine> = LrcParser.parse(lrc)
     }
 }
