@@ -170,7 +170,7 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.6.0"
+    val currentAppVersion = "1.6.1"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
@@ -945,6 +945,7 @@ fun TuneArkDesktopApp(
                                 onInstallUpdateInApp = runInstallUpdateInApp,
                                 onOpenUpdateUrl = { url -> SystemMediaBridge.openExternalUrl(url) },
                                 onToggleReplayGain = { en -> store.updateDspSettings(replayGainEnabled = en) },
+                                onChangeCrossfadeSec = { sec -> store.updateDspSettings(crossfadeSec = sec) },
                                 onUpdateTheme = { tid, spd, inten, dyn ->
                                     store.updateThemeSettings(themeId = tid, fogSpeed = spd, fogIntensity = inten, dynamicCoverFog = dyn)
                                 },

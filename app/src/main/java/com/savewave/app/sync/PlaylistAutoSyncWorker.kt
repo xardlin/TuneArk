@@ -51,12 +51,22 @@ class PlaylistAutoSyncWorker(
         val multiImporter = MultiPlatformImporter(app.httpClient)
 
         val ymToken = store.getYmToken()
+        val vkToken = store.getVkWebToken()
+        val vkClientId = store.getVkClientId()
+        val vkCookie = store.getVkCookieHeader()
+        val vkHasAuth = (vkToken.isNotBlank() && vkClientId.isNotBlank()) || vkCookie.isNotBlank()
         val syncablePlaylists = state.playlists.filter { pl ->
             pl.sourcePlatform != SourcePlatform.LOCAL_FILE &&
                 pl.sourcePlatform != SourcePlatform.MANUAL &&
                 pl.sourcePlatform != SourcePlatform.M3U &&
                 pl.sourcePlatform != SourcePlatform.CUE &&
-                (pl.sourceUrl.isNotBlank() || (pl.sourcePlatform == SourcePlatform.YANDEX_MUSIC && ymToken.isNotBlank()))
+                when (pl.sourcePlatform) {
+                    SourcePlatform.VK ->
+                        (isVkPersonalAudioSource(pl.sourceUrl) && vkHasAuth) ||
+                            (!isVkPersonalAudioSource(pl.sourceUrl) && pl.sourceUrl.startsWith("http", ignoreCase = true))
+                    SourcePlatform.YANDEX_MUSIC -> pl.sourceUrl.isNotBlank() || ymToken.isNotBlank()
+                    else -> pl.sourceUrl.isNotBlank()
+                }
         }
         if (syncablePlaylists.isEmpty()) {
             store.markPlaylistAutoSyncDone(System.currentTimeMillis())
@@ -82,14 +92,20 @@ class PlaylistAutoSyncWorker(
                         ymImporter.importFromUrlOrLikes(target, ymToken).getOrNull()
                     }
                     SourcePlatform.VK -> {
-                        if (pl.sourceUrl.startsWith("http", ignoreCase = true)) {
+                        if (isVkPersonalAudioSource(pl.sourceUrl)) {
+                            if (vkHasAuth) {
+                                vkImporter.fetchMyVkAudio(pl.id, vkToken, vkClientId, vkCookie).getOrNull()
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?.let { pl to it }
+                            } else null
+                        } else if (pl.sourceUrl.startsWith("http", ignoreCase = true)) {
                             vkImporter.importPublicUrl(pl.sourceUrl).getOrNull()
                         } else null
                     }
                     else -> {
                         if (pl.sourceUrl.startsWith("http", ignoreCase = true)) {
                             val unwrapped = multiImporter.unwrapShortLinkIfNeeded(pl.sourceUrl)
-                            when (val resolved = LinkResolver.resolve(unwrapped)) {
+                            when (val resolved = LinkResolver.resolve(unwrapped).getOrNull()) {
                                 is ResolvedLink.Spotify -> multiImporter.importSpotify(resolved).getOrNull()
                                 is ResolvedLink.Deezer -> multiImporter.importDeezer(resolved).getOrNull()
                                 is ResolvedLink.AppleMusic -> multiImporter.importAppleMusic(resolved).getOrNull()
@@ -148,6 +164,25 @@ class PlaylistAutoSyncWorker(
     companion object {
         private const val PERIODIC_WORK_NAME = "tuneark_playlist_autosync_periodic"
         private const val MANUAL_WORK_NAME = "tuneark_playlist_autosync_manual"
+        private val VK_PERSONAL_HOSTS = setOf("vk.ru", "m.vk.ru", "vk.com", "m.vk.com")
+
+        internal fun isVkPersonalAudioSource(sourceUrl: String): Boolean {
+            val trimmed = sourceUrl.trim()
+            if (trimmed.isEmpty() ||
+                trimmed.equals("webview", ignoreCase = true) ||
+                trimmed.equals("desktop-cdp", ignoreCase = true)
+            ) return true
+            if (!trimmed.startsWith("http://", ignoreCase = true) &&
+                !trimmed.startsWith("https://", ignoreCase = true)
+            ) return false
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            if (host !in VK_PERSONAL_HOSTS) return false
+            val path = uri.path?.trimEnd('/')?.lowercase().orEmpty()
+            val query = uri.rawQuery?.lowercase().orEmpty()
+            if (query.contains("audio_playlist") || query.contains("playlist=")) return false
+            return path == "/audio" || path == "/audios"
+        }
         private const val KEY_MANUAL_TRIGGER = "manual_trigger"
 
         fun schedule(context: Context, enabled: Boolean, intervalHours: Int = 24, wifiOnly: Boolean = true) {

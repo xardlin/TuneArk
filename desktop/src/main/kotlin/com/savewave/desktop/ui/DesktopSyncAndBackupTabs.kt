@@ -279,6 +279,7 @@ fun DesktopBackupAndSettingsTab(
     onInstallUpdateInApp: () -> Unit,
     onOpenUpdateUrl: (String) -> Unit,
     onToggleReplayGain: (Boolean) -> Unit,
+    onChangeCrossfadeSec: (Int) -> Unit = {},
     onUpdateTheme: (AppThemeId?, Float?, Float?, Boolean?) -> Unit,
     onExportBackup: (File, String?) -> Unit,
     onImportBackup: (File, String?) -> Unit
@@ -314,6 +315,20 @@ fun DesktopBackupAndSettingsTab(
                     Text("ReplayGain (выравнивание громкости)")
                     Switch(checked = db.replayGainEnabled, onCheckedChange = onToggleReplayGain)
                 }
+                var cfSlider by remember(db.crossfadeSec) { mutableStateOf(db.crossfadeSec.toFloat()) }
+                val cfSec = kotlin.math.round(cfSlider).toInt().coerceIn(0, 8)
+                Text(
+                    if (cfSec == 0) "Кроссфейд (плавные переходы): Выкл (Gapless)"
+                    else "Кроссфейд (плавные переходы): $cfSec с",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = cfSlider,
+                    onValueChange = { cfSlider = it },
+                    onValueChangeFinished = { onChangeCrossfadeSec(kotlin.math.round(cfSlider).toInt().coerceIn(0, 8)) },
+                    valueRange = 0f..8f,
+                    steps = 7
+                )
             }
         }
 

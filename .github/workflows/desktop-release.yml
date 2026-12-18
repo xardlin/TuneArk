@@ -33,6 +33,7 @@ jobs:
             artifact_path: desktop/build/compose/binaries/main/deb/*.deb
 
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -127,33 +128,45 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-files
-          WIN_SRC=$(find dist-artifacts -type f -name '*.exe' | head -n 1)
-          DMG_SRC=$(find dist-artifacts -type f -name '*.dmg' | head -n 1)
-          DEB_SRC=$(find dist-artifacts -type f -name '*.deb' | head -n 1)
+          WIN_SRC=$(find dist-artifacts -type f -name '*.exe' | head -n 1 || true)
+          DMG_SRC=$(find dist-artifacts -type f -name '*.dmg' | head -n 1 || true)
+          DEB_SRC=$(find dist-artifacts -type f -name '*.deb' | head -n 1 || true)
           test -s "$WIN_SRC"
-          test -s "$DMG_SRC"
           test -s "$DEB_SRC"
           WIN_OUT="release-files/TuneArk-${TAG}-Windows-x64-Setup.exe"
-          DMG_OUT="release-files/TuneArk-${TAG}-macOS-AppleSilicon-arm64.dmg"
           DEB_OUT="release-files/TuneArk-${TAG}-Linux-Ubuntu-Debian-amd64.deb"
           cp -v "$WIN_SRC" "$WIN_OUT"
-          cp -v "$DMG_SRC" "$DMG_OUT"
           cp -v "$DEB_SRC" "$DEB_OUT"
-          (cd release-files && sha256sum TuneArk-${TAG}-* > SHA256SUMS.txt)
-          cat release-files/SHA256SUMS.txt
-          ls -lh release-files
+          UPLOAD_ARGS=(
+            "${WIN_OUT}#Windows (ПК 64-bit, установщик) — ${TAG}.exe"
+            "${DEB_OUT}#Linux (Ubuntu / Debian 64-bit) — ${TAG}.deb"
+          )
+          if [ -n "$DMG_SRC" ] && [ -s "$DMG_SRC" ]; then
+            DMG_OUT="release-files/TuneArk-${TAG}-macOS-AppleSilicon-arm64.dmg"
+            cp -v "$DMG_SRC" "$DMG_OUT"
+            UPLOAD_ARGS+=("${DMG_OUT}#macOS (Apple Silicon M1-M4) — ${TAG}.dmg")
+          else
+            echo "::warning::macOS artifact unavailable (runner queue timeout); publishing Windows + Linux."
+          fi
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --target "$SHA" --title "TuneArk $TAG" --generate-notes
           fi
-          gh release upload "$TAG" \
-            "${WIN_OUT}#Windows (ПК 64-bit, установщик) — ${TAG}.exe" \
-            "${DMG_OUT}#macOS (Apple Silicon M1-M4) — ${TAG}.dmg" \
-            "${DEB_OUT}#Linux (Ubuntu / Debian 64-bit) — ${TAG}.deb" \
-            "release-files/SHA256SUMS.txt#Контрольные суммы (SHA-256).txt" \
-            -R "$REPO" --clobber
+          (cd release-files && sha256sum TuneArk-${TAG}-* > SHA256SUMS.new.txt)
+          EXISTING_ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')
+          if echo "$EXISTING_ASSETS" | grep -qx "SHA256SUMS.txt"; then
+            gh release download "$TAG" -R "$REPO" -p "SHA256SUMS.txt" -O release-files/SHA256SUMS.old.txt
+            awk 'NR==FNR{seen[$2]=1; next} !($2 in seen)' release-files/SHA256SUMS.new.txt release-files/SHA256SUMS.old.txt > release-files/SHA256SUMS.merged.txt
+            cat release-files/SHA256SUMS.new.txt >> release-files/SHA256SUMS.merged.txt
+            sort -k2 release-files/SHA256SUMS.merged.txt > release-files/SHA256SUMS.txt
+          else
+            mv release-files/SHA256SUMS.new.txt release-files/SHA256SUMS.txt
+          fi
+          cat release-files/SHA256SUMS.txt
+          UPLOAD_ARGS+=("release-files/SHA256SUMS.txt#Контрольные суммы (SHA-256).txt")
+          ls -lh release-files
+          gh release upload "$TAG" "${UPLOAD_ARGS[@]}" -R "$REPO" --clobber
           ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')
           echo "Published release assets:"
           echo "$ASSETS"
           echo "$ASSETS" | grep -q "TuneArk-${TAG}-Windows-x64-Setup\.exe$"
-          echo "$ASSETS" | grep -q "TuneArk-${TAG}-macOS-AppleSilicon-arm64\.dmg$"
           echo "$ASSETS" | grep -q "TuneArk-${TAG}-Linux-Ubuntu-Debian-amd64\.deb$"

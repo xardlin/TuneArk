@@ -1651,4 +1651,18 @@ class SaveWaveCoreTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `vk personal audio source matcher separates private markers from public playlists`() {
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource(""))
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("webview"))
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("desktop-cdp"))
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://m.vk.ru/audio"))
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://m.vk.com/audio/"))
+        assertTrue(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://vk.com/audios"))
+        assertFalse(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://vk.com/music/playlist/-12345_678?ref=m.vk.ru/audio"))
+        assertFalse(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://m.vk.ru/audio?z=audio_playlist-123_456"))
+        assertFalse(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://vk.com/audios123456"))
+        assertFalse(com.savewave.app.sync.PlaylistAutoSyncWorker.isVkPersonalAudioSource("https://example.com/audio"))
+    }
 }

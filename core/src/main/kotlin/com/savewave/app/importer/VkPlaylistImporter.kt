@@ -5,6 +5,7 @@ import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
+import com.savewave.app.model.TrackStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -70,6 +71,83 @@ class VkPlaylistImporter(private val client: OkHttpClient) {
                 sourceUrl = trimmed
             )
             entry to parsed.second
+        }
+    }
+
+    suspend fun fetchMyVkAudio(
+        playlistId: String,
+        accessToken: String,
+        clientId: String,
+        cookieHeader: String,
+        limit: Int = 200
+    ): Result<List<TrackItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sc = client.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+            if (accessToken.isNotBlank() && clientId.isNotBlank()) {
+                val apiTracks = try {
+                    val form = FormBody.Builder()
+                        .add("access_token", accessToken)
+                        .add("count", limit.coerceIn(20, 500).toString())
+                        .add("offset", "0")
+                        .add("v", "5.291")
+                        .build()
+                    val req = Request.Builder()
+                        .url("https://web.api.vk.ru/method/audio.get?v=5.291&client_id=${URLEncoder.encode(clientId, "UTF-8")}&vk_platform=mvk")
+                        .post(form)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+                        .build()
+                    val body = sc.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                    val items = body?.let {
+                        json.parseToJsonElement(it).asObjOrNull()?.get("response")?.asObjOrNull()?.get("items")?.asArrOrNull()
+                    }
+                    items.orEmpty().mapIndexedNotNull { idx, el ->
+                        val o = el.asObjOrNull() ?: return@mapIndexedNotNull null
+                        val restricted = (o["content_restricted"]?.asLongOrNull() ?: 0L) != 0L
+                        val title = o["title"]?.asStrOrNull()?.trim().orEmpty()
+                        val artist = o["artist"]?.asStrOrNull()?.trim().orEmpty()
+                        if (title.isBlank()) return@mapIndexedNotNull null
+                        val dur = (o["duration"]?.asLongOrNull() ?: 0L).coerceAtLeast(0L)
+                        val rawUrl = o["url"]?.asStrOrNull()?.trim()
+                        val directUrl = rawUrl?.takeIf { !restricted && UrlSafety.isAllowedVkStreamUrl(it) }
+                        val avail = !restricted && !directUrl.isNullOrBlank()
+                        val thumb = o["album"]?.asObjOrNull()?.get("thumb")?.asObjOrNull()
+                        val cover = (thumb?.get("photo_600")?.asStrOrNull() ?: thumb?.get("photo_300")?.asStrOrNull())
+                            ?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
+                        val albumTitle = o["album"]?.asObjOrNull()?.get("title")?.asStrOrNull()
+                        TrackItem(
+                            id = PlaylistParsers.stableTrackId(playlistId, artist.ifBlank { "ВК Музыка" }, title, idx),
+                            playlistId = playlistId,
+                            artist = artist.ifBlank { "ВК Музыка" },
+                            title = title,
+                            albumName = albumTitle,
+                            durationSec = dur,
+                            sourcePlatform = SourcePlatform.VK,
+                            originalAvailable = avail,
+                            directStreamUrl = directUrl,
+                            coverUrl = cover,
+                            status = if (avail) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL
+                        )
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (apiTracks.isNotEmpty()) return@runCatching apiTracks
+            }
+            if (cookieHeader.isNotBlank()) {
+                val req = Request.Builder()
+                    .url("https://m.vk.ru/audio")
+                    .header("Cookie", cookieHeader)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+                    .build()
+                val html = sc.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+                if (!html.isNullOrBlank()) {
+                    val (_, parsed) = parseMobilePlaylistHtml(playlistId, html)
+                    if (parsed.isNotEmpty()) return@runCatching parsed
+                }
+            }
+            emptyList()
         }
     }
 
