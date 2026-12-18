@@ -43,7 +43,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("appResources"))
             packageName = "TuneArk"
-            packageVersion = "1.4.0"
+            packageVersion = "1.4.1"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 
@@ -62,6 +62,7 @@ compose.desktop {
 
             windows {
                 menuGroup = "TuneArk"
+                shortcut = true
                 upgradeUuid = "8d3e4f1a-6a12-49d0-94c3-5f20b7c21090"
             }
             macOS {

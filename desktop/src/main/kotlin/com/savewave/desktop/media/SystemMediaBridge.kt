@@ -69,6 +69,34 @@ object SystemMediaBridge {
 
     fun openExternalUrl(url: String): Boolean {
         if (!DesktopUpdateChecker.isAllowedGitHubUrl(url)) return false
+        return browseUriInternal(url)
+    }
+
+    private val ALLOWED_MUSIC_AUTH_HOSTS = setOf(
+        "oauth.yandex.ru",
+        "music.yandex.ru",
+        "vk.com",
+        "m.vk.com",
+        "id.vk.com"
+    )
+
+    fun openMusicServiceUrl(url: String): Boolean {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        if (host !in ALLOWED_MUSIC_AUTH_HOSTS) return false
+        return browseUriInternal(uri.toString())
+    }
+
+    fun readClipboardText(): String? = runCatching {
+        val cb = java.awt.Toolkit.getDefaultToolkit().systemClipboard
+        if (cb.isDataFlavorAvailable(java.awt.datatransfer.DataFlavor.stringFlavor)) {
+            (cb.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String)?.trim()
+        } else null
+    }.getOrNull()
+
+    private fun browseUriInternal(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val os = System.getProperty("os.name").lowercase(Locale.US)
         return runCatching {

@@ -21,7 +21,7 @@
 
 | Устройство / ОС | Какой файл скачать | Особенности |
 | :--- | :--- | :--- |
-| **Windows (ПК 64-bit)** | `TuneArk-vX.Y.Z-Windows-x64.msi` | Встроенный `libmpv`, системный виджет **Windows SMTC** и экран блокировки, тёмный titlebar, трей, Drag-and-Drop |
+| **Windows (ПК 64-bit)** | `TuneArk-vX.Y.Z-Windows-x64-Setup.exe` | Установщик с ярлыком, чистой установкой, запуском после установки, `libmpv` и **Windows SMTC** |
 | **macOS (Apple Silicon M1–M4)** | `TuneArk-vX.Y.Z-macOS-AppleSilicon-arm64.dmg` | Нативный интерфейс Liquid Glass, горячие клавиши, LAN Sync и E2EE-облако |
 | **Linux (Ubuntu / Debian 64-bit)** | `TuneArk-vX.Y.Z-Linux-Ubuntu-Debian-amd64.deb` | Интеграция **MPRIS2 D-Bus** (системный виджет рабочего стола), `libmpv`, Drag-and-Drop |
 | **Android (телефон / планшет / TV)** | `TuneArk-vX.Y.Z-Android.apk` | Встроенный вход в ЯМ и ВК, Shazam, YouTube аудио/видео, Яндекс Станция, Android Auto, виджеты |

@@ -134,6 +134,18 @@ class DesktopModuleTest {
             handle.dispose()
             handle.dispose()
             assertFalse(SystemMediaBridge.openExternalUrl("https://evil.example.com/payload.msi"))
+            assertFalse(SystemMediaBridge.openMusicServiceUrl("https://evil.example.com/oauth"))
+            assertFalse(SystemMediaBridge.openMusicServiceUrl("http://oauth.yandex.ru/authorize"))
+            assertEquals(
+                "y0_AgAAAAABTestToken1234567890",
+                DesktopPlaylistImporter.extractYandexOAuthToken("https://music.yandex.ru/#access_token=y0_AgAAAAABTestToken1234567890&token_type=bearer&expires_in=31536000")
+            )
+            assertEquals(
+                "y0_AgAAAAABTestToken1234567890",
+                DesktopPlaylistImporter.extractYandexOAuthToken("y0_AgAAAAABTestToken1234567890")
+            )
+            assertEquals(null, DesktopPlaylistImporter.extractYandexOAuthToken("https://music.yandex.ru/users/test/playlists/3"))
+            assertEquals(null, DesktopPlaylistImporter.extractYandexOAuthToken("short"))
         } finally {
             if (prev == null) System.clearProperty("tuneark.mediaKeys")
             else System.setProperty("tuneark.mediaKeys", prev)

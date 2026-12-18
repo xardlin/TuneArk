@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -150,7 +152,7 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.4.0"
+    val currentAppVersion = "1.4.1"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
@@ -256,21 +258,32 @@ fun TuneArkDesktopApp(
         if (!isImporting) {
             isImporting = true
             scope.launch {
+                val progressJob = launch {
+                    snackbar.showSnackbar("Загружаем плейлист…")
+                }
                 try {
-                    val cleanToken = ymToken.trim()
+                    val rawTok = ymToken.trim()
+                    val cleanToken = DesktopPlaylistImporter.extractYandexOAuthToken(rawTok) ?: rawTok
                     if (cleanToken.isNotBlank()) {
                         withContext(Dispatchers.IO) { store.saveSecrets { it.copy(ymOAuthToken = cleanToken) } }
                     }
                     val effectiveToken = cleanToken.ifBlank { withContext(Dispatchers.IO) { store.loadSecrets().ymOAuthToken } }
                     playlistImporter.importUrl(rawUrl, effectiveToken).onSuccess { (pl, tracks) ->
+                        progressJob.cancel()
                         val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
                         selectedPlaylistId = pl.id
                         activeSection = DesktopNavSection.LIBRARY
                         val missing = tracks.count { !it.isPlayableOffline }
                         val hint = if (missing > 0) " — нажмите «Скачать ($missing)» для офлайн-загрузки" else ""
                         snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков$hint")
-                    }.onFailure { snackbar.showSnackbar("Импорт: ${it.message}") }
-                } finally { isImporting = false }
+                    }.onFailure {
+                        progressJob.cancel()
+                        snackbar.showSnackbar("Импорт: ${it.message}")
+                    }
+                } finally {
+                    progressJob.cancel()
+                    isImporting = false
+                }
             }
         }
     }
@@ -844,46 +857,126 @@ fun TuneArkDesktopApp(
             var ymToken by remember { mutableStateOf(store.loadSecrets().ymOAuthToken) }
             var textPlName by remember { mutableStateOf("Мои треки") }
             var rawTrackList by remember { mutableStateOf("") }
+            var importError by remember { mutableStateOf<String?>(null) }
+            var authGuideHint by remember { mutableStateOf<String?>(null) }
+
+            val applyLinkInput: (String) -> Unit = { incoming ->
+                importError = null
+                val extracted = if (incoming.contains("access_token=", ignoreCase = true)) {
+                    DesktopPlaylistImporter.extractYandexOAuthToken(incoming)
+                } else null
+                if (extracted != null) {
+                    ymToken = extracted
+                    linkText = ""
+                    authGuideHint = "Токен Яндекс Музыки распознан! Нажмите «Мои лайки ЯМ» или «Импортировать»."
+                } else {
+                    linkText = incoming
+                }
+            }
+            val applyTokenInput: (String) -> Unit = { incoming ->
+                importError = null
+                val extracted = DesktopPlaylistImporter.extractYandexOAuthToken(incoming)
+                ymToken = extracted ?: incoming
+                if (extracted != null && incoming.contains("access_token=", ignoreCase = true)) {
+                    authGuideHint = "Токен Яндекс Музыки извлечён из ссылки — можно загружать «Мои лайки ЯМ»!"
+                }
+            }
+
             AlertDialog(
                 onDismissRequest = { showImportDialog = false },
                 title = { Text("Перенос музыки и импорт") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = importTab == 0, onClick = { importTab = 0 }, label = { Text("ЯМ / ВК / Ссылка") })
-                            FilterChip(selected = importTab == 1, onClick = { importTab = 1 }, label = { Text("Файл M3U/CUE") })
-                            FilterChip(selected = importTab == 2, onClick = { importTab = 2 }, label = { Text("Списком") })
+                            FilterChip(selected = importTab == 0, onClick = { importTab = 0; importError = null }, label = { Text("ЯМ / ВК / Ссылка") })
+                            FilterChip(selected = importTab == 1, onClick = { importTab = 1; importError = null }, label = { Text("Файл M3U/CUE") })
+                            FilterChip(selected = importTab == 2, onClick = { importTab = 2; importError = null }, label = { Text("Списком") })
                         }
                         when (importTab) {
                             0 -> {
-                                Text(
-                                    "Вставьте ссылку ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Apple Music или Bandcamp. После импорта нажмите «Скачать» для офлайн-восстановления.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = {
+                                            importError = null
+                                            val opened = SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
+                                            authGuideHint = if (opened) {
+                                                "1) Войдите в Яндекс в открывшемся браузере.\n2) Скопируйте адресную строку (https://music.yandex.ru/#access_token=...) и нажмите «Вставить» ниже — токен подхватится сам."
+                                            } else {
+                                                "Не удалось открыть браузер. Откройте oauth.yandex.ru вручную или вставьте ссылку на плейлист."
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Войти в ЯМ") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            importError = null
+                                            SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.VK_MUSIC_URL)
+                                            authGuideHint = "Откройте плейлист ВК → «Поделиться» → скопируйте ссылку и вставьте ниже (для закрытых аудио используйте вход в ВК на Android + Wi-Fi Sync)."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Открыть ВК") }
+                                }
+                                if (authGuideHint != null) {
+                                    Text(
+                                        authGuideHint!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Text(
+                                        "Войдите в ЯМ или вставьте ссылку на плейлист ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Apple Music, Bandcamp.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = linkText,
-                                    onValueChange = { linkText = it },
-                                    label = { Text("HTTPS-ссылка или likes (ЯМ)") },
+                                    onValueChange = applyLinkInput,
+                                    label = { Text("Ссылка на плейлист / трек (или URL после входа ЯМ)") },
                                     placeholder = { Text("https://music.yandex.ru/... или https://vk.com/music/...") },
+                                    trailingIcon = {
+                                        DesktopTooltip("Вставить из буфера обмена") {
+                                            IconButton(onClick = {
+                                                val clip = SystemMediaBridge.readClipboardText()
+                                                if (!clip.isNullOrBlank()) applyLinkInput(clip)
+                                                else importError = "Буфер обмена пуст"
+                                            }) {
+                                                Icon(Icons.Default.ContentPaste, contentDescription = "Вставить")
+                                            }
+                                        }
+                                    },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = ymToken,
-                                    onValueChange = { ymToken = it },
-                                    label = { Text("OAuth-токен ЯМ (опц.: «Мне нравится» и FLAC/320k)") },
+                                    onValueChange = applyTokenInput,
+                                    label = { Text("Токен ЯМ (опц.: «Мне нравится» и FLAC/320k)") },
+                                    trailingIcon = {
+                                        DesktopTooltip("Вставить токен или ссылку из браузера") {
+                                            IconButton(onClick = {
+                                                val clip = SystemMediaBridge.readClipboardText()
+                                                if (!clip.isNullOrBlank()) applyTokenInput(clip)
+                                                else importError = "Буфер обмена пуст"
+                                            }) {
+                                                Icon(Icons.Default.ContentPaste, contentDescription = "Вставить токен")
+                                            }
+                                        }
+                                    },
                                     visualTransformation = PasswordVisualTransformation(),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
-                                        enabled = ymToken.isNotBlank(),
                                         onClick = {
-                                            val tok = ymToken
-                                            showImportDialog = false
-                                            runImportUrl("likes", tok)
+                                            val tok = DesktopPlaylistImporter.extractYandexOAuthToken(ymToken) ?: ymToken.trim()
+                                            if (tok.isBlank()) {
+                                                importError = "Сначала нажмите «Войти в ЯМ» выше и вставьте ссылку с токеном из браузера."
+                                            } else {
+                                                showImportDialog = false
+                                                runImportUrl("likes", tok)
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Мои лайки ЯМ") }
@@ -895,11 +988,6 @@ fun TuneArkDesktopApp(
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Из Android (ВК/ЯМ)") }
                                 }
-                                Text(
-                                    "Совет: для закрытых аудио ВКонтакте и входа по паролю/SMS войдите в ВК или ЯМ в TuneArk на телефоне и передайте плейлист на ПК в 1 клик через «Сеть и Cast».",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                             1 -> {
                                 Text(
@@ -926,14 +1014,14 @@ fun TuneArkDesktopApp(
                                 )
                                 OutlinedTextField(
                                     value = textPlName,
-                                    onValueChange = { textPlName = it },
+                                    onValueChange = { textPlName = it; importError = null },
                                     label = { Text("Название плейлиста") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = rawTrackList,
-                                    onValueChange = { rawTrackList = it },
+                                    onValueChange = { rawTrackList = it; importError = null },
                                     label = { Text("Исполнитель - Название (по строке на трек)") },
                                     minLines = 4,
                                     maxLines = 7,
@@ -941,26 +1029,53 @@ fun TuneArkDesktopApp(
                                 )
                             }
                         }
+                        if (!importError.isNullOrBlank()) {
+                            Text(
+                                importError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     when (importTab) {
                         0 -> Button(
-                            enabled = linkText.isNotBlank(),
                             onClick = {
-                                val u = linkText
-                                val tok = ymToken
-                                showImportDialog = false
-                                runImportUrl(u, tok)
+                                val u = linkText.trim()
+                                val tok = DesktopPlaylistImporter.extractYandexOAuthToken(ymToken) ?: ymToken.trim()
+                                val tokenInLink = if (u.contains("access_token=", ignoreCase = true)) {
+                                    DesktopPlaylistImporter.extractYandexOAuthToken(u)
+                                } else null
+                                when {
+                                    tokenInLink != null -> {
+                                        showImportDialog = false
+                                        runImportUrl("likes", tokenInLink)
+                                    }
+                                    u.isNotBlank() -> {
+                                        showImportDialog = false
+                                        runImportUrl(u, tok)
+                                    }
+                                    tok.isNotBlank() -> {
+                                        showImportDialog = false
+                                        runImportUrl("likes", tok)
+                                    }
+                                    else -> {
+                                        importError = "Вставьте ссылку на плейлист или нажмите «Войти в ЯМ» выше — пустое поле нельзя импортировать."
+                                    }
+                                }
                             }
                         ) { Text("Импортировать") }
                         2 -> Button(
-                            enabled = rawTrackList.isNotBlank(),
                             onClick = {
-                                val n = textPlName
-                                val body = rawTrackList
-                                showImportDialog = false
-                                runImportTextList(n, body)
+                                if (rawTrackList.isBlank()) {
+                                    importError = "Введите хотя бы одну строку в формате «Исполнитель - Название»."
+                                } else {
+                                    val n = textPlName
+                                    val body = rawTrackList
+                                    showImportDialog = false
+                                    runImportTextList(n, body)
+                                }
                             }
                         ) { Text("Создать и добавить") }
                         else -> Unit

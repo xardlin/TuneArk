@@ -20,9 +20,9 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            task: :desktop:packageMsi
-            artifact_name: TuneArk-desktop-windows-msi
-            artifact_path: desktop/build/compose/binaries/main/msi/*.msi
+            task: :desktop:createDistributable
+            artifact_name: TuneArk-desktop-windows-setup
+            artifact_path: desktop/build/installer/*.exe
           - os: macos-latest
             task: :desktop:packageDmg
             artifact_name: TuneArk-desktop-macos-arm64-dmg
@@ -79,6 +79,29 @@ jobs:
       - name: Build native installer (${{ matrix.task }})
         run: ./gradlew ${{ matrix.task }} --no-daemon
 
+      - name: Build Windows Inno Setup installer (.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              'C:\Program Files\Inno Setup 6\ISCC.exe'
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'Inno Setup ISCC.exe not found' }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { '1.4.1' }
+          New-Item -ItemType Directory -Force -Path 'desktop/build/installer' | Out-Null
+          & $iscc "/DMyAppVersion=$ver" 'desktop/installer/TuneArk.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem 'desktop/build/installer' -Filter '*.exe'
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -104,16 +127,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-files
-          MSI_SRC=$(find dist-artifacts -type f -name '*.msi' | head -n 1)
+          WIN_SRC=$(find dist-artifacts -type f -name '*.exe' | head -n 1)
           DMG_SRC=$(find dist-artifacts -type f -name '*.dmg' | head -n 1)
           DEB_SRC=$(find dist-artifacts -type f -name '*.deb' | head -n 1)
-          test -s "$MSI_SRC"
+          test -s "$WIN_SRC"
           test -s "$DMG_SRC"
           test -s "$DEB_SRC"
-          MSI_OUT="release-files/TuneArk-${TAG}-Windows-x64.msi"
+          WIN_OUT="release-files/TuneArk-${TAG}-Windows-x64-Setup.exe"
           DMG_OUT="release-files/TuneArk-${TAG}-macOS-AppleSilicon-arm64.dmg"
           DEB_OUT="release-files/TuneArk-${TAG}-Linux-Ubuntu-Debian-amd64.deb"
-          cp -v "$MSI_SRC" "$MSI_OUT"
+          cp -v "$WIN_SRC" "$WIN_OUT"
           cp -v "$DMG_SRC" "$DMG_OUT"
           cp -v "$DEB_SRC" "$DEB_OUT"
           ls -lh release-files
@@ -121,13 +144,13 @@ jobs:
             gh release create "$TAG" -R "$REPO" --target "$SHA" --title "TuneArk $TAG" --generate-notes
           fi
           gh release upload "$TAG" \
-            "${MSI_OUT}#Windows (ПК 64-bit) — ${TAG}.msi" \
+            "${WIN_OUT}#Windows (ПК 64-bit, установщик) — ${TAG}.exe" \
             "${DMG_OUT}#macOS (Apple Silicon M1-M4) — ${TAG}.dmg" \
             "${DEB_OUT}#Linux (Ubuntu / Debian 64-bit) — ${TAG}.deb" \
             -R "$REPO" --clobber
           ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')
           echo "Published release assets:"
           echo "$ASSETS"
-          echo "$ASSETS" | grep -q "TuneArk-${TAG}-Windows-x64\.msi$"
+          echo "$ASSETS" | grep -q "TuneArk-${TAG}-Windows-x64-Setup\.exe$"
           echo "$ASSETS" | grep -q "TuneArk-${TAG}-macOS-AppleSilicon-arm64\.dmg$"
           echo "$ASSETS" | grep -q "TuneArk-${TAG}-Linux-Ubuntu-Debian-amd64\.deb$"

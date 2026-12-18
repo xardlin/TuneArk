@@ -49,6 +49,13 @@ class DesktopUpdateCheckerTest {
         assertEquals("TuneArk-v1.3.0-Linux-Ubuntu-Debian-amd64.deb", DesktopUpdateChecker.pickAssetForOs(v130Assets, "Linux", "amd64")?.name)
         assertNull(DesktopUpdateChecker.pickAssetForOs(v130Assets, "Mac OS X", "x86_64"))
         assertNull(DesktopUpdateChecker.pickAssetForOs(v130Assets, "Windows 11", "aarch64"))
+
+        val v141Assets = listOf(
+            DesktopReleaseAsset("TuneArk-v1.4.1-Windows-x64-Setup.exe", "https://github.com/xardlin/TuneArk/releases/download/v1.4.1/TuneArk-v1.4.1-Windows-x64-Setup.exe"),
+            DesktopReleaseAsset("TuneArk-v1.4.1-macOS-AppleSilicon-arm64.dmg", "https://github.com/xardlin/TuneArk/releases/download/v1.4.1/TuneArk-v1.4.1-macOS-AppleSilicon-arm64.dmg"),
+            DesktopReleaseAsset("TuneArk-v1.4.1-Linux-Ubuntu-Debian-amd64.deb", "https://github.com/xardlin/TuneArk/releases/download/v1.4.1/TuneArk-v1.4.1-Linux-Ubuntu-Debian-amd64.deb")
+        )
+        assertEquals("TuneArk-v1.4.1-Windows-x64-Setup.exe", DesktopUpdateChecker.pickAssetForOs(v141Assets, "Windows 11", "amd64")?.name)
         assertFalse(DesktopUpdateChecker.isAllowedGitHubUrl("https://evil.example.com/foo.msi"))
         assertFalse(DesktopUpdateChecker.isAllowedGitHubUrl("http://github.com/foo.msi"))
     }

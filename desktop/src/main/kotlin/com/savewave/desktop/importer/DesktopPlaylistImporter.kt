@@ -223,11 +223,35 @@ class DesktopPlaylistImporter(
         }
 
     companion object {
+        const val YANDEX_OAUTH_URL =
+            "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+        const val VK_MUSIC_URL = "https://vk.com/music"
         private const val MAX_PLAYLIST_FILE_BYTES = 5 * 1024 * 1024L
         private val EXTINF_RE = Regex("""^#EXTINF:(-?\d+)\s*,(.*)$""")
+        private val ACCESS_TOKEN_RE = Regex("""(?:^|[#?&])access_token=([^&#\s]+)""")
         private val MEDIA_EXTS = listOf(".mp3", ".m4a", ".opus", ".flac", ".ogg", ".wav", ".aac", ".webm", ".m4b", ".m3u", ".m3u8")
         private val initLock = Any()
         @Volatile private var newPipeInitialized = false
+
+        /**
+         * Extracts a Yandex OAuth token from either a pasted browser redirect URL
+         * (`https://music.yandex.ru/#access_token=...`) or a raw token string.
+         */
+        fun extractYandexOAuthToken(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return null
+            val m = ACCESS_TOKEN_RE.find(trimmed)
+            if (m != null) {
+                val decoded = runCatching { java.net.URLDecoder.decode(m.groupValues[1], "UTF-8") }
+                    .getOrDefault(m.groupValues[1]).trim()
+                return decoded.takeIf { it.length >= 16 }
+            }
+            val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.contains("://")
+            if (looksLikeUrl || trimmed.any { it.isWhitespace() }) return null
+            return trimmed.takeIf { it.length >= 16 }
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)

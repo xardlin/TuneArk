@@ -80,12 +80,13 @@ object DesktopUpdateChecker {
         val os = osName.lowercase(Locale.US)
         val arch = osArch.lowercase(Locale.US)
         val safeAssets = assets.filter { isAllowedGitHubUrl(it.downloadUrl) }
-        val ext = when {
-            os.contains("win") -> ".msi"
-            os.contains("mac") -> ".dmg"
-            else -> ".deb"
+        val candidates = if (os.contains("win")) {
+            val exe = safeAssets.filter { it.name.lowercase(Locale.US).endsWith(".exe") }
+            exe.ifEmpty { safeAssets.filter { it.name.lowercase(Locale.US).endsWith(".msi") } }
+        } else {
+            val ext = if (os.contains("mac")) ".dmg" else ".deb"
+            safeAssets.filter { it.name.lowercase(Locale.US).endsWith(ext) }
         }
-        val candidates = safeAssets.filter { it.name.lowercase(Locale.US).endsWith(ext) }
         if (candidates.isEmpty()) return null
         val isArm = arch.contains("aarch64") || arch.contains("arm64")
         val archHint = when {
