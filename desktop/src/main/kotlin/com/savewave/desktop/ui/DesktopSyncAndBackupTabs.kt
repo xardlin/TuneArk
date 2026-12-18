@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +37,7 @@ import com.savewave.app.network.DesktopReleaseCheckResult
 import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.sync.LanPeerInfo
 import com.savewave.app.sync.LanServerStatus
+import com.savewave.desktop.media.DesktopUpdateDownloadState
 import com.savewave.desktop.media.SystemMediaBridge
 import java.io.File
 import javax.swing.JFileChooser
@@ -271,8 +273,10 @@ fun DesktopBackupAndSettingsTab(
     dataDir: File,
     currentAppVersion: String,
     updateInfo: DesktopReleaseCheckResult?,
+    updateDownloadState: DesktopUpdateDownloadState,
     isCheckingUpdate: Boolean,
     onCheckUpdates: () -> Unit,
+    onInstallUpdateInApp: () -> Unit,
     onOpenUpdateUrl: (String) -> Unit,
     onToggleReplayGain: (Boolean) -> Unit,
     onUpdateTheme: (AppThemeId?, Float?, Float?, Boolean?) -> Unit,
@@ -366,8 +370,17 @@ fun DesktopBackupAndSettingsTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (updateInfo != null && updateInfo.isNewer) {
-                    val targetUrl = updateInfo.matchingAsset?.downloadUrl ?: updateInfo.releasePageUrl
+                if (updateDownloadState.isDownloading) {
+                    Text(
+                        updateDownloadState.stage.ifBlank { "Загрузка обновления…" },
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    LinearProgressIndicator(
+                        progress = { updateDownloadState.progress01.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (updateInfo != null && updateInfo.isNewer) {
                     Text(
                         "Доступна новая версия: v${updateInfo.latestVersion}" +
                             (updateInfo.matchingAsset?.let { " (${it.name})" } ?: ""),
@@ -376,8 +389,8 @@ fun DesktopBackupAndSettingsTab(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onOpenUpdateUrl(targetUrl) }, shape = RoundedCornerShape(14.dp)) {
-                            Text("Скачать")
+                        Button(onClick = onInstallUpdateInApp, shape = RoundedCornerShape(14.dp)) {
+                            Text("Обновить сейчас")
                         }
                         OutlinedButton(onClick = { onOpenUpdateUrl(updateInfo.releasePageUrl) }, shape = RoundedCornerShape(14.dp)) {
                             Text("Страница релиза")

@@ -1,6 +1,7 @@
 package com.savewave.desktop.healer
 
 import com.savewave.app.healer.CoreAudioHealer
+import com.savewave.app.healer.CrossSearchResult
 import com.savewave.app.healer.HealResolution
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.model.AudioQualityMode
@@ -83,6 +84,12 @@ class DesktopHealManager(
                 newPipeInitialized = true
             }
         }
+    }
+
+    suspend fun searchOnline(query: String): List<CrossSearchResult> {
+        ensureNewPipe()
+        val ymHasAuth = store.loadSecrets().ymOAuthToken.isNotBlank()
+        return healer.searchAcrossServices(query, ymHasAuth = ymHasAuth)
     }
 
     fun healSingle(
@@ -269,6 +276,23 @@ class DesktopHealManager(
                     .onSuccess { (file, ext) ->
                         if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
                             downloaded = Triple(file, ext, "ВК")
+                        } else {
+                            runCatching { file.delete() }
+                        }
+                    }.onFailure { lastErr = it }
+            }
+
+            // 2.5 Direct stream URL from online search result (YouTube / SoundCloud)
+            val directCandUrl = track.healedUrl?.trim()
+            if (downloaded == null && !directCandUrl.isNullOrBlank() &&
+                CoreAudioHealer.isSafePublicHttpsUrl(directCandUrl, vkHostsOnly = false) &&
+                (directCandUrl.contains("youtube.com", true) || directCandUrl.contains("youtu.be", true) || directCandUrl.contains("soundcloud.com", true))
+            ) {
+                currentCoroutineContext().ensureActive()
+                healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode)
+                    .onSuccess { (file, ext) ->
+                        if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
+                            downloaded = Triple(file, ext, track.healedSource ?: "Онлайн")
                         } else {
                             runCatching { file.delete() }
                         }

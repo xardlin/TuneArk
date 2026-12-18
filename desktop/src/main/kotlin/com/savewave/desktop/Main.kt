@@ -226,6 +226,7 @@ fun main() {
             searchFocusRequestSignal = searchFocusSignal,
             onTextInputActiveChanged = { textInputActive = it },
             onArtworkPathChanged = { currentArtworkPath = it },
+            onRequestExitApp = { EventQueue.invokeLater { shutdownApp() } },
             onVolumeChange = onVolUpdate
         )
     }

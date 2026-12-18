@@ -29,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,12 +81,15 @@ import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
 import com.savewave.desktop.healer.DesktopHealManager
+import com.savewave.desktop.importer.DesktopCdpAuthBridge
 import com.savewave.desktop.importer.DesktopPlaylistImporter
 import com.savewave.desktop.media.DesktopArtworkAndLyrics
 import com.savewave.desktop.media.DesktopArtworkData
 import com.savewave.desktop.media.DesktopLyricsResult
+import com.savewave.desktop.media.DesktopSelfUpdater
 import com.savewave.desktop.media.SystemMediaBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -113,6 +117,7 @@ fun TuneArkDesktopApp(
     searchFocusRequestSignal: Int = 0,
     onTextInputActiveChanged: (Boolean) -> Unit = {},
     onArtworkPathChanged: (String?) -> Unit = {},
+    onRequestExitApp: () -> Unit = {},
     onVolumeChange: (Float) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -146,19 +151,32 @@ fun TuneArkDesktopApp(
     val healQueueState by healManager.queueState.collectAsState()
     val playlistImporter = remember { DesktopPlaylistImporter() }
     val updateHttp = remember { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
+    val selfUpdater = remember { DesktopSelfUpdater(store.dataDir) }
+    val updateDownloadState by selfUpdater.state.collectAsState()
     var updateInfo by remember { mutableStateOf<DesktopReleaseCheckResult?>(null) }
+    var updateBannerDismissed by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
+    var onlineSearchQuery by remember { mutableStateOf("") }
+    var onlineSearchResults by remember { mutableStateOf<List<com.savewave.app.healer.CrossSearchResult>>(emptyList()) }
+    var isSearchingOnline by remember { mutableStateOf(false) }
+    var onlineSearchJob by remember { mutableStateOf<Job?>(null) }
+    var authBusy by remember { mutableStateOf(false) }
+    var authStatus by remember { mutableStateOf<String?>(null) }
+    var authJob by remember { mutableStateOf<Job?>(null) }
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.4.1"
+    val currentAppVersion = "1.5.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
     LaunchedEffect(searchFocusRequestSignal) {
         if (searchFocusRequestSignal > 0) {
-            if (activeSection != DesktopNavSection.LIBRARY && activeSection != DesktopNavSection.FAVORITES) {
+            if (activeSection != DesktopNavSection.LIBRARY &&
+                activeSection != DesktopNavSection.FAVORITES &&
+                activeSection != DesktopNavSection.SEARCH
+            ) {
                 activeSection = DesktopNavSection.LIBRARY
             }
             internalSearchFocusSignal++
@@ -184,7 +202,10 @@ fun TuneArkDesktopApp(
                     latestVersion = sec.cachedUpdateVersion,
                     isNewer = true,
                     releasePageUrl = sec.cachedUpdateUrl.ifBlank { "https://github.com/xardlin/TuneArk/releases" },
-                    matchingAsset = sec.cachedUpdateAssetUrl.takeIf { it.isNotBlank() }?.let { DesktopReleaseAsset("TuneArk", it) },
+                    matchingAsset = sec.cachedUpdateAssetUrl.takeIf { it.isNotBlank() }?.let { url ->
+                        val fname = url.substringAfterLast('/').substringBefore('?').ifBlank { "TuneArk-update" }
+                        DesktopReleaseAsset(fname, url)
+                    },
                     notes = ""
                 )
             }
@@ -208,6 +229,8 @@ fun TuneArkDesktopApp(
 
     DisposableEffect(Unit) {
         onDispose {
+            authJob?.cancel()
+            onlineSearchJob?.cancel()
             healManager.dispose()
             googleCastClient.disconnect()
             artworkLyricsRepo.close()
@@ -350,6 +373,160 @@ fun TuneArkDesktopApp(
         }
     }
 
+    val runOnlineSearch: (String) -> Unit = { rawQ ->
+        val q = rawQ.trim()
+        onlineSearchQuery = rawQ
+        activeSection = DesktopNavSection.SEARCH
+        selectedPlaylistId = null
+        if (q.isNotBlank()) {
+            onlineSearchJob?.cancel()
+            isSearchingOnline = true
+            onlineSearchJob = scope.launch {
+                try {
+                    val res = healManager.searchOnline(q)
+                    onlineSearchResults = res
+                    if (res.isEmpty()) snackbar.showSnackbar("По запросу «$q» в интернете ничего не найдено")
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    snackbar.showSnackbar("Поиск: ${t.message}")
+                } finally {
+                    isSearchingOnline = false
+                }
+            }
+        }
+    }
+
+    val runDownloadOrPlaySearchResult: (com.savewave.app.healer.CrossSearchResult) -> Unit = { item ->
+        val tr = store.upsertSearchTrack(item)
+        if (tr.isPlayableOffline) {
+            val all = store.state.value.tracks.filter { it.isPlayableOffline }
+            val idx = all.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
+            if (all.isNotEmpty()) engine.playQueue(all, idx)
+        } else {
+            scope.launch { snackbar.showSnackbar("Скачиваем «${tr.artist} — ${tr.title}»…") }
+            healManager.healSingle(tr) { ok, msg ->
+                scope.launch {
+                    if (ok) {
+                        val updated = store.state.value.tracks.firstOrNull { it.id == tr.id }
+                        if (updated != null && updated.isPlayableOffline) {
+                            engine.playQueue(listOf(updated), 0)
+                        }
+                    }
+                    snackbar.showSnackbar(msg)
+                }
+            }
+        }
+    }
+
+    val runAutoLoginYandex: () -> Unit = {
+        if (!authBusy) {
+            if (DesktopCdpAuthBridge.findChromiumBinary() == null) {
+                showImportDialog = true
+                SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
+                scope.launch { snackbar.showSnackbar("Edge/Chrome не найден — войдите в открывшемся браузере и вставьте ссылку") }
+            } else {
+                showImportDialog = false
+                authBusy = true
+                authStatus = "Запускаем окно входа Яндекс Музыки…"
+                authJob = scope.launch {
+                    try {
+                        val tokRes = DesktopCdpAuthBridge.loginYandexMusicAuto(store.dataDir) { st ->
+                            authStatus = st
+                        }
+                        tokRes.onSuccess { token ->
+                            withContext(Dispatchers.IO) { store.saveSecrets { it.copy(ymOAuthToken = token) } }
+                            authStatus = "Загружаем «Мне нравится» из Яндекс Музыки…"
+                            playlistImporter.importUrl("likes", token).onSuccess { (pl, tracks) ->
+                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                                selectedPlaylistId = pl.id
+                                activeSection = DesktopNavSection.LIBRARY
+                                val missing = tracks.count { !it.isPlayableOffline }
+                                snackbar.showSnackbar("ЯМ подключена! Загружено «${pl.name}»: +${s.added} треков" + if (missing > 0) " — нажмите «Скачать ($missing)»" else "")
+                            }.onFailure { err ->
+                                snackbar.showSnackbar("Токен ЯМ сохранён, но загрузка лайков: ${err.message}")
+                            }
+                        }.onFailure { err ->
+                            snackbar.showSnackbar("Вход ЯМ: ${err.message}")
+                        }
+                    } finally {
+                        authBusy = false
+                        authStatus = null
+                    }
+                }
+            }
+        }
+    }
+
+    val runAutoLoginVk: () -> Unit = {
+        if (!authBusy) {
+            if (DesktopCdpAuthBridge.findChromiumBinary() == null) {
+                showImportDialog = true
+                SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.VK_MUSIC_URL)
+                scope.launch { snackbar.showSnackbar("Edge/Chrome не найден — скопируйте ссылку на плейлист ВК") }
+            } else {
+                showImportDialog = false
+                authBusy = true
+                authStatus = "Запускаем окно входа ВКонтакте…"
+                authJob = scope.launch {
+                    try {
+                        val vkRes = DesktopCdpAuthBridge.loginVkAndExtractAuto(store.dataDir) { st ->
+                            authStatus = st
+                        }
+                        vkRes.onSuccess { extracted ->
+                            if (extracted.cookieHeader.isNotBlank()) {
+                                withContext(Dispatchers.IO) { store.saveSecrets { it.copy(vkCookieHeader = extracted.cookieHeader) } }
+                            }
+                            playlistImporter.parseVkExtractedJson(extracted.rawJson).onSuccess { (pl, tracks) ->
+                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                                selectedPlaylistId = pl.id
+                                activeSection = DesktopNavSection.LIBRARY
+                                val missing = tracks.count { !it.isPlayableOffline }
+                                snackbar.showSnackbar("ВК («${pl.name}»): +${s.added} треков" + if (missing > 0) " — нажмите «Скачать ($missing)»" else "")
+                            }.onFailure { err ->
+                                snackbar.showSnackbar("Разбор ВК: ${err.message}")
+                            }
+                        }.onFailure { err ->
+                            snackbar.showSnackbar("Вход ВК: ${err.message}")
+                        }
+                    } finally {
+                        authBusy = false
+                        authStatus = null
+                    }
+                }
+            }
+        }
+    }
+
+    val runInstallUpdateInApp: () -> Unit = {
+        if (!updateDownloadState.isDownloading) {
+            scope.launch {
+                val liveInfo = if (updateInfo?.matchingAsset != null) updateInfo
+                else DesktopUpdateChecker.checkLatestRelease(updateHttp, currentAppVersion).getOrNull()?.also { updateInfo = it }
+                val asset = liveInfo?.matchingAsset
+                if (asset == null) {
+                    val url = liveInfo?.releasePageUrl ?: "https://github.com/xardlin/TuneArk/releases"
+                    SystemMediaBridge.openExternalUrl(url)
+                    snackbar.showSnackbar("Открыта страница релиза на GitHub")
+                    return@launch
+                }
+                selfUpdater.downloadInstaller(asset).onSuccess { file ->
+                    selfUpdater.launchInstaller(file).onSuccess { shouldExit ->
+                        if (shouldExit) {
+                            onRequestExitApp()
+                        } else {
+                            snackbar.showSnackbar("Установщик открыт: ${file.name}")
+                        }
+                    }.onFailure { err ->
+                        snackbar.showSnackbar("Запуск установщика: ${err.message}")
+                    }
+                }.onFailure { err ->
+                    snackbar.showSnackbar("Ошибка загрузки обновления: ${err.message}")
+                }
+            }
+        }
+    }
+
     if (hostWindow != null) {
         InstallDesktopFileDropTarget(
             window = hostWindow,
@@ -369,6 +546,71 @@ fun TuneArkDesktopApp(
             modifier = Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if ((updateInfo?.isNewer == true && !updateBannerDismissed) || updateDownloadState.isDownloading) {
+                val uPal = LocalDesktopPalette.current
+                val bShape = RoundedCornerShape(14.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(bShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        .border(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), bShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (updateDownloadState.isDownloading) updateDownloadState.stage.ifBlank { "Загрузка обновления…" }
+                            else "Доступна новая версия TuneArk v${updateInfo?.latestVersion.orEmpty()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = uPal.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!updateDownloadState.isDownloading) {
+                            Button(onClick = runInstallUpdateInApp, shape = RoundedCornerShape(10.dp)) {
+                                Text("Обновить сейчас")
+                            }
+                            TextButton(onClick = { updateBannerDismissed = true }) { Text("Позже") }
+                        }
+                    }
+                    if (updateDownloadState.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { updateDownloadState.progress01.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                        )
+                    }
+                }
+            }
+
+            if (authBusy && !authStatus.isNullOrBlank()) {
+                val aShape = RoundedCornerShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(aShape)
+                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f))
+                        .border(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f), aShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        authStatus!!,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { authJob?.cancel() }) {
+                        Text("Отмена", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val allowInspector = maxWidth >= 1060.dp
                 Row(
@@ -403,10 +645,13 @@ fun TuneArkDesktopApp(
                                 currentTrackId = player.currentTrackId,
                                 favoritesOnly = activeSection == DesktopNavSection.FAVORITES,
                                 selectedPlaylistId = selectedPlaylistId,
-                                isImporting = isImporting,
+                                isImporting = isImporting || authBusy,
                                 healQueueState = healQueueState,
                                 searchFocusSignal = internalSearchFocusSignal,
                                 onSearchFocusChanged = { searchFieldFocused = it },
+                                onSearchOnline = runOnlineSearch,
+                                onAutoLoginYandex = runAutoLoginYandex,
+                                onAutoLoginVk = runAutoLoginVk,
                                 onClearPlaylistFilter = { selectedPlaylistId = null },
                                 onPickFolder = { if (!isImporting) runPickFolder() },
                                 onOpenImport = { if (!isImporting) showImportDialog = true },
@@ -440,6 +685,23 @@ fun TuneArkDesktopApp(
                                         scope.launch { snackbar.showSnackbar("Трек скопирован в плейлист") }
                                     }
                                 }
+                            )
+                            DesktopNavSection.SEARCH -> DesktopSearchTab(
+                                db = db,
+                                query = onlineSearchQuery,
+                                results = onlineSearchResults,
+                                isSearching = isSearchingOnline,
+                                healQueueState = healQueueState,
+                                authBusy = authBusy,
+                                authStatus = authStatus,
+                                searchFocusSignal = internalSearchFocusSignal,
+                                onQueryChange = { onlineSearchQuery = it },
+                                onSearchFocusChanged = { searchFieldFocused = it },
+                                onRunSearch = runOnlineSearch,
+                                onDownloadOrPlayResult = runDownloadOrPlaySearchResult,
+                                onAutoLoginYandex = runAutoLoginYandex,
+                                onAutoLoginVk = runAutoLoginVk,
+                                onOpenImportDialog = { if (!isImporting) showImportDialog = true }
                             )
                             DesktopNavSection.INSIGHTS -> DesktopInsightsTab(db)
                             DesktopNavSection.SYNC -> DesktopLanSyncTab(
@@ -628,6 +890,7 @@ fun TuneArkDesktopApp(
                                 dataDir = store.dataDir,
                                 currentAppVersion = currentAppVersion,
                                 updateInfo = updateInfo,
+                                updateDownloadState = updateDownloadState,
                                 isCheckingUpdate = checkingUpdate,
                                 onCheckUpdates = {
                                     if (checkingUpdate) return@DesktopBackupAndSettingsTab
@@ -637,6 +900,7 @@ fun TuneArkDesktopApp(
                                             DesktopUpdateChecker.checkLatestRelease(updateHttp, currentAppVersion)
                                                 .onSuccess { res ->
                                                     updateInfo = res
+                                                    updateBannerDismissed = false
                                                     withContext(Dispatchers.IO) {
                                                         store.saveSecrets {
                                                             it.copy(
@@ -658,6 +922,7 @@ fun TuneArkDesktopApp(
                                         } finally { checkingUpdate = false }
                                     }
                                 },
+                                onInstallUpdateInApp = runInstallUpdateInApp,
                                 onOpenUpdateUrl = { url -> SystemMediaBridge.openExternalUrl(url) },
                                 onToggleReplayGain = { en -> store.updateDspSettings(replayGainEnabled = en) },
                                 onUpdateTheme = { tid, spd, inten, dyn ->
@@ -896,25 +1161,15 @@ fun TuneArkDesktopApp(
                             0 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
-                                        onClick = {
-                                            importError = null
-                                            val opened = SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
-                                            authGuideHint = if (opened) {
-                                                "1) Войдите в Яндекс в открывшемся браузере.\n2) Скопируйте адресную строку (https://music.yandex.ru/#access_token=...) и нажмите «Вставить» ниже — токен подхватится сам."
-                                            } else {
-                                                "Не удалось открыть браузер. Откройте oauth.yandex.ru вручную или вставьте ссылку на плейлист."
-                                            }
-                                        },
+                                        enabled = !authBusy,
+                                        onClick = runAutoLoginYandex,
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Войти в ЯМ") }
-                                    OutlinedButton(
-                                        onClick = {
-                                            importError = null
-                                            SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.VK_MUSIC_URL)
-                                            authGuideHint = "Откройте плейлист ВК → «Поделиться» → скопируйте ссылку и вставьте ниже (для закрытых аудио используйте вход в ВК на Android + Wi-Fi Sync)."
-                                        },
+                                    Button(
+                                        enabled = !authBusy,
+                                        onClick = runAutoLoginVk,
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("Открыть ВК") }
+                                    ) { Text("Войти в ВК") }
                                 }
                                 if (authGuideHint != null) {
                                     Text(
@@ -924,7 +1179,7 @@ fun TuneArkDesktopApp(
                                     )
                                 } else {
                                     Text(
-                                        "Войдите в ЯМ или вставьте ссылку на плейлист ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Apple Music, Bandcamp.",
+                                        "Нажмите «Войти в ЯМ» или «Войти в ВК» для автоматического переноса (как на телефоне), либо вставьте ссылку на плейлист (Spotify, YouTube, SoundCloud, ЯМ, ВК).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -146,6 +146,13 @@ class DesktopModuleTest {
             )
             assertEquals(null, DesktopPlaylistImporter.extractYandexOAuthToken("https://music.yandex.ru/users/test/playlists/3"))
             assertEquals(null, DesktopPlaylistImporter.extractYandexOAuthToken("short"))
+
+            // CDP parser & self-updater filename sanitization tests
+            val sampleTargets = """[{"type":"background_page","url":"chrome-extension://abc","webSocketDebuggerUrl":"ws://127.0.0.1:9222/bg"},{"type":"page","url":"https://oauth.yandex.ru/authorize","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/page/123"}]"""
+            assertEquals("ws://127.0.0.1:9222/devtools/page/123", com.savewave.desktop.importer.DesktopCdpAuthBridge.parseCdpPageWsUrl(sampleTargets))
+            assertEquals(null, com.savewave.desktop.importer.DesktopCdpAuthBridge.parseVkPollResult("""{"done":false}"""))
+            assertEquals("""{"name":"VK","tracks":[]}""", com.savewave.desktop.importer.DesktopCdpAuthBridge.parseVkPollResult("""{"done":true,"json":"{\"name\":\"VK\",\"tracks\":[]}"}"""))
+            assertEquals("TuneArk-v1.5.0-Windows-x64-Setup.exe", com.savewave.desktop.media.DesktopSelfUpdater.sanitizeInstallerFilename("../../TuneArk-v1.5.0-Windows-x64-Setup.exe"))
         } finally {
             if (prev == null) System.clearProperty("tuneark.mediaKeys")
             else System.setProperty("tuneark.mediaKeys", prev)

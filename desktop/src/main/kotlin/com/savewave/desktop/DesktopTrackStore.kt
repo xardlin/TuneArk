@@ -56,6 +56,7 @@ class DesktopTrackStore(
         val cloudRecoveryKey: String = "",
         val webDavPassword: String = "",
         val ymOAuthToken: String = "",
+        val vkCookieHeader: String = "",
         val lastUpdateCheckMs: Long = 0L,
         val cachedUpdateVersion: String = "",
         val cachedUpdateUrl: String = "",
@@ -393,6 +394,59 @@ class DesktopTrackStore(
                     dynamicCoverFog = dynamicCoverFog ?: cur.dynamicCoverFog
                 )
             )
+        }
+    }
+
+    fun upsertSearchTrack(item: com.savewave.app.healer.CrossSearchResult): TrackItem {
+        val plId = "search_tuneark"
+        val tid = com.savewave.app.importer.PlaylistParsers.stableTrackId(plId, item.artist, item.title, item.url.hashCode())
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            val existing = cur.tracks.firstOrNull { it.id == tid }
+            if (existing != null) return@synchronized existing
+            val nextPlaylists = if (cur.playlists.any { it.id == plId }) cur.playlists
+            else cur.playlists + PlaylistEntry(
+                id = plId,
+                name = "Поиск TuneArk",
+                sourcePlatform = SourcePlatform.MANUAL,
+                createdAtMs = now,
+                lastSyncedMs = now,
+                updatedAtMs = now
+            )
+            val srcPlatform = when (item.source) {
+                "Яндекс" -> SourcePlatform.YANDEX_MUSIC
+                "ВК" -> SourcePlatform.VK
+                "SoundCloud" -> SourcePlatform.SOUNDCLOUD
+                "Deezer" -> SourcePlatform.DEEZER
+                else -> SourcePlatform.YOUTUBE
+            }
+            val created = TrackItem(
+                id = tid,
+                playlistId = plId,
+                artist = item.artist,
+                title = item.title,
+                albumName = item.albumName,
+                ymTrackId = item.ymTrackId,
+                durationSec = item.durationSec,
+                sourcePlatform = srcPlatform,
+                originalAvailable = true,
+                directStreamUrl = item.directStreamUrl,
+                coverUrl = item.coverUrl,
+                status = TrackStatus.BLOCKED_NEEDS_HEAL,
+                healedSource = item.source,
+                healedUrl = item.url.takeIf { it.startsWith("https://") },
+                addedAtEpochMs = now,
+                updatedAtMs = now
+            )
+            persistLocked(
+                cur.copy(
+                    playlists = nextPlaylists,
+                    tracks = cur.tracks + created,
+                    deletedTrackIds = cur.deletedTrackIds - tid
+                )
+            )
+            created
         }
     }
 

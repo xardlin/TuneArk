@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +49,7 @@ import com.savewave.app.model.PlaylistEntry
 
 enum class DesktopNavSection(val label: String, val icon: ImageVector) {
     LIBRARY("Медиатека", Icons.Default.LibraryMusic),
+    SEARCH("Поиск онлайн", Icons.Default.Search),
     FAVORITES("Любимые", Icons.Default.Favorite),
     INSIGHTS("Инсайты", Icons.Default.BarChart),
     SYNC("Сеть и Cast", Icons.Default.CloudSync),

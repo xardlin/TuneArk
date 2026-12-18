@@ -148,6 +148,15 @@ class DesktopPlaylistImporter(
         }
     }
 
+    fun parseVkExtractedJson(rawJson: String): Result<Pair<PlaylistEntry, List<TrackItem>>> = runCatching {
+        val pid = "vk_" + UUID.randomUUID().toString().take(8)
+        val (name, parsedTracks) = PlaylistParsers.parseVkScrapedJson(pid, rawJson)
+        val deduped = dedupeTracks(parsedTracks)
+        require(deduped.isNotEmpty()) { "В аккаунте ВК не найдено аудиозаписей" }
+        val entry = PlaylistEntry(id = pid, name = name.ifBlank { "Аудиозаписи ВК" }, sourcePlatform = SourcePlatform.VK, sourceUrl = "desktop-cdp")
+        entry to deduped
+    }
+
     private fun resolveM3uLocalPaths(baseDir: File?, rawText: String, playlistId: String): List<TrackItem> {
         val items = mutableListOf<TrackItem>()
         var pendingDuration = 0L

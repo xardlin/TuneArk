@@ -95,6 +95,9 @@ fun DesktopLibraryTab(
     healQueueState: DesktopHealQueueState,
     searchFocusSignal: Int,
     onSearchFocusChanged: (Boolean) -> Unit,
+    onSearchOnline: (String) -> Unit,
+    onAutoLoginYandex: () -> Unit,
+    onAutoLoginVk: () -> Unit,
     onClearPlaylistFilter: () -> Unit,
     onPickFolder: () -> Unit,
     onOpenImport: () -> Unit,
@@ -279,6 +282,15 @@ fun DesktopLibraryTab(
                 )
                 FilterChip(selected = !offlineOnly, onClick = { offlineOnly = false }, label = { Text("Все", maxLines = 1) })
                 FilterChip(selected = offlineOnly, onClick = { offlineOnly = true }, label = { Text("Офлайн", maxLines = 1) })
+                if (query.isNotBlank()) {
+                    DesktopTooltip("Найти этот трек в интернете (ЯМ, SoundCloud, YouTube, Deezer)") {
+                        Button(onClick = { onSearchOnline(query) }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("В интернете", maxLines = 1)
+                        }
+                    }
+                }
             }
 
             if (filtered.isEmpty() && db.tracks.isEmpty() && !favoritesOnly && selectedPl == null && query.isBlank()) {
@@ -304,7 +316,21 @@ fun DesktopLibraryTab(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(enabled = !isImporting, onClick = onAutoLoginYandex, shape = RoundedCornerShape(12.dp)) {
+                            Text("Войти в Яндекс Музыку")
+                        }
+                        Button(enabled = !isImporting, onClick = onAutoLoginVk, shape = RoundedCornerShape(12.dp)) {
+                            Text("Войти во ВКонтакте")
+                        }
+                        OutlinedButton(onClick = { onSearchOnline("") }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Поиск песен онлайн")
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OnboardingActionCard(
                             title = "Перенести из ЯМ / ВК",
@@ -339,16 +365,27 @@ fun DesktopLibraryTab(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        if (favoritesOnly) "В любимых пока пусто" else "Треки не найдены",
+                        if (favoritesOnly) "В любимых пока пусто" else "В локальной библиотеке ничего не найдено",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Измените поисковый запрос или добавьте треки кнопками в левой панели.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (query.isNotBlank()) {
+                        Button(
+                            onClick = { onSearchOnline(query) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Искать «${query.trim()}» в интернете (ЯМ, SoundCloud, YouTube)")
+                        }
+                    } else {
+                        Text(
+                            "Измените фильтр или добавьте треки кнопками в левой панели.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             } else {
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
