@@ -131,8 +131,9 @@ class HealWorker(
 
                 val jobs = targets.map { track ->
                     val job = async {
-                        val hasDirect = (!track.directStreamUrl.isNullOrBlank() &&
-                            (AudioHealer.isAllowedVkStreamUrl(track.directStreamUrl) || track.sourcePlatform == SourcePlatform.BANDCAMP)) ||
+                        val directUrl = track.directStreamUrl
+                        val hasDirect = (!directUrl.isNullOrBlank() &&
+                            (AudioHealer.isAllowedVkStreamUrl(directUrl) || track.sourcePlatform == SourcePlatform.BANDCAMP)) ||
                             (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && !track.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank()))
                         val sem = if (hasDirect) directSem else replaceSem
                         sem.withPermit {
@@ -208,7 +209,7 @@ class HealWorker(
         }
         val albumFallback = store.state.value.playlists.firstOrNull { it.id == track.playlistId }?.name
         AudioTagWriter.writeTagsAndArtIfSupported(applicationContext, file, ext, track, albumFallback, app.artworkLyricsRepo)
-        val rgDb = AudioTagWriter.readReplayGainDb(file)
+        val rgInfo = AudioTagWriter.readReplayGainInfo(file)
         val jobActive = currentCoroutineContext().isActive
         val kept = synchronized(commitCancelLock) {
             jobActive && !isStopped && track.id !in cancelledTrackIds && store.updateTrackIfPresent(track.id) {
@@ -220,7 +221,8 @@ class HealWorker(
                     pendingCandidates = alternatives,
                     localPath = file.absolutePath,
                     localExt = ext,
-                    replayGainDb = rgDb ?: it.replayGainDb,
+                    replayGainDb = rgInfo.gainDb ?: it.replayGainDb,
+                    replayGainPeak = rgInfo.peak ?: it.replayGainPeak,
                     lastError = null
                 )
             }
@@ -242,8 +244,9 @@ class HealWorker(
         ymCookie: String
     ): Pair<kotlin.Result<Pair<File, String>>, String> {
         if (cand.source == "Яндекс") {
-            if (!cand.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())) {
-                val stream = ymImporter.resolveDirectStream(cand.ymTrackId, ymToken, ymCookie, qualityMode)
+            val ymId = cand.ymTrackId
+            if (!ymId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())) {
+                val stream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                 if (stream != null) {
                     val label = if (stream.ext == "flac") "YM FLAC" else "YM ${stream.bitrateKbps}k"
                     return healer.downloadGenericDirectAudio(stream.url, store.audioDir, track.id, forcedExt = stream.ext) to label
@@ -252,8 +255,9 @@ class HealWorker(
             return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Яндекс Музыка требует авторизацию или поток недоступен")) to "Яндекс"
         }
         if (cand.source == "ВК") {
-            if (!cand.directStreamUrl.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(cand.directStreamUrl)) {
-                return healer.downloadDirectAudioFile(cand.directStreamUrl, store.audioDir, track.id) to "ВК"
+            val direct = cand.directStreamUrl
+            if (!direct.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(direct)) {
+                return healer.downloadDirectAudioFile(direct, store.audioDir, track.id) to "ВК"
             }
             return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Нет прямой ссылки ВК")) to "ВК"
         }
@@ -307,10 +311,11 @@ class HealWorker(
                 if (directOk || isStopped) return
             }
 
+            val ymId = track.ymTrackId
             if (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && track.originalAvailable &&
-                !track.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())
+                !ymId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())
             ) {
-                val ymStream = ymImporter.resolveDirectStream(track.ymTrackId, ymToken, ymCookie, qualityMode)
+                val ymStream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                 if (ymStream != null) {
                     val dl = healer.downloadGenericDirectAudio(ymStream.url, store.audioDir, track.id, forcedExt = ymStream.ext)
                     var ymOk = false

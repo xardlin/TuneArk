@@ -15,6 +15,11 @@ import org.jaudiotagger.tag.reference.PictureTypes
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+data class ReplayGainInfo(
+    val gainDb: Float? = null,
+    val peak: Float? = null
+)
+
 object AudioTagWriter {
 
     private val SUPPORTED_EXTS = setOf("mp3", "m4a", "flac", "ogg")
@@ -114,40 +119,59 @@ object AudioTagWriter {
         }
     }
 
-    fun readReplayGainDb(audioFile: File): Float? {
-        if (!audioFile.isFile) return null
+    fun readReplayGainDb(audioFile: File): Float? = readReplayGainInfo(audioFile).gainDb
+
+    fun readReplayGainInfo(audioFile: File): ReplayGainInfo {
+        if (!audioFile.isFile) return ReplayGainInfo()
         return runCatching {
-            val tag = AudioFileIO.read(audioFile).tag ?: return null
-            val keys = listOf("REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain", "R128_TRACK_GAIN")
-            for (k in keys) {
+            val tag = AudioFileIO.read(audioFile).tag ?: return ReplayGainInfo()
+            var gainDb: Float? = null
+            var peak: Float? = null
+
+            val gainKeys = listOf("REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain", "R128_TRACK_GAIN")
+            for (k in gainKeys) {
+                if (gainDb != null) break
                 val raw = runCatching { tag.getFirst(k) }.getOrNull()?.trim() ?: continue
                 if (raw.isBlank()) continue
-                parseReplayGainDb(raw, isR128 = k == "R128_TRACK_GAIN")?.let { return it }
+                gainDb = parseReplayGainDb(raw, isR128 = k == "R128_TRACK_GAIN")
             }
-            val it = tag.fields
-            while (it.hasNext()) {
-                val field = it.next()
-                if (field is AbstractID3v2Frame) {
-                    val body = field.body
-                    if (body is FrameBodyTXXX) {
-                        val desc = body.description.orEmpty()
-                        if (desc.equals("REPLAYGAIN_TRACK_GAIN", ignoreCase = true) ||
-                            desc.equals("R128_TRACK_GAIN", ignoreCase = true)
-                        ) {
-                            parseReplayGainDb(body.text, isR128 = desc.equals("R128_TRACK_GAIN", ignoreCase = true))
-                                ?.let { return it }
+            val peakKeys = listOf("REPLAYGAIN_TRACK_PEAK", "replaygain_track_peak")
+            for (k in peakKeys) {
+                if (peak != null) break
+                val raw = runCatching { tag.getFirst(k) }.getOrNull()?.trim() ?: continue
+                if (raw.isBlank()) continue
+                peak = parseReplayGainPeak(raw)
+            }
+
+            if (gainDb == null || peak == null) {
+                val it = tag.fields
+                while (it.hasNext() && (gainDb == null || peak == null)) {
+                    val field = it.next()
+                    if (field is AbstractID3v2Frame) {
+                        val body = field.body
+                        if (body is FrameBodyTXXX) {
+                            val desc = body.description.orEmpty()
+                            if (gainDb == null && (desc.equals("REPLAYGAIN_TRACK_GAIN", ignoreCase = true) ||
+                                    desc.equals("R128_TRACK_GAIN", ignoreCase = true))
+                            ) {
+                                gainDb = parseReplayGainDb(body.text, isR128 = desc.equals("R128_TRACK_GAIN", ignoreCase = true))
+                            } else if (peak == null && desc.equals("REPLAYGAIN_TRACK_PEAK", ignoreCase = true)) {
+                                peak = parseReplayGainPeak(body.text)
+                            }
                         }
+                    } else if (gainDb == null && (field.id.contains("replaygain_track_gain", ignoreCase = true) ||
+                            field.id.contains("R128_TRACK_GAIN", ignoreCase = true))
+                    ) {
+                        val rawVal = (field as? TagTextField)?.content ?: field.toString()
+                        gainDb = parseReplayGainDb(rawVal, isR128 = field.id.contains("R128_TRACK_GAIN", ignoreCase = true))
+                    } else if (peak == null && field.id.contains("replaygain_track_peak", ignoreCase = true)) {
+                        val rawVal = (field as? TagTextField)?.content ?: field.toString()
+                        peak = parseReplayGainPeak(rawVal)
                     }
-                } else if (field.id.contains("replaygain_track_gain", ignoreCase = true) ||
-                    field.id.contains("R128_TRACK_GAIN", ignoreCase = true)
-                ) {
-                    val rawVal = (field as? TagTextField)?.content ?: field.toString()
-                    parseReplayGainDb(rawVal, isR128 = field.id.contains("R128_TRACK_GAIN", ignoreCase = true))
-                        ?.let { return it }
                 }
             }
-            null
-        }.getOrNull()
+            ReplayGainInfo(gainDb = gainDb, peak = peak)
+        }.getOrDefault(ReplayGainInfo())
     }
 
     private fun parseReplayGainDb(raw: String?, isR128: Boolean): Float? {
@@ -157,6 +181,12 @@ object AudioTagWriter {
         val num = cleaned.toFloatOrNull() ?: return null
         val db = if (isR128) (num / 256f) else num
         return db.coerceIn(-18f, 12f)
+    }
+
+    private fun parseReplayGainPeak(raw: String?): Float? {
+        val num = raw?.trim()?.toFloatOrNull() ?: return null
+        if (!num.isFinite() || num <= 0.01f) return null
+        return num.coerceIn(0.01f, 8.0f)
     }
 
     private fun bitmapToJpegBytes(bmp: Bitmap): ByteArray? {

@@ -1,21 +1,29 @@
 # Архитектура TuneArk
 
-## Структура проекта (`app/src/main/java/com/savewave/app`)
+## Структура модулей
+
+### `:core` (`core/src/main/kotlin/com/savewave/app`) — чистый Kotlin/JVM модуль
+Платформонезависимое ядро без зависимостей от `android.*`/`androidx.*`, используемое Android (`:app`) и будущим Desktop-клиентом (`:desktop`):
+- `model/TrackModels.kt` — модели треков, плейлистов, профилей EQ, настроек прокси и DTO резервного копирования.
+- `audio/ReplayGainDsp.kt` — peak-aware ReplayGain DSP (PCM 16-bit / Float32, плавный ramp ~10 мс, soft-clipping).
+- `crypto/BackupCrypto.kt` — опциональное шифрование бэкапов AES-256-GCM (PBKDF2-HMAC-SHA256, метаданные в AAD).
+- `player/PlaybackEngine.kt` & `time/Clock.kt` — платформонезависимые интерфейсы плеера и часов.
+- `importer/`, `healer/TrackMatcher.kt`, `mix/`, `network/` (`UrlSafety`, `SafeHttpTransfer`, `ScrobbleManager`, `OkHttpDownloader`, `DiagnosticsManager`), `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
+
+### `:app` (`app/src/main/java/com/savewave/app`) — Android и Android TV
 
 | Пакет / файл | Назначение |
 | :--- | :--- |
-| `SaveWaveApp.kt` | Инициализация `TrackStore`, `BuiltInVpnManager`, `OkHttpClient` с `smartProxySelector` (прямой маршрут для ВК/ЯМ и локальных хостов; fail-closed для `BUILTIN_ALWAYS`) и `NewPipeDownloader`. |
-| `MainActivity.kt` | Единый Compose UI (`LiquidGlassBackdrop`, мини-плеер, нижняя навигация, share-intent перехватчик ссылок). |
-| `model/TrackModels.kt` | Модели `TrackItem`, `PlaylistEntry`, `ProxyMode` / `ProxyConfig`, `AudioQualityMode`, `AppDatabaseState`. |
-| `data/TrackStore.kt` | Атомарное сохранение JSON-состояния (`savewave_state.json` + `.bak`), миграции и `EncryptedSharedPreferences` для токенов/cookie/WebDAV. |
-| `importer/` | `LinkResolver`, `VkPlaylistImporter`, `YandexMusicImporter`, `MultiPlatformImporter`, `PlaylistParsers` — разбор ссылок и WebView API-экстракция. |
-| `healer/` | `AudioHealer` (кросс-поиск и подбор студийных замен, HLS/HTTPS загрузка с SSRF-защитой), `TrackMatcher`, `HealWorker` (WorkManager фоновая очередь с прогрессом), `YoutubeMediaDownloader` (выбор форматов и `MediaMuxer` склейка MP4). |
-| `recognize/ShazamRecognizer.kt` | Неблокирующий захват PCM (`AudioRecord.READ_NON_BLOCKING`), генерация отпечатка (`songprint`) и запрос распознавания через общий `OkHttpClient` с авто-VPN фолбэком. |
-| `vpn/` | `BuiltInVpnManager` (потокобезопасный `CoreController` на отдельном `xrayDispatcher`, автоподключение и перебор узлов) и `XrayConfigSanitizer` (очистка `geosite:`/`geoip:`, loopback/RFC1918 SSRF-блокировка, динамический SOCKS5 порт). |
-| `media/` | `ArtworkAndLyricsRepository` (`lrclib.net` / iTunes / embedded cover) и `AudioTagWriter` (`jaudiotagger`). |
-| `player/` & `widget/` | `SaveWaveMediaService` (Media3 фоновый сервис, 5-полосный EQ, BassBoost, таймер сна) и `SaveWaveWidgetProvider`. |
+| `SaveWaveApp.kt` | Инициализация `ProxyConfig`, `TrackStore`, `BuiltInVpnManager`, `OkHttpClient` с `smartProxySelector` и `NewPipeDownloader`. |
+| `MainActivity.kt` & `ui/AdaptiveTvComponents.kt` | Адаптивный Compose UI (телефон, планшетный NavigationRail и двухпанельный режим, Android TV с `LEANBACK_LAUNCHER` и D-pad фокусом). |
+| `data/TrackStore.kt` | Атомарное сохранение JSON-состояния (`savewave_state.json` + `.bak`), реализация `ScrobbleStore` и `EncryptedSharedPreferences`. |
+| `healer/` | `AudioHealer`, `HealWorker` (WorkManager фоновая очередь с прогрессом), `YoutubeMediaDownloader`. |
+| `recognize/ShazamRecognizer.kt` | Неблокирующий захват PCM (`AudioRecord.READ_NON_BLOCKING`), генерация отпечатка (`songprint`) и запрос распознавания. |
+| `vpn/` | `BuiltInVpnManager` (потокобезопасный `CoreController` на отдельном `xrayDispatcher`, автоподключение и перебор узлов). |
+| `media/` | `ArtworkAndLyricsRepository` (`lrclib.net` / iTunes / embedded cover) и `AudioTagWriter` (`jaudiotagger`, в т.ч. `REPLAYGAIN_TRACK_GAIN`/`PEAK`/`R128`). |
+| `player/` & `widget/` | `SaveWaveMediaService` (Media3 фоновый сервис, `ReplayGainAudioProcessor` в `DefaultAudioSink`, gapless, 5-полосный EQ, BassBoost) и виджеты. |
 | `export/ExportManager.kt` | Экспорт в `Music/TuneArk/`, `.m3u8` и WebDAV. |
-| `ui/` | Экраны Compose в стиле Liquid Glass (`LiquidGlassTheme.kt`, `SearchScreen.kt`, `ImportScreen.kt`, `PlaylistScreen.kt`, `PlayerScreen.kt`, `ExportCloudScreen.kt`, `AuthWebViewDialog.kt`, `VkWebViewDialog.kt`). |
+| `ui/` | Экраны Compose в стиле Liquid Glass (`LiquidGlassTheme.kt`, `SearchScreen.kt`, `ImportScreen.kt`, `PlaylistScreen.kt`, `PlayerScreen.kt`, `ExportCloudScreen.kt`). |
 
 ---
 

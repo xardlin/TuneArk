@@ -35,7 +35,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
             .build()
         var current = initial
         repeat(5) {
-            if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(current, vkHostsOnly = false)) {
+            if (!com.savewave.app.network.UrlSafety.isSafePublicHttpsUrl(current, vkHostsOnly = false)) {
                 return@withContext trimmed
             }
             val nextLoc = runCatching {
@@ -59,7 +59,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
 
             val resolved = runCatching { URI(current).resolve(nextLoc.trim()).toString() }.getOrNull()
                 ?: return@withContext current
-            if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(resolved, vkHostsOnly = false)) {
+            if (!com.savewave.app.network.UrlSafety.isSafePublicHttpsUrl(resolved, vkHostsOnly = false)) {
                 return@withContext current
             }
             current = resolved
@@ -119,7 +119,7 @@ class MultiPlatformImporter(private val client: OkHttpClient) {
             var nextUrl: String? = "https://api.deezer.com/${link.kind}/${link.id}/tracks?limit=100"
             var page = 0
             while (!nextUrl.isNullOrBlank() && page < 10) {
-                if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(nextUrl, vkHostsOnly = false)) break
+                if (!com.savewave.app.network.UrlSafety.isSafePublicHttpsUrl(nextUrl, vkHostsOnly = false)) break
                 val body = httpGet(nextUrl)
                 val pageObj = json.parseToJsonElement(body).asObjOrNull() ?: break
                 if (pageObj["error"] != null) break

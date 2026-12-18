@@ -2,8 +2,10 @@ package com.savewave.app
 
 import android.Manifest
 import android.app.SearchManager
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,11 +21,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -67,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +94,7 @@ import com.savewave.app.ui.PlayerTab
 import com.savewave.app.ui.PlaylistsTab
 import com.savewave.app.ui.installOrRequestAppUpdate
 import com.savewave.app.ui.SaveWaveViewModel
+import com.savewave.app.ui.TuneArkNavigationRail
 import com.savewave.app.ui.VkWebViewImportDialog
 import com.savewave.app.ui.YmWebViewImportDialog
 import com.savewave.app.widget.SaveWaveWidgetProvider
@@ -112,6 +118,7 @@ class MainActivity : ComponentActivity() {
     private var openUpdateSignal by androidx.compose.runtime.mutableIntStateOf(0)
     private var widgetQuickActionSignal by androidx.compose.runtime.mutableIntStateOf(0)
     private var widgetQuickAction by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var isTvDevice: Boolean = false
 
     private fun applyIncomingIntent(intent: Intent?) {
         if (intent == null) return
@@ -136,6 +143,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val uiMode = (getSystemService(UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
+        isTvDevice = uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             applyIncomingIntent(intent)
@@ -189,6 +199,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     SaveWaveRoot(
                         vm = vm,
+                        isTvDevice = isTvDevice,
                         openPlayerSignal = openPlayerSignal,
                         openImportSignal = openImportSignal,
                         openUpdateSignal = openUpdateSignal,
@@ -275,6 +286,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SaveWaveRoot(
     vm: SaveWaveViewModel = viewModel(),
+    isTvDevice: Boolean = false,
     openPlayerSignal: Int = 0,
     openImportSignal: Int = 0,
     openUpdateSignal: Int = 0,
@@ -395,6 +407,19 @@ private fun SaveWaveRoot(
         return
     }
 
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val useRail = isTvDevice || screenWidthDp >= 600
+    val useTwoPane = isTvDevice || screenWidthDp >= 840
+    val navItems = remember {
+        listOf(
+            Triple(0, "Поиск", Icons.Default.Search),
+            Triple(1, "Импорт", Icons.Default.CloudDownload),
+            Triple(2, "Треки", Icons.Default.LibraryMusic),
+            Triple(3, "Плеер", Icons.Default.PlayArrow),
+            Triple(4, "Экспорт", Icons.Default.CloudUpload)
+        )
+    }
+
     val scopeCarMode = showCarMode
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -402,6 +427,7 @@ private fun SaveWaveRoot(
         contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
+            if (!useRail) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,13 +469,6 @@ private fun SaveWaveRoot(
                 }
                 val pal = LocalLiquidPalette.current
                 val navShape = RoundedCornerShape(26.dp)
-                val navItems = listOf(
-                    Triple(0, "Поиск", Icons.Default.Search),
-                    Triple(1, "Импорт", Icons.Default.CloudDownload),
-                    Triple(2, "Треки", Icons.Default.LibraryMusic),
-                    Triple(3, "Плеер", Icons.Default.PlayArrow),
-                    Triple(4, "Экспорт", Icons.Default.CloudUpload)
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -497,14 +516,24 @@ private fun SaveWaveRoot(
                     }
                 }
             }
+            }
         }
     ) { innerPadding ->
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            if (useRail) {
+                TuneArkNavigationRail(
+                    navItems = navItems,
+                    selectedIndex = tabIndex,
+                    onSelect = { tabIndex = it },
+                    isTvDevice = isTvDevice,
+                    pal = LocalLiquidPalette.current
+                )
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 val availUpdate = updateInfo?.takeIf {
                     it.isNewer && !it.apkUrl.isNullOrBlank() && dismissedUpdate != it.version
                 }
@@ -524,21 +553,92 @@ private fun SaveWaveRoot(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
-                Box(modifier = Modifier.weight(1f)) {
-                    when (tabIndex.coerceIn(0, 4)) {
-                        0 -> CrossSearchTab(
-                            vm,
-                            pendingShazamTrigger = pendingShazamTrigger,
-                            onConsumeShazamTrigger = { pendingShazamTrigger = false }
-                        )
-                        1 -> ImportTab(
-                            vm,
-                            onOpenVkWebView = { showVkWebView = true },
-                            onOpenYmWebView = { showYmWebView = true }
-                        )
-                        2 -> PlaylistsTab(vm)
-                        3 -> PlayerTab(vm)
-                        else -> ExportCloudTab(vm)
+                if (useTwoPane && tabIndex != 3) {
+                    val pal = LocalLiquidPalette.current
+                    val paneShape = RoundedCornerShape(22.dp)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .fillMaxHeight()
+                                .focusGroup()
+                        ) {
+                            when (tabIndex.coerceIn(0, 4)) {
+                                0 -> CrossSearchTab(
+                                    vm,
+                                    pendingShazamTrigger = pendingShazamTrigger,
+                                    onConsumeShazamTrigger = { pendingShazamTrigger = false }
+                                )
+                                1 -> ImportTab(
+                                    vm,
+                                    onOpenVkWebView = { showVkWebView = true },
+                                    onOpenYmWebView = { showYmWebView = true }
+                                )
+                                2 -> PlaylistsTab(vm)
+                                else -> ExportCloudTab(vm)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(0.85f)
+                                .fillMaxHeight()
+                                .padding(end = 10.dp, top = 6.dp, bottom = 10.dp)
+                                .clip(paneShape)
+                                .background(Brush.verticalGradient(pal.navFill))
+                                .border(0.7.dp, Brush.linearGradient(pal.navBorder), paneShape)
+                                .focusGroup()
+                        ) {
+                            PlayerTab(vm)
+                        }
+                    }
+                } else {
+                    Box(modifier = Modifier.weight(1f).focusGroup()) {
+                        when (tabIndex.coerceIn(0, 4)) {
+                            0 -> CrossSearchTab(
+                                vm,
+                                pendingShazamTrigger = pendingShazamTrigger,
+                                onConsumeShazamTrigger = { pendingShazamTrigger = false }
+                            )
+                            1 -> ImportTab(
+                                vm,
+                                onOpenVkWebView = { showVkWebView = true },
+                                onOpenYmWebView = { showYmWebView = true }
+                            )
+                            2 -> PlaylistsTab(vm)
+                            3 -> PlayerTab(vm)
+                            else -> ExportCloudTab(vm)
+                        }
+                    }
+                    if (useRail && player.currentTrackId != null && tabIndex != 3) {
+                        val pal = LocalLiquidPalette.current
+                        val miniShape = RoundedCornerShape(18.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clip(miniShape)
+                                .background(Brush.horizontalGradient(pal.navFill))
+                                .border(0.7.dp, Brush.linearGradient(pal.navBorder), miniShape)
+                                .clickable { tabIndex = 3 }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(player.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(player.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { vm.togglePlayPause() }) {
+                                Icon(
+                                    if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "Пауза/Играть"
+                                )
+                            }
+                        }
                     }
                 }
             }

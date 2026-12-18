@@ -178,11 +178,12 @@ internal class DailyMixLibraryCoordinator(
         destDir: File,
         qualityMode: AudioQualityMode
     ): Pair<File, String>? {
-        if (!track.ymTrackId.isNullOrBlank()) {
+        val ymId = track.ymTrackId
+        if (!ymId.isNullOrBlank()) {
             val ymToken = store.getYmToken()
             val ymCookie = store.getYmCookieHeader()
             if (ymToken.isNotBlank() || ymCookie.isNotBlank()) {
-                val s = ymImporter.resolveDirectStream(track.ymTrackId, ymToken, ymCookie, qualityMode)
+                val s = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                 if (s != null) {
                     searchHealer.downloadGenericDirectAudio(s.url, destDir, track.id, s.ext).getOrNull()?.let { return it }
                 }

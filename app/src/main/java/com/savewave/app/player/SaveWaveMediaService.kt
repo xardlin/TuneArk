@@ -15,7 +15,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,7 +31,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -67,11 +72,10 @@ class SaveWaveMediaService : MediaLibraryService() {
     private var widgetCoverJob: Job? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
+    @OptIn(UnstableApi::class)
+    private val replayGainProcessor = ReplayGainAudioProcessor()
     private var sleepFadeMult: Float = 1.0f
     private var crossfadeMult: Float = 1.0f
-    private var replayGainMult: Float = 1.0f
-    private var replayGainBoostMb: Int = 0
     private var suppressZeroResetOnce: Boolean = false
     private var btReceiverRegistered: Boolean = false
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -179,7 +183,22 @@ class SaveWaveMediaService : MediaLibraryService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(replayGainProcessor))
+                .build()
+        }
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+
+        player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this, extractorsFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -237,7 +256,12 @@ class SaveWaveMediaService : MediaLibraryService() {
                     sleepFadeMult = 1.0f
                     applyEffectiveVolume()
                     mainHandler.removeCallbacks(volumeLoopRunnable)
-                    mainHandler.post(volumeLoopRunnable)
+                    val needsLoop = _sleepDeadlineElapsedMs.value > 0L ||
+                        _abLoopRange.value != null ||
+                        app.trackStore.state.value.crossfadeSec > 0
+                    if (needsLoop) {
+                        mainHandler.post(volumeLoopRunnable)
+                    }
                 } else {
                     mainHandler.removeCallbacks(volumeLoopRunnable)
                     crossfadeMult = 1.0f
@@ -341,10 +365,8 @@ class SaveWaveMediaService : MediaLibraryService() {
         librarySession = null
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
-        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
-        loudnessEnhancer = null
         if (::player.isInitialized) {
             player.volume = 1.0f
             player.release()
@@ -356,18 +378,14 @@ class SaveWaveMediaService : MediaLibraryService() {
     private fun attachAudioEffects(sessionId: Int) {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
-        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
-        loudnessEnhancer = null
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
 
         val eq = runCatching { Equalizer(0, sessionId) }.getOrNull()
         val bb = runCatching { BassBoost(0, sessionId) }.getOrNull()
-        val le = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         equalizer = eq
         bassBoost = bb
-        loudnessEnhancer = le
         applyEffectiveVolume()
 
         if (eq != null) {
@@ -513,41 +531,22 @@ class SaveWaveMediaService : MediaLibraryService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun updateReplayGainForTrack(app: SaveWaveApp, trackId: String?) {
         val st = app.trackStore.state.value
-        if (!st.replayGainEnabled || trackId.isNullOrBlank()) {
-            replayGainMult = 1.0f
-            replayGainBoostMb = 0
-            applyEffectiveVolume()
-            return
-        }
-        val rgDb = st.tracks.firstOrNull { it.id == trackId }?.replayGainDb
-        if (rgDb == null) {
-            replayGainMult = 0.85f
-            replayGainBoostMb = 0
-        } else {
-            val adjDb = (rgDb - 3.0f).coerceIn(-12.0f, 5.0f)
-            if (adjDb >= 0f) {
-                replayGainMult = 1.0f
-                replayGainBoostMb = (adjDb * 100f).toInt().coerceIn(0, 500)
-            } else {
-                replayGainBoostMb = 0
-                replayGainMult = Math.pow(10.0, adjDb / 20.0).toFloat().coerceIn(0.20f, 1.0f)
-            }
-        }
+        val track = if (!trackId.isNullOrBlank()) st.tracks.firstOrNull { it.id == trackId } else null
+        replayGainProcessor.setTrackGain(
+            enabled = st.replayGainEnabled && track != null,
+            trackGainDb = track?.replayGainDb,
+            trackPeak = track?.replayGainPeak
+        )
         applyEffectiveVolume()
     }
 
     private fun applyEffectiveVolume() {
         if (!::player.isInitialized) return
-        val combined = (sleepFadeMult * crossfadeMult * replayGainMult).coerceIn(0.0f, 1.0f)
+        val combined = (sleepFadeMult * crossfadeMult).coerceIn(0.0f, 1.0f)
         player.volume = combined
-        runCatching {
-            loudnessEnhancer?.let { le ->
-                le.enabled = replayGainBoostMb > 0
-                if (replayGainBoostMb > 0) le.setTargetGain(replayGainBoostMb)
-            }
-        }
     }
 
     private fun applySleepTimer(minutes: Int) {
@@ -673,6 +672,12 @@ class SaveWaveMediaService : MediaLibraryService() {
                 ACTION_APPLY_DSP -> {
                     player.skipSilenceEnabled = app.trackStore.state.value.skipSilence
                     updateReplayGainForTrack(app, player.currentMediaItem?.mediaId)
+                    if (player.isPlaying && (app.trackStore.state.value.crossfadeSec > 0 ||
+                            _sleepDeadlineElapsedMs.value > 0L || _abLoopRange.value != null)
+                    ) {
+                        mainHandler.removeCallbacks(volumeLoopRunnable)
+                        mainHandler.post(volumeLoopRunnable)
+                    }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 ACTION_RESTORE_LAST_POSITION -> {

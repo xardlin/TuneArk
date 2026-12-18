@@ -3,6 +3,7 @@ package com.savewave.app
 import android.app.Application
 import com.savewave.app.data.TrackStore
 import com.savewave.app.media.ArtworkAndLyricsRepository
+import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
@@ -48,6 +49,8 @@ class SaveWaveApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ProxyConfig.defaultSubscriptionUrl = BuildConfig.VPN_SUBSCRIPTION_URL
+        ProxyConfig.fallbackSubscriptionUrl = BuildConfig.VPN_FALLBACK_URL
         trackStore = TrackStore(this)
         vpnManager = BuiltInVpnManager(this, trackStore)
 

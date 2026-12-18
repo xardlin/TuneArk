@@ -1,6 +1,5 @@
 package com.savewave.app.network
 
-import com.savewave.app.healer.AudioHealer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,7 +93,7 @@ object NetworkDiagnostics {
         val results = PROBE_TARGETS.map { (name, url) ->
             val t0 = System.currentTimeMillis()
             try {
-                if (!AudioHealer.isSafePublicHttpsUrl(url, vkHostsOnly = false)) {
+                if (!UrlSafety.isSafePublicHttpsUrl(url, vkHostsOnly = false)) {
                     ServiceProbeResult(name, false, 0, 0, "Blocked URL")
                 } else {
                     val req = Request.Builder()

@@ -27,8 +27,8 @@ android {
         applicationId = "com.savewave.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.7.0"
+        versionCode = 12
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VPN_SUBSCRIPTION_URL", quoteBuildConfig(localProps.getProperty("vpn.subscriptionUrl", "")))
         buildConfigField("String", "VPN_FALLBACK_URL", quoteBuildConfig(localProps.getProperty("vpn.fallbackUrl", "")))
@@ -103,6 +103,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(files("libs/libv2ray.aar"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 

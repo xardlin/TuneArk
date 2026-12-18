@@ -1,8 +1,8 @@
 package com.savewave.app.importer
 
-import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.CrossSearchResult
 import com.savewave.app.model.PlaylistEntry
+import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import kotlinx.coroutines.Dispatchers
@@ -109,11 +109,11 @@ class VkPlaylistImporter(private val client: OkHttpClient) {
                     val ownerId = o["owner_id"]?.asStrOrNull().orEmpty()
                     val aid = o["id"]?.asStrOrNull().orEmpty()
                     val rawUrl = o["url"]?.asStrOrNull()?.trim()
-                    val directUrl = rawUrl?.takeIf { !restricted && AudioHealer.isAllowedVkStreamUrl(it) }
+                    val directUrl = rawUrl?.takeIf { !restricted && UrlSafety.isAllowedVkStreamUrl(it) }
                     if (title.isBlank() || directUrl == null) return@mapNotNull null
                     val thumb = o["album"]?.asObjOrNull()?.get("thumb")?.asObjOrNull()
                     val cover = (thumb?.get("photo_600")?.asStrOrNull() ?: thumb?.get("photo_300")?.asStrOrNull())
-                        ?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+                        ?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
                     val albumTitle = o["album"]?.asObjOrNull()?.get("title")?.asStrOrNull()
                     CrossSearchResult(
                         title = title,

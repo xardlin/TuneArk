@@ -38,6 +38,7 @@ import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.DiagnosticsLog
+import com.savewave.app.player.ReplayGainAudioProcessor
 import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.station.HttpRangeSpec
@@ -1414,6 +1415,65 @@ class SaveWaveCoreTest {
             val storeFull = TrackStore(File(root, "f3").apply { mkdirs() }, File(root, "c3").apply { mkdirs() })
             storeFull.importBackupJson(fullJson, mergeOnly = false).getOrThrow()
             assertFalse(storeFull.state.value.dynamicCoverFog)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test
+    fun replayGainAudioProcessorAndPeakBackupRoundTrip() {
+        val processor = ReplayGainAudioProcessor()
+        val fmt16 = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+            44_100,
+            2,
+            androidx.media3.common.C.ENCODING_PCM_16BIT
+        )
+        val outFmt = processor.configure(fmt16)
+        assertEquals(fmt16, outFmt)
+        processor.setTrackGain(enabled = true, trackGainDb = -6.0f, trackPeak = 0.8f)
+        processor.flush()
+
+        val pcmIn = java.nio.ByteBuffer.allocateDirect(4)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putShort(16000)
+            .putShort(-16000)
+        pcmIn.flip()
+        processor.queueInput(pcmIn)
+        val pcmOut = processor.output
+        assertEquals(4, pcmOut.remaining())
+        val left = pcmOut.order(java.nio.ByteOrder.LITTLE_ENDIAN).getShort().toInt()
+        assertTrue("Expected attenuated PCM16 sample, got $left", left in 4000..7000)
+
+        // Unsupported encoding (8-bit) must be rejected/passthrough (AudioFormat.NOT_SET)
+        val fmt8 = androidx.media3.common.audio.AudioProcessor.AudioFormat(
+            44_100,
+            2,
+            androidx.media3.common.C.ENCODING_PCM_8BIT
+        )
+        assertEquals(androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET, processor.configure(fmt8))
+
+        // Verify replayGainPeak round-trips through TrackStore JSON backup
+        val root = Files.createTempDirectory("sw_rg_peak").toFile()
+        try {
+            val store = TrackStore(File(root, "f1").apply { mkdirs() }, File(root, "c1").apply { mkdirs() })
+            val tr = TrackItem(
+                id = "rg1",
+                playlistId = "p1",
+                artist = "Artist",
+                title = "Peak Track",
+                sourcePlatform = SourcePlatform.LOCAL_FILE,
+                status = TrackStatus.READY_OFFLINE,
+                replayGainDb = -4.2f,
+                replayGainPeak = 0.94f
+            )
+            store.upsertPlaylistAndTracks(PlaylistEntry("p1", "Mix", SourcePlatform.LOCAL_FILE), listOf(tr))
+            val backupJson = store.exportBackupJson()
+            val store2 = TrackStore(File(root, "f2").apply { mkdirs() }, File(root, "c2").apply { mkdirs() })
+            store2.importBackupJson(backupJson, mergeOnly = false).getOrThrow()
+            val restored = store2.state.value.tracks.first { it.id == "rg1" }
+            assertEquals(-4.2f, restored.replayGainDb ?: 0f, 0.01f)
+            assertEquals(0.94f, restored.replayGainPeak ?: 0f, 0.01f)
         } finally {
             root.deleteRecursively()
         }

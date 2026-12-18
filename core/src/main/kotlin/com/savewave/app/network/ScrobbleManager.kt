@@ -1,7 +1,7 @@
 package com.savewave.app.network
 
-import com.savewave.app.data.TrackStore
 import com.savewave.app.model.PendingScrobbleEvent
+import com.savewave.app.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -37,8 +37,9 @@ data class ScrobbleFlushResult(
  * Persists pending events in TrackStore and respects Last.fm rate limits + ListenBrainz TTL.
  */
 class ScrobbleManager(
-    private val store: TrackStore,
-    private val baseClient: OkHttpClient
+    private val store: ScrobbleStore,
+    private val baseClient: OkHttpClient,
+    private val clock: Clock = Clock.System
 ) {
     private val flushMutex = Mutex()
     private val httpClient by lazy {
@@ -55,7 +56,7 @@ class ScrobbleManager(
         val cleanArtist = artist.trim()
         val cleanTitle = title.trim()
         if (cleanArtist.isBlank() || cleanTitle.isBlank()) return
-        val nowSec = System.currentTimeMillis() / 1000L
+        val nowSec = clock.nowMs() / 1000L
         val evt = PendingScrobbleEvent(
             id = UUID.randomUUID().toString(),
             artist = cleanArtist,
@@ -81,7 +82,7 @@ class ScrobbleManager(
             val lfmSecret = store.getLastFmApiSecret()
             val lfmSession = store.getLastFmSessionKey()
 
-            val nowSec = System.currentTimeMillis() / 1000L
+            val nowSec = clock.nowMs() / 1000L
             val lbTtlCutoff = nowSec - 7L * 86_400L
 
             var lbSent = 0

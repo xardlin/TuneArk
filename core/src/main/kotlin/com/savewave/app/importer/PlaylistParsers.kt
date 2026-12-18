@@ -1,7 +1,7 @@
 package com.savewave.app.importer
 
-import com.savewave.app.healer.AudioHealer
 import com.savewave.app.model.SourcePlatform
+import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import kotlinx.serialization.json.Json
@@ -141,9 +141,9 @@ object PlaylistParsers {
             val vkId = obj["id"]?.asStrOrNull().orEmpty().trim()
             val rawStream = (obj["directStreamUrl"]?.asStrOrNull() ?: obj["streamUrl"]?.asStrOrNull())
                 ?.trim()
-                ?.takeIf { AudioHealer.isAllowedVkStreamUrl(it) }
+                ?.takeIf { UrlSafety.isAllowedVkStreamUrl(it) }
             val coverUrl = obj["coverUrl"]?.asStrOrNull()?.trim()
-                ?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
+                ?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
             val stableId = vkId.takeIf { it.isNotBlank() }?.let { "${playlistId}_vk_$it" }
                 ?: stableTrackId(playlistId, artist, title, i)
             if (!seenIds.add(stableId)) return@forEachIndexed
@@ -221,7 +221,7 @@ object PlaylistParsers {
         return name to items
     }
 
-    internal fun normalizeYmCoverUrl(raw: String?): String? {
+    fun normalizeYmCoverUrl(raw: String?): String? {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isBlank()) return null
         val replaced = trimmed.replace("%%", "400x400")
@@ -231,7 +231,7 @@ object PlaylistParsers {
             replaced.startsWith("http://", ignoreCase = true) -> return null
             else -> "https://$replaced"
         }
-        return withScheme.takeIf { AudioHealer.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
+        return withScheme.takeIf { UrlSafety.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
     }
 
     fun splitArtistTitle(raw: String): Pair<String, String> {

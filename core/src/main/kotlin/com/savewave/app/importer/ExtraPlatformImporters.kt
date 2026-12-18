@@ -1,7 +1,7 @@
 package com.savewave.app.importer
 
-import com.savewave.app.healer.AudioHealer
 import com.savewave.app.model.PlaylistEntry
+import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
@@ -44,7 +44,7 @@ class ExtraPlatformImporters(private val client: OkHttpClient) {
         val tracks = mutableListOf<TrackItem>()
         var plName = "Звук"
         val og = extractMetaMap(html)
-        val ogCover = og["og:image"]?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+        val ogCover = og["og:image"]?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
 
         for (m in ldJsonRe.findAll(html)) {
             runCatching {
@@ -135,8 +135,8 @@ class ExtraPlatformImporters(private val client: OkHttpClient) {
             .trim()
         if (rawTitle.isBlank()) return "PromoDJ" to emptyList()
         val (artist, title) = PlaylistParsers.splitArtistTitle(rawTitle)
-        val cover = og["og:image"]?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
-        val audioUrl = og["og:audio"]?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+        val cover = og["og:image"]?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
+        val audioUrl = og["og:audio"]?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
         val item = TrackItem(
             id = PlaylistParsers.stableTrackId(playlistId, artist, title, 0),
             playlistId = playlistId,
@@ -224,7 +224,7 @@ class ExtraPlatformImporters(private val client: OkHttpClient) {
             .replace(Regex("""\s+"""), " ")
             .trim()
         val author = obj["author_name"]?.asStrOrNull()?.trim().orEmpty()
-        val cover = obj["thumbnail_url"]?.asStrOrNull()?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+        val cover = obj["thumbnail_url"]?.asStrOrNull()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
         val (artist, title) = if (rawTitle.contains(" - ") || rawTitle.contains(" — ")) {
             PlaylistParsers.splitArtistTitle(rawTitle)
         } else {
@@ -302,7 +302,7 @@ class ExtraPlatformImporters(private val client: OkHttpClient) {
     private fun httpGet(url: String): String {
         var current = url
         for (hop in 0..5) {
-            require(AudioHealer.isSafePublicHttpsUrl(current, vkHostsOnly = false)) { "Небезопасный адрес" }
+            require(UrlSafety.isSafePublicHttpsUrl(current, vkHostsOnly = false)) { "Небезопасный адрес" }
             val safeClient = SafeHttpTransfer.buildClientForUrl(client, current, 8L, 12L, 15L)
             val req = Request.Builder()
                 .url(current)

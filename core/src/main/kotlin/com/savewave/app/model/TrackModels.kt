@@ -1,6 +1,5 @@
 package com.savewave.app.model
 
-import com.savewave.app.BuildConfig
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -52,12 +51,16 @@ data class ProxyConfig(
     val host: String = "127.0.0.1",
     val port: Int = 10808,
     val foreignOnly: Boolean = true,
-    val subscriptionUrl: String = DEFAULT_SUBSCRIPTION_URL,
+    val subscriptionUrl: String = "",
     val selectedNodeIndex: Int = 0
 ) {
     companion object {
-        val DEFAULT_SUBSCRIPTION_URL: String get() = BuildConfig.VPN_SUBSCRIPTION_URL
-        val FALLBACK_SUBSCRIPTION_URL: String get() = BuildConfig.VPN_FALLBACK_URL
+        @Volatile
+        var defaultSubscriptionUrl: String = ""
+        @Volatile
+        var fallbackSubscriptionUrl: String = ""
+        val DEFAULT_SUBSCRIPTION_URL: String get() = defaultSubscriptionUrl
+        val FALLBACK_SUBSCRIPTION_URL: String get() = fallbackSubscriptionUrl
     }
 }
 
@@ -109,6 +112,7 @@ data class TrackItem(
     val lastError: String? = null,
     val lyricsOffsetMs: Int = 0,
     val replayGainDb: Float? = null,
+    val replayGainPeak: Float? = null,
     val userEdited: Boolean = false,
     val folderName: String? = null,
     val addedAtEpochMs: Long = 0L,
@@ -409,6 +413,7 @@ data class BackupTrackDto(
     val matchConfidence: Double = 0.0,
     val lyricsOffsetMs: Int = 0,
     val replayGainDb: Float? = null,
+    val replayGainPeak: Float? = null,
     val userEdited: Boolean = false,
     val folderName: String? = null,
     val addedAtEpochMs: Long = 0L,

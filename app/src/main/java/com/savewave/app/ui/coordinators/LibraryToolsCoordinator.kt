@@ -111,8 +111,9 @@ internal class LibraryToolsCoordinator(
             val synced = saved.syncedLyrics?.let { ArtworkAndLyricsRepository.parseLrc(it) }.orEmpty()
             val raw = saved.syncedLyrics ?: saved.plainLyrics
             onLyricsUpdated(trackId, synced, saved.plainLyrics, raw)
-            if (!isCurrentlyOpenInPlayer && !tr.localPath.isNullOrBlank() && !tr.localPath.startsWith("content://")) {
-                val file = File(tr.localPath)
+            val lp = tr.localPath
+            if (!isCurrentlyOpenInPlayer && !lp.isNullOrBlank() && !lp.startsWith("content://")) {
+                val file = File(lp)
                 if (file.isFile) {
                     withContext(Dispatchers.IO) {
                         AudioTagWriter.writeLyricsIfSupported(file, tr.localExt ?: file.extension, raw.orEmpty())
@@ -161,8 +162,9 @@ internal class LibraryToolsCoordinator(
                         }
                         store.state.value.tracks.firstOrNull { it.id == tr.id }
                     }
-                    if (updated != null && !updated.localPath.isNullOrBlank() && !updated.localPath.startsWith("content://")) {
-                        val file = File(updated.localPath)
+                    val upPath = updated?.localPath
+                    if (updated != null && !upPath.isNullOrBlank() && !upPath.startsWith("content://")) {
+                        val file = File(upPath)
                         if (file.isFile) {
                             withContext(Dispatchers.IO) {
                                 AudioTagWriter.writeTagsAndArtIfSupported(

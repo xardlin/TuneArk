@@ -1221,7 +1221,8 @@ private fun EditTrackDialog(
         if (uri != null) onPickGalleryCover(uri)
     }
     val canEmbedLocalCover = remember(track.localPath) {
-        !track.localPath.isNullOrBlank() && !track.localPath.startsWith("content://")
+        val lp = track.localPath
+        !lp.isNullOrBlank() && !lp.startsWith("content://")
     }
 
     AlertDialog(

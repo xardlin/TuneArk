@@ -1,7 +1,7 @@
 package com.savewave.app.mix
 
-import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.TrackMatcher
+import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.DailyMixItem
 import com.savewave.app.model.DailyMixState
@@ -294,13 +294,13 @@ object DailyMixEngine {
             val title = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val artist = (obj["artist"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val dur = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
-            val link = obj["link"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
-            val preview = obj["preview"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+            val link = obj["link"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
+            val preview = obj["preview"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
             val album = obj["album"] as? JsonObject
             val albumName = album?.get("title")?.jsonPrimitive?.contentOrNull?.trim()
             val cover = (album?.get("cover_big")?.jsonPrimitive?.contentOrNull
                 ?: album?.get("cover_medium")?.jsonPrimitive?.contentOrNull)
-                ?.trim()?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+                ?.trim()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
             val k = trackKey(artist, title)
             if (title.isBlank() || artist.isBlank() || k.isBlank()) null
             else DailyMixItem(
@@ -341,7 +341,7 @@ object DailyMixEngine {
             val albumObj = obj["albums"]?.jsonArray?.firstOrNull() as? JsonObject
             val cover = obj["coverUri"]?.jsonPrimitive?.contentOrNull?.trim()?.let { raw ->
                 val full = if (raw.startsWith("http")) raw else "https://${raw.trimStart('/')}"
-                full.replace("%%", "400x400").takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
+                full.replace("%%", "400x400").takeIf { UrlSafety.isSafePublicHttpsUrl(it, false) }
             }
             val k = trackKey(artist, title)
             if (!avail || id.isBlank() || k.isBlank()) null

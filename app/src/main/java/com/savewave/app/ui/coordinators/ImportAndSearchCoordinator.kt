@@ -548,20 +548,22 @@ internal class ImportAndSearchCoordinator(
         var usedSource = saved.healedSource ?: item.source
         var lastErr = "Не удалось получить аудио-поток"
 
-        if (!saved.directStreamUrl.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(saved.directStreamUrl)) {
-            searchHealer.downloadDirectAudioFile(saved.directStreamUrl, store.audioDir, saved.id)
+        val savedDirect = saved.directStreamUrl
+        if (!savedDirect.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(savedDirect)) {
+            searchHealer.downloadDirectAudioFile(savedDirect, store.audioDir, saved.id)
                 .onSuccess {
                     downloadedPair = it
-                    usedUrl = saved.directStreamUrl
+                    usedUrl = savedDirect
                     usedSource = "VK"
                 }
                 .onFailure { lastErr = "ВК: ${it.message ?: "ошибка"}" }
         }
-        if (downloadedPair == null && !saved.ymTrackId.isNullOrBlank()) {
+        val savedYmId = saved.ymTrackId
+        if (downloadedPair == null && !savedYmId.isNullOrBlank()) {
             val ymToken = store.getYmToken()
             val ymCookie = store.getYmCookieHeader()
             if (ymToken.isNotBlank() || ymCookie.isNotBlank()) {
-                val ymStream = ymImporter.resolveDirectStream(saved.ymTrackId, ymToken, ymCookie, qualityMode)
+                val ymStream = ymImporter.resolveDirectStream(savedYmId, ymToken, ymCookie, qualityMode)
                 if (ymStream != null) {
                     searchHealer.downloadGenericDirectAudio(ymStream.url, store.audioDir, saved.id, ymStream.ext)
                         .onSuccess {
@@ -573,8 +575,9 @@ internal class ImportAndSearchCoordinator(
                 }
             }
         }
-        if (downloadedPair == null && !saved.healedUrl.isNullOrBlank()) {
-            searchHealer.downloadAudioToFile(saved.healedUrl, store.audioDir, saved.id, qualityMode)
+        val savedHealedUrl = saved.healedUrl
+        if (downloadedPair == null && !savedHealedUrl.isNullOrBlank()) {
+            searchHealer.downloadAudioToFile(savedHealedUrl, store.audioDir, saved.id, qualityMode)
                 .onSuccess { downloadedPair = it }
                 .onFailure { lastErr = "${item.source}: ${it.message ?: "ошибка"}" }
         }

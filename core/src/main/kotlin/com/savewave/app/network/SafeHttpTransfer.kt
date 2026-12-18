@@ -1,6 +1,5 @@
 package com.savewave.app.network
 
-import com.savewave.app.healer.AudioHealer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.net.Proxy
@@ -31,7 +30,7 @@ object SafeHttpTransfer {
                     proxy(selectedProxy)
                 } else {
                     proxy(Proxy.NO_PROXY)
-                    dns(AudioHealer.publicOnlyDns)
+                    dns(UrlSafety.publicOnlyDns)
                 }
             }
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)

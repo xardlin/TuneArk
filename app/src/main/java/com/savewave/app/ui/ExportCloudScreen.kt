@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -74,21 +75,35 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.updateBehavior(autoResumeBluetooth = true)
     }
+    val needsDecryptPrompt by viewModel.needsEncryptedBackupPassphrase.collectAsState()
     var pendingBackupPlaylistId by remember { mutableStateOf<String?>(null) }
+    var pendingBackupEncryptPassphrase by remember { mutableStateOf<String?>(null) }
+    var showExportEncryptDialog by remember { mutableStateOf(false) }
+    var exportTargetWebDav by remember { mutableStateOf(false) }
+    var exportTargetPlaylistId by remember { mutableStateOf<String?>(null) }
     val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val pass = pendingBackupEncryptPassphrase
+        val targetPid = pendingBackupPlaylistId
+        pendingBackupEncryptPassphrase = null
+        pendingBackupPlaylistId = null
         if (uri != null) {
-            val targetPid = pendingBackupPlaylistId
             ioScope.launch {
-                val res = withContext(Dispatchers.IO) {
+                val res = withContext(Dispatchers.Default) {
                     runCatching {
-                        val payload = viewModel.buildBackupJson(targetPid).toByteArray(Charsets.UTF_8)
-                        ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(payload)
-                        } ?: error("Не удалось открыть файл для записи")
+                        val payload = viewModel.buildBackupJson(targetPid, pass).toByteArray(Charsets.UTF_8)
+                        withContext(Dispatchers.IO) {
+                            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                                out.write(payload)
+                            } ?: error("Не удалось открыть файл для записи")
+                        }
                     }
                 }
-                res.onSuccess { viewModel.showBanner(if (targetPid == null) "Резервная копия сохранена" else "Плейлист сохранён в JSON") }
-                    .onFailure { viewModel.showBanner("Ошибка сохранения бэкапа: ${it.message}") }
+                res.onSuccess {
+                    val encNote = if (!pass.isNullOrEmpty()) " (AES-GCM)" else ""
+                    viewModel.showBanner(
+                        (if (targetPid == null) "Резервная копия сохранена" else "Плейлист сохранён в JSON") + encNote
+                    )
+                }.onFailure { viewModel.showBanner("Ошибка сохранения бэкапа: ${it.message}") }
             }
         }
     }
@@ -505,8 +520,9 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
-                            pendingBackupPlaylistId = null
-                            createBackupLauncher.launch("tuneark_backup.json")
+                            exportTargetWebDav = false
+                            exportTargetPlaylistId = null
+                            showExportEncryptDialog = true
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
@@ -520,8 +536,9 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 if (selectedId != null) {
                     OutlinedButton(
                         onClick = {
-                            pendingBackupPlaylistId = selectedId
-                            createBackupLauncher.launch("tuneark_playlist.json")
+                            exportTargetWebDav = false
+                            exportTargetPlaylistId = selectedId
+                            showExportEncryptDialog = true
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -529,7 +546,11 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = { viewModel.uploadBackupToWebDav() },
+                        onClick = {
+                            exportTargetWebDav = true
+                            exportTargetPlaylistId = null
+                            showExportEncryptDialog = true
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     ) { Text("Бэкап в WebDAV") }
@@ -733,6 +754,96 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 }
             }
         }
+    }
+
+    if (showExportEncryptDialog) {
+        var encPass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showExportEncryptDialog = false },
+            title = { Text("Шифрование бэкапа (AES-256-GCM)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Задайте пароль, чтобы зашифровать резервную копию, или сохраните как обычный JSON.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = encPass,
+                        onValueChange = { encPass = it },
+                        label = { Text("Пароль шифрования") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = encPass.isNotEmpty(),
+                    onClick = {
+                        val p = encPass
+                        showExportEncryptDialog = false
+                        if (exportTargetWebDav) {
+                            viewModel.uploadBackupToWebDav(p)
+                        } else {
+                            pendingBackupPlaylistId = exportTargetPlaylistId
+                            pendingBackupEncryptPassphrase = p
+                            val fname = if (exportTargetPlaylistId == null) "tuneark_backup.json" else "tuneark_playlist.json"
+                            createBackupLauncher.launch(fname)
+                        }
+                    }
+                ) { Text("Зашифровать") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { showExportEncryptDialog = false }) { Text("Отмена") }
+                    TextButton(onClick = {
+                        showExportEncryptDialog = false
+                        if (exportTargetWebDav) {
+                            viewModel.uploadBackupToWebDav(null)
+                        } else {
+                            pendingBackupPlaylistId = exportTargetPlaylistId
+                            pendingBackupEncryptPassphrase = null
+                            val fname = if (exportTargetPlaylistId == null) "tuneark_backup.json" else "tuneark_playlist.json"
+                            createBackupLauncher.launch(fname)
+                        }
+                    }) { Text("Обычный JSON") }
+                }
+            }
+        )
+    }
+
+    if (needsDecryptPrompt) {
+        var decPass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissEncryptedBackupPrompt() },
+            title = { Text("Зашифрованная резервная копия") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Резервная копия защищена AES-256-GCM. Введите пароль для восстановления.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = decPass,
+                        onValueChange = { decPass = it },
+                        label = { Text("Пароль") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = decPass.isNotEmpty(),
+                    onClick = { viewModel.unlockEncryptedBackup(decPass) }
+                ) { Text("Расшифровать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissEncryptedBackupPrompt() }) { Text("Отмена") }
+            }
+        )
     }
 }
 

@@ -1,7 +1,7 @@
 package com.savewave.app.importer
 
-import com.savewave.app.healer.AudioHealer
 import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
@@ -233,7 +233,7 @@ class YandexMusicImporter(private val client: OkHttpClient) {
         val directUrl = info["url"]?.asStrOrNull()
             ?: info["urls"]?.asArrOrNull()?.firstOrNull()?.asStrOrNull()
             ?: return null
-        if (!AudioHealer.isSafePublicHttpsUrl(directUrl, vkHostsOnly = false)) return null
+        if (!UrlSafety.isSafePublicHttpsUrl(directUrl, vkHostsOnly = false)) return null
         val codec = info["codec"]?.asStrOrNull()?.lowercase().orEmpty()
         val ext = when {
             codec.contains("flac") -> "flac"
@@ -270,7 +270,7 @@ class YandexMusicImporter(private val client: OkHttpClient) {
             )
             .firstOrNull() ?: return null
         val infoUrl = picked["downloadInfoUrl"]?.asStrOrNull() ?: return null
-        if (!AudioHealer.isSafePublicHttpsUrl(infoUrl, vkHostsOnly = false)) return null
+        if (!UrlSafety.isSafePublicHttpsUrl(infoUrl, vkHostsOnly = false)) return null
         val resolvedUrl = resolveDownloadInfoJsonOrXml(infoUrl, headers = emptyMap()) ?: return null
         val codec = picked["codec"]?.asStrOrNull()?.lowercase().orEmpty()
         val ext = if (codec.contains("aac")) "m4a" else "mp3"
@@ -291,7 +291,7 @@ class YandexMusicImporter(private val client: OkHttpClient) {
         }.getOrNull() ?: return null
         val src = runCatching { json.parseToJsonElement(body).jsonObject["src"]?.asStrOrNull() }.getOrNull() ?: return null
         val fullSrc = if (src.startsWith("//")) "https:$src" else src
-        if (!AudioHealer.isSafePublicHttpsUrl(fullSrc, vkHostsOnly = false)) return null
+        if (!UrlSafety.isSafePublicHttpsUrl(fullSrc, vkHostsOnly = false)) return null
         val resolved = resolveDownloadInfoJsonOrXml(fullSrc, mapOf("Cookie" to cookieHeader)) ?: return null
         val codec = runCatching { json.parseToJsonElement(body).jsonObject["codec"]?.asStrOrNull()?.lowercase() }.getOrNull().orEmpty()
         val ext = if (codec.contains("aac")) "m4a" else "mp3"
@@ -319,7 +319,7 @@ class YandexMusicImporter(private val client: OkHttpClient) {
             listOf(xmlTag(trimmed, "host"), xmlTag(trimmed, "path"), xmlTag(trimmed, "ts"), xmlTag(trimmed, "s"))
         }
         val built = buildLegacyDownloadUrl(host, path, ts, s) ?: return null
-        return built.takeIf { AudioHealer.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
+        return built.takeIf { UrlSafety.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
     }
 
     private fun xmlTag(xml: String, tag: String): String =

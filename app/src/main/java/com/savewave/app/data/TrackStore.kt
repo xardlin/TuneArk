@@ -36,6 +36,7 @@ import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.model.WebDavConfig
+import com.savewave.app.network.ScrobbleStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,7 @@ class TrackStore private constructor(
     private val filesDir: File,
     private val cacheDir: File,
     private val appContext: Context?
-) {
+) : ScrobbleStore {
 
     constructor(context: Context) : this(context.filesDir, context.cacheDir, context)
 
@@ -85,7 +86,7 @@ class TrackStore private constructor(
     @Volatile
     private var primaryVerifiedOnDisk = false
     private val _state = MutableStateFlow(loadInitial())
-    val state: StateFlow<AppDatabaseState> = _state.asStateFlow()
+    override val state: StateFlow<AppDatabaseState> = _state.asStateFlow()
 
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val flushTrigger = Channel<Unit>(Channel.CONFLATED)
@@ -257,7 +258,8 @@ class TrackStore private constructor(
                         healedUrl = prev.healedUrl,
                         matchConfidence = prev.matchConfidence,
                         lyricsOffsetMs = prev.lyricsOffsetMs,
-                        replayGainDb = prev.replayGainDb
+                        replayGainDb = prev.replayGainDb,
+                        replayGainPeak = prev.replayGainPeak
                     )
                 } else {
                     inc
@@ -557,10 +559,10 @@ class TrackStore private constructor(
         ed.apply()
     }
 
-    fun getListenBrainzToken(): String = secretPrefs.getString("scrobble_lb_token", "") ?: ""
-    fun getLastFmApiKey(): String = secretPrefs.getString("scrobble_lfm_key", "") ?: ""
-    fun getLastFmApiSecret(): String = secretPrefs.getString("scrobble_lfm_secret", "") ?: ""
-    fun getLastFmSessionKey(): String = secretPrefs.getString("scrobble_lfm_session", "") ?: ""
+    override fun getListenBrainzToken(): String = secretPrefs.getString("scrobble_lb_token", "") ?: ""
+    override fun getLastFmApiKey(): String = secretPrefs.getString("scrobble_lfm_key", "") ?: ""
+    override fun getLastFmApiSecret(): String = secretPrefs.getString("scrobble_lfm_secret", "") ?: ""
+    override fun getLastFmSessionKey(): String = secretPrefs.getString("scrobble_lfm_session", "") ?: ""
 
     fun updateScrobbleConfig(config: com.savewave.app.model.ScrobbleConfig) {
         synchronized(lock) {
@@ -568,7 +570,7 @@ class TrackStore private constructor(
         }
     }
 
-    fun enqueuePendingScrobble(event: com.savewave.app.model.PendingScrobbleEvent) {
+    override fun enqueuePendingScrobble(event: com.savewave.app.model.PendingScrobbleEvent) {
         synchronized(lock) {
             val cur = _state.value
             val next = (cur.pendingScrobbles + event).takeLast(500)
@@ -578,7 +580,7 @@ class TrackStore private constructor(
         flushTrigger.trySend(Unit)
     }
 
-    fun applyScrobbleFlushResults(
+    override fun applyScrobbleFlushResults(
         lbSentIds: Set<String>,
         lfmSentIds: Set<String>,
         lbTtlCutoffSec: Long,
@@ -1295,7 +1297,8 @@ class TrackStore private constructor(
                             addedAtEpochMs = if (t.addedAtEpochMs > 0L) t.addedAtEpochMs else scannedMatch.addedAtEpochMs,
                             localPath = scannedMatch.localPath ?: t.localPath,
                             localExt = scannedMatch.localExt ?: t.localExt,
-                            replayGainDb = scannedMatch.replayGainDb ?: t.replayGainDb
+                            replayGainDb = scannedMatch.replayGainDb ?: t.replayGainDb,
+                            replayGainPeak = scannedMatch.replayGainPeak ?: t.replayGainPeak
                         )
                     }
                 }
@@ -1310,6 +1313,7 @@ class TrackStore private constructor(
                             healedSource = "Локальный файл",
                             durationSec = if (t.durationSec > 0) t.durationSec else matched.durationSec,
                             replayGainDb = matched.replayGainDb ?: t.replayGainDb,
+                            replayGainPeak = matched.replayGainPeak ?: t.replayGainPeak,
                             folderName = matched.folderName ?: t.folderName,
                             lastError = null
                         )
@@ -1398,6 +1402,7 @@ class TrackStore private constructor(
                 matchConfidence = t.matchConfidence,
                 lyricsOffsetMs = t.lyricsOffsetMs,
                 replayGainDb = t.replayGainDb,
+                replayGainPeak = t.replayGainPeak,
                 userEdited = t.userEdited,
                 folderName = t.folderName,
                 addedAtEpochMs = t.addedAtEpochMs,
@@ -1440,7 +1445,8 @@ class TrackStore private constructor(
                         totalListenedMs = maxOf(prev.totalListenedMs, b.totalListenedMs),
                         lastPlayedAtMs = maxOf(prev.lastPlayedAtMs, b.lastPlayedAtMs),
                         lyricsOffsetMs = if (prev.lyricsOffsetMs == 0) b.lyricsOffsetMs else prev.lyricsOffsetMs,
-                        replayGainDb = prev.replayGainDb ?: b.replayGainDb
+                        replayGainDb = prev.replayGainDb ?: b.replayGainDb,
+                        replayGainPeak = prev.replayGainPeak ?: b.replayGainPeak
                     )
                 } else prev
             }
@@ -1470,6 +1476,7 @@ class TrackStore private constructor(
                         localExt = matchedFile?.extension?.lowercase(),
                         lyricsOffsetMs = b.lyricsOffsetMs,
                         replayGainDb = b.replayGainDb,
+                        replayGainPeak = b.replayGainPeak,
                         userEdited = b.userEdited,
                         folderName = b.folderName,
                         addedAtEpochMs = b.addedAtEpochMs,

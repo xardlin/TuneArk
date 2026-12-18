@@ -1,13 +1,22 @@
 package com.savewave.app.ui.coordinators
 
 import com.savewave.app.SaveWaveApp
+import com.savewave.app.crypto.BackupCrypto
 import com.savewave.app.data.TrackStore
 import com.savewave.app.export.ExportManager
 import com.savewave.app.model.WebDavConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal data class PendingEncryptedRestore(
+    val rawEnvelope: String,
+    val mergeOnly: Boolean
+)
 
 /** Coordinates phone Music/M3U8 exports, WebDAV cloud uploads, and JSON library backups. */
 internal class BackupExportCoordinator(
@@ -19,6 +28,12 @@ internal class BackupExportCoordinator(
     private val onBanner: (String) -> Unit,
     private val onPlaylistSelectedAfterRestore: (String?) -> Unit
 ) {
+    private val _pendingEncryptedRestore = MutableStateFlow<PendingEncryptedRestore?>(null)
+    val pendingEncryptedRestore: StateFlow<PendingEncryptedRestore?> = _pendingEncryptedRestore.asStateFlow()
+
+    fun dismissEncryptedRestorePrompt() {
+        _pendingEncryptedRestore.value = null
+    }
     fun exportToPhone(playlistId: String?) {
         scope.launch {
             val state = store.state.value
@@ -60,9 +75,23 @@ internal class BackupExportCoordinator(
         }
     }
 
-    fun buildBackupJson(): String = store.exportBackupJson()
+    fun buildBackupPayload(playlistId: String? = null, passphrase: String? = null): String {
+        val raw = if (playlistId.isNullOrBlank()) store.exportBackupJson()
+        else store.exportPlaylistBackupJson(playlistId)
+        val pass = passphrase?.takeIf { it.isNotEmpty() } ?: return raw
+        val chars = pass.toCharArray()
+        return try {
+            BackupCrypto.encrypt(raw, chars)
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
 
     fun restoreBackupJson(rawJson: String, mergeOnly: Boolean = false) {
+        if (BackupCrypto.isEncryptedEnvelope(rawJson)) {
+            _pendingEncryptedRestore.value = PendingEncryptedRestore(rawJson, mergeOnly)
+            return
+        }
         scope.launch {
             val res = withContext(Dispatchers.IO) { store.importBackupJson(rawJson, mergeOnly = mergeOnly) }
             res.onSuccess { s ->
@@ -75,7 +104,40 @@ internal class BackupExportCoordinator(
         }
     }
 
-    fun uploadBackupToWebDav() {
+    fun unlockEncryptedRestore(passphrase: String) {
+        val pending = _pendingEncryptedRestore.value ?: return
+        if (passphrase.isEmpty()) {
+            onBanner("Введите пароль от резервной копии")
+            return
+        }
+        scope.launch {
+            onBusy("Расшифровываем резервную копию…")
+            val chars = passphrase.toCharArray()
+            val decrypted = try {
+                withContext(Dispatchers.Default) {
+                    runCatching { BackupCrypto.decrypt(pending.rawEnvelope, chars) }
+                }
+            } finally {
+                chars.fill('\u0000')
+            }
+            onBusy(null)
+            decrypted.onSuccess { plainJson ->
+                _pendingEncryptedRestore.value = null
+                val res = withContext(Dispatchers.IO) { store.importBackupJson(plainJson, mergeOnly = pending.mergeOnly) }
+                res.onSuccess { s ->
+                    onPlaylistSelectedAfterRestore(store.state.value.playlists.firstOrNull()?.id)
+                    val modeLabel = if (pending.mergeOnly) "Слито" else "Восстановлено"
+                    onBanner("$modeLabel из зашифрованного бэкапа: новых треков ${s.added}, обновлено ${s.kept}")
+                }.onFailure { err ->
+                    onBanner("Ошибка чтения бэкапа: ${err.message}")
+                }
+            }.onFailure {
+                onBanner("Неверный пароль или повреждённый бэкап")
+            }
+        }
+    }
+
+    fun uploadBackupToWebDav(passphrase: String? = null) {
         if (!app.isNetworkAllowed()) {
             onBanner("Отключите оффлайн-режим")
             return
@@ -83,8 +145,8 @@ internal class BackupExportCoordinator(
         scope.launch {
             val state = store.state.value
             val pass = store.getWebDavPassword()
-            onBusy("Отправляем бэкап библиотеки в WebDAV…")
-            val jsonText = withContext(Dispatchers.IO) { store.exportBackupJson() }
+            onBusy(if (!passphrase.isNullOrEmpty()) "Шифруем и отправляем бэкап в WebDAV…" else "Отправляем бэкап библиотеки в WebDAV…")
+            val jsonText = withContext(Dispatchers.Default) { buildBackupPayload(null, passphrase) }
             val res = exporter.uploadBackupJsonToWebDav(jsonText, state.webDav, pass)
             onBusy(null)
             res.onSuccess { path -> onBanner("Бэкап сохранён: $path") }

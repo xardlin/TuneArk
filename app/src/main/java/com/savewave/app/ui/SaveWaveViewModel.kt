@@ -1448,8 +1448,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 store.updateTrackMetadata(trackId, artist, title, albumName, coverUrl, cleanCustomUrl)
             } ?: return@launch
 
-            if (!redownload && !updated.localPath.isNullOrBlank() && !updated.localPath.startsWith("content://")) {
-                val f = File(updated.localPath)
+            val lp = updated.localPath
+            if (!redownload && !lp.isNullOrBlank() && !lp.startsWith("content://")) {
+                val f = File(lp)
                 if (f.isFile) {
                     val albumFallback = store.state.value.playlists.firstOrNull { it.id == updated.playlistId }?.name
                     withContext(Dispatchers.IO) {
@@ -1488,9 +1489,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         dailyMixLib.startSimilarWave(tr)
     }
 
-    fun buildBackupJson(playlistId: String? = null): String =
-        if (playlistId.isNullOrBlank()) backupExport.buildBackupJson()
-        else store.exportPlaylistBackupJson(playlistId)
+    fun buildBackupJson(playlistId: String? = null, passphrase: String? = null): String =
+        backupExport.buildBackupPayload(playlistId, passphrase)
 
     fun embedTrackCoverFromUri(trackId: String, imageUri: Uri) {
         val track = store.state.value.tracks.firstOrNull { it.id == trackId } ?: return
@@ -1614,10 +1614,29 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }.getOrNull()
 
+    val needsEncryptedBackupPassphrase: StateFlow<Boolean>
+        get() = _needsEncryptedPassphrase.asStateFlow()
+
+    private val _needsEncryptedPassphrase = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch {
+            backupExport.pendingEncryptedRestore.collect { pending ->
+                _needsEncryptedPassphrase.value = pending != null
+            }
+        }
+    }
+
     fun restoreBackupJson(rawJson: String, mergeOnly: Boolean = false) =
         backupExport.restoreBackupJson(rawJson, mergeOnly)
 
-    fun uploadBackupToWebDav() = backupExport.uploadBackupToWebDav()
+    fun unlockEncryptedBackup(passphrase: String) =
+        backupExport.unlockEncryptedRestore(passphrase)
+
+    fun dismissEncryptedBackupPrompt() =
+        backupExport.dismissEncryptedRestorePrompt()
+
+    fun uploadBackupToWebDav(passphrase: String? = null) = backupExport.uploadBackupToWebDav(passphrase)
 
     fun restoreBackupFromWebDav(mergeOnly: Boolean = false) =
         backupExport.restoreBackupFromWebDav(mergeOnly)
