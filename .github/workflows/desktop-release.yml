@@ -6,6 +6,9 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   package-desktop:
     strategy:
@@ -18,7 +21,7 @@ jobs:
             artifact_path: desktop/build/compose/binaries/main/msi/*.msi
           - os: macos-latest
             task: :desktop:packageDmg
-            artifact_name: TuneArk-desktop-macos-dmg
+            artifact_name: TuneArk-desktop-macos-arm64-dmg
             artifact_path: desktop/build/compose/binaries/main/dmg/*.dmg
           - os: ubuntu-latest
             task: :desktop:packageDeb
@@ -31,14 +34,37 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Ensure gradlew executable
+        if: runner.os != 'Windows'
+        run: chmod +x gradlew
+
       - name: Install Linux packaging deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y dpkg fakeroot rpm
+
+      - name: Download pinned libmpv DLLs for Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z'
+          $expected = '9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5'
+          $tmp = Join-Path $env:RUNNER_TEMP 'mpv-dev.7z'
+          Invoke-WebRequest -Uri $url -OutFile $tmp
+          $actual = (Get-FileHash -Path $tmp -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "SHA256 mismatch: $actual != $expected" }
+          $extractDir = Join-Path $env:RUNNER_TEMP 'mpv-extract'
+          New-Item -ItemType Directory -Force -Path $extractDir, 'desktop/appResources/windows' | Out-Null
+          & 7z x $tmp "-o$extractDir" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed ($LASTEXITCODE)" }
+          Get-ChildItem -Path $extractDir -Recurse -Filter '*.dll' | Copy-Item -Destination 'desktop/appResources/windows' -Force
+          $dlls = Get-ChildItem -Path 'desktop/appResources/windows' -Filter '*.dll'
+          if ($dlls.Count -eq 0) { throw 'No DLLs extracted from mpv-dev archive' }
+          if (-not ($dlls.Name -match '^(lib)?mpv-2\.dll$')) { throw 'Missing libmpv-2.dll / mpv-2.dll' }
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -54,3 +80,24 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_path }}
+
+  publish-release:
+    needs: [package-desktop]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packaged installers
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+
+      - name: Attach Desktop installers to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-files
+          find dist-artifacts -type f \( -name '*.msi' -o -name '*.dmg' -o -name '*.deb' \) -exec cp -v {} release-files/ \;
+          ls -lh release-files
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "TuneArk $TAG" --generate-notes
+          gh release upload "$TAG" release-files/* --clobber

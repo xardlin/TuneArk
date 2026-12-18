@@ -1,7 +1,9 @@
 package com.savewave.desktop.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,18 +11,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,47 +57,98 @@ fun DesktopLibraryTab(
     currentTrackId: String?,
     onScanFolder: (File) -> Unit,
     onPlayQueue: (List<TrackItem>, Int) -> Unit,
-    onToggleLike: (TrackItem) -> Unit
+    onToggleLike: (TrackItem) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onRemoveTrack: (String) -> Unit,
+    onAddTrackToPlaylist: (String, String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(db.tracks, query) {
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var playlistToRename by remember { mutableStateOf<com.savewave.app.model.PlaylistEntry?>(null) }
+    var playlistForMenuTrack by remember { mutableStateOf<String?>(null) }
+    val selectedPl = remember(db.playlists, selectedPlaylistId) { db.playlists.firstOrNull { it.id == selectedPlaylistId } }
+    if (selectedPlaylistId != null && selectedPl == null) selectedPlaylistId = null
+
+    val filtered = remember(db.tracks, query, selectedPlaylistId) {
         val q = query.trim().lowercase()
-        if (q.isBlank()) db.tracks
-        else db.tracks.filter {
-            it.title.lowercase().contains(q) ||
-                it.artist.lowercase().contains(q) ||
-                (it.albumName?.lowercase()?.contains(q) == true)
+        db.tracks.filter { tr ->
+            (selectedPlaylistId == null || tr.playlistId == selectedPlaylistId) && (
+                q.isBlank() ||
+                    tr.title.lowercase().contains(q) ||
+                    tr.artist.lowercase().contains(q) ||
+                    (tr.albumName?.lowercase()?.contains(q) == true)
+                )
         }
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Поиск по библиотеке (${db.tracks.size})") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = {
-                        val chooser = JFileChooser().apply {
-                            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                            dialogTitle = "Выберите папку с музыкой"
-                        }
-                        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                            chooser.selectedFile?.let(onScanFolder)
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null)
-                    Text("  Добавить папку")
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Поиск по библиотеке (${filtered.size})") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = { showCreatePlaylist = true }, shape = RoundedCornerShape(14.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text(" Плейлист")
+                    }
+                    Button(
+                        onClick = {
+                            val chooser = JFileChooser().apply {
+                                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                                dialogTitle = "Выберите папку с музыкой"
+                            }
+                            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                chooser.selectedFile?.let(onScanFolder)
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        Text("  Папка")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = selectedPlaylistId == null,
+                        onClick = { selectedPlaylistId = null },
+                        label = { Text("Все (${db.tracks.size})") }
+                    )
+                    db.playlists.forEach { pl ->
+                        FilterChip(
+                            selected = selectedPlaylistId == pl.id,
+                            onClick = { selectedPlaylistId = pl.id },
+                            label = { Text(pl.name) }
+                        )
+                    }
+                }
+                if (selectedPl != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Плейлист: ${selectedPl.name}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { playlistToRename = selectedPl }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = null)
+                            Text(" Переименовать")
+                        }
+                        OutlinedButton(onClick = { onDeletePlaylist(selectedPl.id); selectedPlaylistId = null }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Text(" Удалить", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
@@ -140,6 +204,32 @@ fun DesktopLibraryTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Box {
+                                IconButton(onClick = { playlistForMenuTrack = tr.id }) {
+                                    Icon(Icons.Default.DriveFileMove, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(
+                                    expanded = playlistForMenuTrack == tr.id,
+                                    onDismissRequest = { playlistForMenuTrack = null }
+                                ) {
+                                    db.playlists.filter { it.id != tr.playlistId }.forEach { pl ->
+                                        DropdownMenuItem(
+                                            text = { Text("Копировать в «${pl.name}»") },
+                                            onClick = {
+                                                playlistForMenuTrack = null
+                                                onAddTrackToPlaylist(tr.id, pl.id)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Удалить трек", color = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            playlistForMenuTrack = null
+                                            onRemoveTrack(tr.id)
+                                        }
+                                    )
+                                }
+                            }
                             IconButton(onClick = { onToggleLike(tr) }) {
                                 Icon(
                                     if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -152,6 +242,32 @@ fun DesktopLibraryTab(
                 }
             }
         }
+    }
+
+    if (showCreatePlaylist) {
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylist = false },
+            title = { Text("Новый плейлист") },
+            text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Название") }, singleLine = true) },
+            confirmButton = {
+                Button(enabled = newName.isNotBlank(), onClick = { onCreatePlaylist(newName); showCreatePlaylist = false }) { Text("Создать") }
+            },
+            dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("Отмена") } }
+        )
+    }
+
+    playlistToRename?.let { targetPl ->
+        var editName by remember(targetPl.id) { mutableStateOf(targetPl.name) }
+        AlertDialog(
+            onDismissRequest = { playlistToRename = null },
+            title = { Text("Переименовать плейлист") },
+            text = { OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Название") }, singleLine = true) },
+            confirmButton = {
+                Button(enabled = editName.isNotBlank(), onClick = { onRenamePlaylist(targetPl.id, editName); playlistToRename = null }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { playlistToRename = null }) { Text("Отмена") } }
+        )
     }
 }
 

@@ -10,5 +10,6 @@ keystore.properties
 *.keystore
 app/libs/*.aar
 app/src/main/assets/vpn_seed.json
+desktop/appResources/windows/*.dll
 captures/
 *.log

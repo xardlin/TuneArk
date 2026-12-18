@@ -47,6 +47,9 @@ import com.savewave.app.cast.MdnsCastDiscovery
 import com.savewave.app.crypto.BackupCrypto
 import com.savewave.app.data.AtomicFiles
 import com.savewave.app.model.CloudAccountConfig
+import com.savewave.app.network.DesktopReleaseAsset
+import com.savewave.app.network.DesktopReleaseCheckResult
+import com.savewave.app.network.DesktopUpdateChecker
 import com.savewave.app.remote.LanWebRemoteServer
 import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.sync.CloudSyncClient
@@ -57,14 +60,17 @@ import com.savewave.app.sync.LanSyncServer
 import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.media.SystemMediaBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
 import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 
 @Composable
 fun TuneArkDesktopApp(
@@ -95,8 +101,43 @@ fun TuneArkDesktopApp(
     val cloudClient = remember { CloudSyncClient() }
     val dlnaClient = remember { DlnaCastClient() }
     val googleCastClient = remember { GoogleCastV2Client() }
+    val updateHttp = remember { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
+    var updateInfo by remember { mutableStateOf<DesktopReleaseCheckResult?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    val currentAppVersion = "1.1.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
+
+    LaunchedEffect(Unit) {
+        val sec = withContext(Dispatchers.IO) { store.loadSecrets() }
+        val now = System.currentTimeMillis()
+        if (now - sec.lastUpdateCheckMs < 86_400_000L && sec.cachedUpdateVersion.isNotBlank()) {
+            if (DesktopUpdateChecker.isNewerVersion(sec.cachedUpdateVersion, currentAppVersion)) {
+                updateInfo = DesktopReleaseCheckResult(
+                    latestVersion = sec.cachedUpdateVersion,
+                    isNewer = true,
+                    releasePageUrl = sec.cachedUpdateUrl.ifBlank { "https://github.com/xardlin/TuneArk/releases" },
+                    matchingAsset = sec.cachedUpdateAssetUrl.takeIf { it.isNotBlank() }?.let { DesktopReleaseAsset("TuneArk", it) },
+                    notes = ""
+                )
+            }
+        } else {
+            DesktopUpdateChecker.checkLatestRelease(updateHttp, currentAppVersion).onSuccess { res ->
+                updateInfo = res
+                withContext(Dispatchers.IO) {
+                    store.saveSecrets {
+                        it.copy(
+                            lastUpdateCheckMs = now,
+                            cachedUpdateVersion = res.latestVersion,
+                            cachedUpdateUrl = res.releasePageUrl,
+                            cachedUpdateAssetUrl = res.matchingAsset?.downloadUrl.orEmpty()
+                        )
+                    }
+                }
+                if (res.isNewer) snackbar.showSnackbar("Доступна новая версия TuneArk v${res.latestVersion}")
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { googleCastClient.disconnect() }
@@ -150,7 +191,22 @@ fun TuneArkDesktopApp(
                                     }
                                 },
                                 onPlayQueue = { list, idx -> engine.playQueue(list, idx) },
-                                onToggleLike = { tr -> store.toggleLike(tr) }
+                                onToggleLike = { tr -> store.toggleLike(tr) },
+                                onCreatePlaylist = { name ->
+                                    val created = store.createPlaylist(name)
+                                    scope.launch { snackbar.showSnackbar(if (created != null) "Плейлист «${created.name}» создан" else "Укажите название") }
+                                },
+                                onRenamePlaylist = { pid, newName -> store.renamePlaylist(pid, newName) },
+                                onDeletePlaylist = { pid ->
+                                    val removed = store.deletePlaylist(pid)
+                                    scope.launch { snackbar.showSnackbar("Плейлист удалён (треков: $removed)") }
+                                },
+                                onRemoveTrack = { tid -> store.removeTrack(tid) },
+                                onAddTrackToPlaylist = { tid, pid ->
+                                    if (store.addTrackToPlaylist(tid, pid, copy = true)) {
+                                        scope.launch { snackbar.showSnackbar("Трек скопирован в плейлист") }
+                                    }
+                                }
                             )
                             1 -> DesktopInsightsTab(db)
                             2 -> DesktopLanSyncTab(
@@ -337,6 +393,39 @@ fun TuneArkDesktopApp(
                                 mpvAvailable = engine.available,
                                 mpvStatus = engine.statusMessage,
                                 dataDir = store.dataDir,
+                                currentAppVersion = currentAppVersion,
+                                updateInfo = updateInfo,
+                                isCheckingUpdate = checkingUpdate,
+                                onCheckUpdates = {
+                                    if (checkingUpdate) return@DesktopBackupAndSettingsTab
+                                    checkingUpdate = true
+                                    scope.launch {
+                                        try {
+                                            DesktopUpdateChecker.checkLatestRelease(updateHttp, currentAppVersion)
+                                                .onSuccess { res ->
+                                                    updateInfo = res
+                                                    withContext(Dispatchers.IO) {
+                                                        store.saveSecrets {
+                                                            it.copy(
+                                                                lastUpdateCheckMs = System.currentTimeMillis(),
+                                                                cachedUpdateVersion = res.latestVersion,
+                                                                cachedUpdateUrl = res.releasePageUrl,
+                                                                cachedUpdateAssetUrl = res.matchingAsset?.downloadUrl.orEmpty()
+                                                            )
+                                                        }
+                                                    }
+                                                    val msg = when {
+                                                        res.rateLimited -> "Лимит GitHub API исчерпан — попробуйте позже"
+                                                        res.isNewer -> "Доступна новая версия v${res.latestVersion}"
+                                                        else -> "Установлена актуальная версия v$currentAppVersion"
+                                                    }
+                                                    snackbar.showSnackbar(msg)
+                                                }
+                                                .onFailure { snackbar.showSnackbar("Проверка обновлений: ${it.message}") }
+                                        } finally { checkingUpdate = false }
+                                    }
+                                },
+                                onOpenUpdateUrl = { url -> SystemMediaBridge.openExternalUrl(url) },
                                 onToggleReplayGain = { en -> store.updateDspSettings(replayGainEnabled = en) },
                                 onExportBackup = { file, pass ->
                                     scope.launch {

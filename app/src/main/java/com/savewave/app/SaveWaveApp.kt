@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
@@ -44,6 +45,8 @@ class SaveWaveApp : Application() {
 
     lateinit var scrobbleManager: ScrobbleManager
         private set
+
+    val cloudSyncMutex = Mutex()
 
     fun isNetworkAllowed(): Boolean = !trackStore.state.value.offlineOnly
 
@@ -117,6 +120,11 @@ class SaveWaveApp : Application() {
         if (abCfg.enabled) {
             com.savewave.app.export.AutoBackupWorker.schedule(this, true, abCfg.intervalDays, abCfg.uploadToWebDav)
         }
+        com.savewave.app.sync.CloudSyncWorker.schedule(
+            context = this,
+            config = trackStore.state.value.cloudAccount,
+            hasVaultKey = trackStore.getCloudVaultKeyB64().isNotBlank()
+        )
 
         if (isNetworkAllowed() && trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_ALWAYS) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

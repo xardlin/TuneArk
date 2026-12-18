@@ -4,6 +4,8 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.StringArray
+import com.sun.jna.WString
+import com.sun.jna.win32.StdCallLibrary
 import java.io.File
 import java.util.Locale
 
@@ -37,16 +39,23 @@ object LibMpvLocator {
             File(LibMpvLocator::class.java.protectionDomain.codeSource.location.toURI()).parentFile
         }.getOrNull()
 
+        val resourceDir = System.getProperty("compose.application.resources.dir")
+            ?.trim()?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isDirectory }
+        val devResourcesWin = File(System.getProperty("user.dir"), "desktop/appResources/windows")
+            .takeIf { os.contains("win") && it.isDirectory }
+            ?: File(System.getProperty("user.dir"), "appResources/windows").takeIf { os.contains("win") && it.isDirectory }
+
         val libNames = when {
             os.contains("win") -> listOf("mpv-2.dll", "libmpv-2.dll", "mpv-1.dll", "mpv-2", "mpv")
             os.contains("mac") -> listOf("libmpv.2.dylib", "libmpv.dylib", "mpv")
             else -> listOf("libmpv.so.2", "libmpv.so", "mpv")
         }
 
-        if (appDir != null) {
+        val probeDirs = listOfNotNull(resourceDir, devResourcesWin, appDir).distinct()
+        for (dir in probeDirs) {
             for (name in libNames) {
-                File(appDir, name).takeIf { it.isFile }?.let { candidates += it.absolutePath }
-                File(appDir, "mpv/$name").takeIf { it.isFile }?.let { candidates += it.absolutePath }
+                File(dir, name).takeIf { it.isFile }?.let { candidates += it.absolutePath }
+                File(dir, "mpv/$name").takeIf { it.isFile }?.let { candidates += it.absolutePath }
             }
         }
         if (os.contains("mac")) {
@@ -66,11 +75,22 @@ object LibMpvLocator {
         candidates += libNames
 
         var lastErr = "libmpv не найден"
+        val kernel32 = if (os.contains("win")) {
+            runCatching { Native.load("kernel32", Kernel32DllDir::class.java) }.getOrNull()
+        } else null
         for (c in candidates) {
-            val loaded = runCatching {
-                val lib = Native.load(c, MpvLibrary::class.java)
-                LoadedMpv(lib, c)
-            }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
+            val f = File(c)
+            val setDir = if (kernel32 != null && f.isAbsolute && f.parentFile?.isDirectory == true) {
+                runCatching { kernel32.SetDllDirectoryW(WString(f.parentFile.absolutePath)) }.getOrDefault(false)
+            } else false
+            val loaded = try {
+                runCatching {
+                    val lib = Native.load(c, MpvLibrary::class.java)
+                    LoadedMpv(lib, c)
+                }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
+            } finally {
+                if (setDir) runCatching { kernel32?.SetDllDirectoryW(null) }
+            }
             if (loaded != null) {
                 return loaded to "libmpv подключён ($c)"
             }
@@ -82,4 +102,9 @@ object LibMpvLocator {
         }
         return null to "$hint ($lastErr)"
     }
+}
+
+@Suppress("FunctionName")
+private interface Kernel32DllDir : StdCallLibrary {
+    fun SetDllDirectoryW(lpPathName: WString?): Boolean
 }

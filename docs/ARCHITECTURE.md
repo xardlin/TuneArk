@@ -12,13 +12,14 @@
 - `remote/` (`LanWebRemoteServer`, `LanWebRemoteHtml`) — LAN Web Remote / браузерный плеер с PIN, HMAC-кукой и CSRF/DNS-rebinding защитой (также покрывает AirPlay через Safari на iPhone/Mac).
 - `subsonic/OpenSubsonicClient.kt` — клиент OpenSubsonic / Navidrome (API v1.16.1, token-auth).
 - `player/PlaybackEngine.kt` & `time/Clock.kt` — платформонезависимые интерфейсы плеера и часов.
-- `importer/`, `healer/TrackMatcher.kt`, `mix/`, `network/` (`UrlSafety`, `SafeHttpTransfer`, `ScrobbleManager`, `OkHttpDownloader`, `DiagnosticsManager`), `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
+- `network/` (`UrlSafety`, `SafeHttpTransfer`, `ScrobbleManager`, `OkHttpDownloader`, `DiagnosticsManager`, `DesktopUpdateChecker`) — проверки безопасности URL, скроблинг и семантический проверщик обновлений GitHub Releases.
+- `importer/`, `healer/TrackMatcher.kt`, `mix/`, `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
 
 ### `:desktop` (`desktop/src/main/kotlin/com/savewave/desktop`) — Compose Multiplatform Desktop
-- `DesktopTrackStore.kt` — единая JSON-схема медиатеки в каталоге ОС и сканер локальных папок (`jaudiotagger` + ReplayGain).
-- `audio/LibMpvNative.kt` & `LibMpvPlaybackEngine.kt` — обвязка `libmpv` через JNA (единый actor-поток, gapless, speed, ReplayGain, 5-полосный `lavfi` EQ, безопасный fallback при отсутствии библиотеки).
-- `ui/` (`DesktopLiquidBackdrop.kt`, `DesktopApp.kt`, `DesktopPlayerPane.kt`) — двухпанельный Liquid Glass UI с SkSL-шейдером и LAN Sync.
-- `media/SystemMediaBridge.kt` — горячие клавиши управления плеером и упаковка `.msi` / `.dmg` / `.deb`.
+- `DesktopTrackStore.kt` — единая JSON-схема медиатеки в каталоге ОС, сканер папок (`jaudiotagger` + ReplayGain) и редактор плейлистов с tombstones (`deletedPlaylistIds`, `deletedTrackIds`).
+- `audio/LibMpvNative.kt` & `LibMpvPlaybackEngine.kt` — обвязка `libmpv` через JNA (`compose.application.resources.dir` + системный fallback, gapless, speed, ReplayGain, `lavfi` EQ).
+- `ui/` (`DesktopLiquidBackdrop.kt`, `DesktopApp.kt`, `DesktopPlayerPane.kt`, `DesktopLibraryAndInsightsTabs.kt`, `DesktopSyncAndBackupTabs.kt`) — Liquid Glass UI, управление плейлистами, E2EE-синк, DLNA/Cast и проверка обновлений.
+- `media/SystemMediaBridge.kt` — глобальные медиа-клавиши Windows (`RegisterHotKey` без хуков), шорткаты окна и упаковка `.msi` (с встроенным `libmpv`) / `.dmg` / `.deb` с автопубликацией в GitHub Release.
 
 ### `:app` (`app/src/main/java/com/savewave/app`) — Android и Android TV
 
@@ -27,7 +28,7 @@
 | `SaveWaveApp.kt` | Инициализация `ProxyConfig`, `TrackStore`, `BuiltInVpnManager`, `OkHttpClient` с `smartProxySelector` и `NewPipeDownloader`. |
 | `MainActivity.kt` & `ui/AdaptiveTvComponents.kt` | Адаптивный Compose UI (телефон, планшетный NavigationRail и двухпанельный режим, Android TV с `LEANBACK_LAUNCHER` и D-pad фокусом). |
 | `data/TrackStore.kt` | Атомарное сохранение JSON-состояния (`savewave_state.json` + `.bak`), реализация `ScrobbleStore` и `EncryptedSharedPreferences`. |
-| `healer/` | `AudioHealer`, `HealWorker` (WorkManager фоновая очередь с прогрессом), `YoutubeMediaDownloader`. |
+| `sync/CloudSyncWorker.kt` & `healer/` | Фоновая E2EE-синхронизация (WorkManager раз в ~6 ч, общий `cloudSyncMutex`), `AudioHealer`, `HealWorker`, `YoutubeMediaDownloader`. |
 | `recognize/ShazamRecognizer.kt` | Неблокирующий захват PCM (`AudioRecord.READ_NON_BLOCKING`), генерация отпечатка (`songprint`) и запрос распознавания. |
 | `vpn/` | `BuiltInVpnManager` (потокобезопасный `CoreController` на отдельном `xrayDispatcher`, автоподключение и перебор узлов). |
 | `media/` | `ArtworkAndLyricsRepository` (`lrclib.net` / iTunes / embedded cover) и `AudioTagWriter` (`jaudiotagger`, в т.ч. `REPLAYGAIN_TRACK_GAIN`/`PEAK`/`R128`). |

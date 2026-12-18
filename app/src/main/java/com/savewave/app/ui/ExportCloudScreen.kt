@@ -761,6 +761,17 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Авто-синхронизация (каждые ~6 ч) только по Wi-Fi", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = cloudCfg.autoSyncOnWifi,
+                            onCheckedChange = { viewModel.updateCloudAutoSyncWifi(it) }
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             enabled = !cloudBusy,

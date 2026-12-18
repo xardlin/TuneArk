@@ -4,8 +4,10 @@ import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.sync.LibraryMergeEngine
 import com.savewave.desktop.audio.LibMpvCommands
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.media.SystemMediaBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +76,64 @@ class DesktopModuleTest {
             assertEquals("mp3", manifest.trackExts["t1"])
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun desktopPlaylistEditorRecordsTombstonesAndSyncsWithoutResurrection() {
+        val root = Files.createTempDirectory("tuneark_desktop_pl").toFile()
+        try {
+            val store = DesktopTrackStore(dataDir = root)
+            val pl1 = store.createPlaylist("Mix 1")!!
+            assertTrue(store.renamePlaylist(pl1.id, "Mix Renamed"))
+            assertEquals("Mix Renamed", store.state.value.playlists.first { it.id == pl1.id }.name)
+
+            store.importBackupJson(
+                """{"schemaVersion":2,"playlists":[{"id":"p2","name":"Keep","sourcePlatform":"MANUAL"}],"tracks":[{"id":"t_keep","playlistId":"p2","artist":"A","title":"S1","sourcePlatform":"MANUAL","addedAtEpochMs":100},{"id":"t_del","playlistId":"${pl1.id}","artist":"B","title":"S2","sourcePlatform":"MANUAL","addedAtEpochMs":100}]}""",
+                mergeOnly = true
+            ).getOrThrow()
+
+            assertTrue(store.addTrackToPlaylist("t_keep", pl1.id, copy = true))
+            val cloned = store.state.value.tracks.first { it.playlistId == pl1.id && it.id != "t_del" }
+            assertTrue(store.removeTrack(cloned.id))
+            assertTrue(cloned.id in store.state.value.deletedTrackIds)
+
+            val deletedCount = store.deletePlaylist(pl1.id)
+            assertEquals(1, deletedCount)
+            assertTrue(pl1.id in store.state.value.deletedPlaylistIds)
+            assertTrue("t_del" in store.state.value.deletedTrackIds)
+
+            // Reload and merge against stale remote containing deleted playlist & track -> no resurrection
+            val reloaded = DesktopTrackStore(dataDir = root)
+            val staleRemote = LibraryMergeEngine.toBackupDto(
+                reloaded.state.value.copy(
+                    playlists = reloaded.state.value.playlists + PlaylistEntry(pl1.id, "Mix Renamed", SourcePlatform.MANUAL, createdAtMs = 50L, lastSyncedMs = 50L),
+                    tracks = reloaded.state.value.tracks + TrackItem(id = "t_del", playlistId = pl1.id, artist = "B", title = "S2", sourcePlatform = SourcePlatform.MANUAL, addedAtEpochMs = 100L),
+                    deletedPlaylistIds = emptyMap(),
+                    deletedTrackIds = emptyMap()
+                )
+            )
+            val merged = LibraryMergeEngine.merge(reloaded.state.value, staleRemote, mergeOnly = true)
+            assertFalse(merged.nextState.playlists.any { it.id == pl1.id })
+            assertFalse(merged.nextState.tracks.any { it.id == "t_del" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun systemMediaBridgeRespectsKillSwitchAndIdempotentDispose() {
+        val prev = System.getProperty("tuneark.mediaKeys")
+        try {
+            System.setProperty("tuneark.mediaKeys", "false")
+            val engine = LibMpvPlaybackEngine(loader = { null to "disabled" })
+            val handle = SystemMediaBridge.startGlobalMediaKeys(engine)
+            handle.dispose()
+            handle.dispose()
+            assertFalse(SystemMediaBridge.openExternalUrl("https://evil.example.com/payload.msi"))
+        } finally {
+            if (prev == null) System.clearProperty("tuneark.mediaKeys")
+            else System.setProperty("tuneark.mediaKeys", prev)
         }
     }
 }

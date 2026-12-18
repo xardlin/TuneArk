@@ -53,7 +53,11 @@ class DesktopTrackStore(
         val cloudAuthToken: String = "",
         val cloudVaultKeyB64: String = "",
         val cloudRecoveryKey: String = "",
-        val webDavPassword: String = ""
+        val webDavPassword: String = "",
+        val lastUpdateCheckMs: Long = 0L,
+        val cachedUpdateVersion: String = "",
+        val cachedUpdateUrl: String = "",
+        val cachedUpdateAssetUrl: String = ""
     )
 
     private val _state = MutableStateFlow(loadInitial())
@@ -130,6 +134,100 @@ class DesktopTrackStore(
             val cur = _state.value
             val next = cur.tracks.map { if (it.id == trackId) transform(it) else it }
             persistLocked(cur.copy(tracks = next))
+        }
+    }
+
+    fun createPlaylist(name: String): PlaylistEntry? {
+        val clean = name.trim().take(80)
+        if (clean.isBlank()) return null
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            val entry = PlaylistEntry(
+                id = "usr_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}",
+                name = clean,
+                sourcePlatform = SourcePlatform.LOCAL_FILE,
+                createdAtMs = now,
+                lastSyncedMs = now,
+                updatedAtMs = now
+            )
+            persistLocked(cur.copy(playlists = cur.playlists + entry))
+            entry
+        }
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String): Boolean {
+        val clean = newName.trim().take(80)
+        if (clean.isBlank()) return false
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.playlists.none { it.id == playlistId }) return@synchronized false
+            val next = cur.playlists.map {
+                if (it.id == playlistId) it.copy(name = clean, updatedAtMs = now, lastSyncedMs = now) else it
+            }
+            persistLocked(cur.copy(playlists = next))
+            true
+        }
+    }
+
+    fun deletePlaylist(playlistId: String): Int {
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.playlists.none { it.id == playlistId }) return@synchronized 0
+            val doomedTrackIds = cur.tracks.filter { it.playlistId == playlistId }.map { it.id }
+            val nextPlaylists = cur.playlists.filterNot { it.id == playlistId }
+            val nextTracks = cur.tracks.filterNot { it.playlistId == playlistId }
+            val nextDelPl = LibraryMergeEngine.mergeMapsMax(cur.deletedPlaylistIds, mapOf(playlistId to now), now)
+            val nextDelTr = LibraryMergeEngine.mergeMapsMax(cur.deletedTrackIds, doomedTrackIds.associateWith { now }, now)
+            persistLocked(
+                cur.copy(
+                    playlists = nextPlaylists,
+                    tracks = nextTracks,
+                    deletedPlaylistIds = nextDelPl,
+                    deletedTrackIds = nextDelTr
+                )
+            )
+            doomedTrackIds.size
+        }
+    }
+
+    fun removeTrack(trackId: String): Boolean {
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.tracks.none { it.id == trackId }) return@synchronized false
+            val nextTracks = cur.tracks.filterNot { it.id == trackId }
+            val nextDelTr = LibraryMergeEngine.mergeMapsMax(cur.deletedTrackIds, mapOf(trackId to now), now)
+            persistLocked(cur.copy(tracks = nextTracks, deletedTrackIds = nextDelTr))
+            true
+        }
+    }
+
+    fun addTrackToPlaylist(trackId: String, targetPlaylistId: String, copy: Boolean = true): Boolean {
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val cur = _state.value
+            if (cur.playlists.none { it.id == targetPlaylistId }) return@synchronized false
+            val src = cur.tracks.firstOrNull { it.id == trackId } ?: return@synchronized false
+            if (!copy && src.playlistId == targetPlaylistId) return@synchronized false
+            val nextTracks = if (copy) {
+                val clone = src.copy(
+                    id = "${src.id}_dcp_${java.util.UUID.randomUUID().toString().take(8)}",
+                    playlistId = targetPlaylistId,
+                    addedAtEpochMs = now,
+                    updatedAtMs = now
+                )
+                cur.tracks + clone
+            } else {
+                cur.tracks.map { if (it.id == trackId) it.copy(playlistId = targetPlaylistId, updatedAtMs = now) else it }
+            }
+            val nextPlaylists = cur.playlists.map {
+                if (it.id == targetPlaylistId) it.copy(updatedAtMs = now, lastSyncedMs = now) else it
+            }
+            persistLocked(cur.copy(playlists = nextPlaylists, tracks = nextTracks))
+            true
         }
     }
 

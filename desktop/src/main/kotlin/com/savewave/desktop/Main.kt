@@ -71,9 +71,15 @@ fun main() = application {
         )
     }
     var volume01 by remember { mutableFloatStateOf(1.0f) }
+    val globalMediaKeys = remember {
+        val h = SystemMediaBridge.startGlobalMediaKeys(engine)
+        Runtime.getRuntime().addShutdownHook(Thread { h.dispose() })
+        h
+    }
 
     Window(
         onCloseRequest = {
+            globalMediaKeys.dispose()
             castMediaServer.stop()
             webRemoteServer.stop()
             discovery.stopAll()

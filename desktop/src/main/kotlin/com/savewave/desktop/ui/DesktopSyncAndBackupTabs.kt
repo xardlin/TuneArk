@@ -29,6 +29,7 @@ import com.savewave.app.cast.LanCastDevice
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.CloudAccountConfig
 import com.savewave.app.model.CloudSyncTransportMode
+import com.savewave.app.network.DesktopReleaseCheckResult
 import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.sync.LanPeerInfo
 import com.savewave.app.sync.LanServerStatus
@@ -265,6 +266,11 @@ fun DesktopBackupAndSettingsTab(
     mpvAvailable: Boolean,
     mpvStatus: String,
     dataDir: File,
+    currentAppVersion: String,
+    updateInfo: DesktopReleaseCheckResult?,
+    isCheckingUpdate: Boolean,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateUrl: (String) -> Unit,
     onToggleReplayGain: (Boolean) -> Unit,
     onExportBackup: (File, String?) -> Unit,
     onImportBackup: (File, String?) -> Unit
@@ -299,6 +305,41 @@ fun DesktopBackupAndSettingsTab(
                 ) {
                     Text("ReplayGain (выравнивание громкости)")
                     Switch(checked = db.replayGainEnabled, onCheckedChange = onToggleReplayGain)
+                }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Обновления (GitHub Releases)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Текущая версия: v$currentAppVersion",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (updateInfo != null && updateInfo.isNewer) {
+                    val targetUrl = updateInfo.matchingAsset?.downloadUrl ?: updateInfo.releasePageUrl
+                    Text(
+                        "Доступна новая версия: v${updateInfo.latestVersion}" +
+                            (updateInfo.matchingAsset?.let { " (${it.name})" } ?: ""),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onOpenUpdateUrl(targetUrl) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("Скачать")
+                        }
+                        OutlinedButton(onClick = { onOpenUpdateUrl(updateInfo.releasePageUrl) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("Страница релиза")
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        enabled = !isCheckingUpdate,
+                        onClick = onCheckUpdates,
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text(if (isCheckingUpdate) "Проверяем…" else "Проверить обновления") }
                 }
             }
         }

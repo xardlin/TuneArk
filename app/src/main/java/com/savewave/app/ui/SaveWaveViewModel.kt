@@ -77,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1915,6 +1916,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 res.onSuccess { reg ->
                     store.saveCloudSecrets(authToken = reg.authToken, vaultKeyB64 = reg.vaultKeyB64, recoveryKey = reg.recoveryKey)
                     store.updateCloudAccountConfig(reg.config)
+                    com.savewave.app.sync.CloudSyncWorker.schedule(app, reg.config, true)
                     _cloudRecoveryKeyToDisplay.value = reg.recoveryKey
                     syncCloudNow()
                 }.onFailure { _bannerMessage.value = "Регистрация: ${it.message}" }
@@ -1936,6 +1938,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 res.onSuccess { login ->
                     store.saveCloudSecrets(authToken = login.authToken, vaultKeyB64 = login.vaultKeyB64)
                     store.updateCloudAccountConfig(login.config)
+                    com.savewave.app.sync.CloudSyncWorker.schedule(app, login.config, true)
                     syncCloudNow()
                 }.onFailure { _bannerMessage.value = "Вход: ${it.message}" }
             } finally {
@@ -1965,6 +1968,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 res.onSuccess { reg ->
                     store.saveCloudSecrets(vaultKeyB64 = reg.vaultKeyB64, recoveryKey = reg.recoveryKey.takeIf { it.isNotBlank() })
                     store.updateCloudAccountConfig(reg.config)
+                    com.savewave.app.sync.CloudSyncWorker.schedule(app, reg.config, true)
                     if (reg.recoveryKey.isNotBlank()) _cloudRecoveryKeyToDisplay.value = reg.recoveryKey
                     syncCloudNow()
                 }.onFailure { _bannerMessage.value = "WebDAV E2EE: ${it.message}" }
@@ -1980,30 +1984,38 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _cloudSyncBusy.value = true
             try {
-                val cfg = store.state.value.cloudAccount
-                val audioFiles = withContext(Dispatchers.IO) { store.audioDir.listFiles()?.filter { it.isFile }.orEmpty() }
-                val res = cloudClient.syncNow(
-                    localState = store.state.value,
-                    config = cfg,
-                    authToken = store.getCloudAuthToken(),
-                    vaultKeyB64 = store.getCloudVaultKeyB64(),
-                    webDavPassword = store.getWebDavPassword(),
-                    matchLocalFile = { b ->
-                        audioFiles.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { f ->
-                            LocalAudioFileMatch(f.absolutePath, f.extension.lowercase())
+                app.cloudSyncMutex.withLock {
+                    val cfg = store.state.value.cloudAccount
+                    val audioFiles = withContext(Dispatchers.IO) { store.audioDir.listFiles()?.filter { it.isFile }.orEmpty() }
+                    val res = cloudClient.syncNow(
+                        localState = store.state.value,
+                        config = cfg,
+                        authToken = store.getCloudAuthToken(),
+                        vaultKeyB64 = store.getCloudVaultKeyB64(),
+                        webDavPassword = store.getWebDavPassword(),
+                        matchLocalFile = { b ->
+                            audioFiles.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { f ->
+                                LocalAudioFileMatch(f.absolutePath, f.extension.lowercase())
+                            }
                         }
+                    )
+                    res.onSuccess { out ->
+                        withContext(Dispatchers.IO) { store.applyCloudSyncedState(out.mergedState, out.updatedConfig) }
+                        _bannerMessage.value = "Облако E2EE (rev ${out.revision}): +${out.syncResult.added} новых, ${out.syncResult.kept} обновл."
+                    }.onFailure { err ->
+                        _bannerMessage.value = "Облачная синхронизация: ${err.message}"
                     }
-                )
-                res.onSuccess { out ->
-                    withContext(Dispatchers.IO) { store.applyCloudSyncedState(out.mergedState, out.updatedConfig) }
-                    _bannerMessage.value = "Облако E2EE (rev ${out.revision}): +${out.syncResult.added} новых, ${out.syncResult.kept} обновл."
-                }.onFailure { err ->
-                    _bannerMessage.value = "Облачная синхронизация: ${err.message}"
                 }
             } finally {
                 _cloudSyncBusy.value = false
             }
         }
+    }
+
+    fun updateCloudAutoSyncWifi(wifiOnly: Boolean) {
+        val next = store.state.value.cloudAccount.copy(autoSyncOnWifi = wifiOnly)
+        store.updateCloudAccountConfig(next)
+        com.savewave.app.sync.CloudSyncWorker.schedule(app, next, store.getCloudVaultKeyB64().isNotBlank())
     }
 
     fun dismissRecoveryKeyDialog() {
@@ -2012,7 +2024,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun logoutCloudAccount() {
         store.saveCloudSecrets(clearAll = true)
-        store.updateCloudAccountConfig(CloudAccountConfig())
+        val cleared = CloudAccountConfig()
+        store.updateCloudAccountConfig(cleared)
+        com.savewave.app.sync.CloudSyncWorker.schedule(app, cleared, false)
         _bannerMessage.value = "Облачный аккаунт отключён от этого устройства"
     }
 
