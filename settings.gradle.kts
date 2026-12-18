@@ -19,4 +19,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "TuneArk"
-include(":core", ":app")
+include(":core", ":app", ":desktop")

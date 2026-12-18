@@ -33,8 +33,8 @@ jobs:
       - name: Ensure gradlew executable
         run: chmod +x gradlew
 
-      - name: Run :core tests, :app unit tests & build Debug APK
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Run :core, :desktop, :app unit tests & build Debug APK
+        run: ./gradlew :core:test :desktop:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --no-daemon

@@ -68,7 +68,11 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val diagLogs by viewModel.diagnosticsLogs.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
     val storage by viewModel.storageBreakdown.collectAsState()
-    LaunchedEffect(Unit) { viewModel.refreshStorageBreakdown() }
+    val lanSync by viewModel.lanSyncState.collectAsState()
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorageBreakdown()
+        viewModel.startLanDiscovery()
+    }
 
     val ctx = LocalContext.current
     val ioScope = rememberCoroutineScope()
@@ -715,6 +719,98 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                     diagLogs.take(6).forEach { line ->
                         Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            var manualHost by rememberSaveable { mutableStateOf("") }
+            var manualPort by rememberSaveable { mutableStateOf("") }
+            var syncPin by remember { mutableStateOf("") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("LAN Wi-Fi Sync (ECDH + AES-GCM)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Локальная передача медиатеки и треков между телефоном, ТВ и ПК по Wi-Fi без интернета и облака.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (lanSync.serverRunning) {
+                    val addrText = if (lanSync.localIp != null) "${lanSync.localIp}:${lanSync.port}" else "порт ${lanSync.port}"
+                    Text(
+                        "Раздача активна: $addrText • PIN: ${lanSync.pin}" +
+                            if (lanSync.lockedOut) " (заблокировано после 5 ошибок)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { viewModel.rotateLanSyncPin() },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Сменить PIN") }
+                        OutlinedButton(
+                            onClick = { viewModel.stopLanSyncHost() },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Остановить") }
+                    }
+                } else {
+                    Button(
+                        onClick = { viewModel.startLanSyncHost() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Раздавать библиотеку в LAN") }
+                }
+
+                if (lanSync.peers.isNotEmpty()) {
+                    Text("Найдены устройства в сети:", style = MaterialTheme.typography.labelMedium)
+                    lanSync.peers.forEach { peer ->
+                        OutlinedButton(
+                            onClick = {
+                                manualHost = peer.host
+                                manualPort = peer.port.toString()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("${peer.deviceName} • ${peer.host}:${peer.port} (${peer.trackCount} тр.)")
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = manualHost,
+                        onValueChange = { manualHost = it },
+                        label = { Text("IP устройства") },
+                        placeholder = { Text("192.168.1.50") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = manualPort,
+                        onValueChange = { manualPort = it.filter { ch -> ch.isDigit() }.take(5) },
+                        label = { Text("Порт") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = syncPin,
+                        onValueChange = { syncPin = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text("6-значный PIN") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = !lanSync.isSyncing && manualHost.isNotBlank() && (manualPort.toIntOrNull() ?: 0) in 1..65535 && syncPin.length == 6,
+                        onClick = { viewModel.syncFromLanPeer(manualHost, manualPort.toInt(), syncPin) },
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text(if (lanSync.isSyncing) "Синк…" else "Принять") }
                 }
             }
         }

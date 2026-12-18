@@ -7,8 +7,15 @@
 - `model/TrackModels.kt` — модели треков, плейлистов, профилей EQ, настроек прокси и DTO резервного копирования.
 - `audio/ReplayGainDsp.kt` — peak-aware ReplayGain DSP (PCM 16-bit / Float32, плавный ramp ~10 мс, soft-clipping).
 - `crypto/BackupCrypto.kt` — опциональное шифрование бэкапов AES-256-GCM (PBKDF2-HMAC-SHA256, метаданные в AAD).
+- `sync/` (`LanSyncCrypto`, `LanSyncProtocol`, `LanSyncServer`, `LanSyncClient`, `LanDiscovery`) — зашифрованный LAN Wi-Fi Sync (ECDH P-256 + HKDF-SHA256 + PIN-HMAC + AES-256-GCM фреймы поверх raw TCP + UDP discovery).
 - `player/PlaybackEngine.kt` & `time/Clock.kt` — платформонезависимые интерфейсы плеера и часов.
 - `importer/`, `healer/TrackMatcher.kt`, `mix/`, `network/` (`UrlSafety`, `SafeHttpTransfer`, `ScrobbleManager`, `OkHttpDownloader`, `DiagnosticsManager`), `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
+
+### `:desktop` (`desktop/src/main/kotlin/com/savewave/desktop`) — Compose Multiplatform Desktop
+- `DesktopTrackStore.kt` — единая JSON-схема медиатеки в каталоге ОС и сканер локальных папок (`jaudiotagger` + ReplayGain).
+- `audio/LibMpvNative.kt` & `LibMpvPlaybackEngine.kt` — обвязка `libmpv` через JNA (единый actor-поток, gapless, speed, ReplayGain, 5-полосный `lavfi` EQ, безопасный fallback при отсутствии библиотеки).
+- `ui/` (`DesktopLiquidBackdrop.kt`, `DesktopApp.kt`, `DesktopPlayerPane.kt`) — двухпанельный Liquid Glass UI с SkSL-шейдером и LAN Sync.
+- `media/SystemMediaBridge.kt` — горячие клавиши управления плеером и упаковка `.msi` / `.dmg` / `.deb`.
 
 ### `:app` (`app/src/main/java/com/savewave/app`) — Android и Android TV
 

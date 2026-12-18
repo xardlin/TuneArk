@@ -52,6 +52,8 @@ import com.savewave.app.recognize.ShazamRecognizer
 import com.savewave.app.ui.coordinators.BackupExportCoordinator
 import com.savewave.app.ui.coordinators.DailyMixLibraryCoordinator
 import com.savewave.app.ui.coordinators.ImportAndSearchCoordinator
+import com.savewave.app.ui.coordinators.LanSyncCoordinator
+import com.savewave.app.ui.coordinators.LanSyncUiState
 import com.savewave.app.ui.coordinators.LibraryToolsCoordinator
 import com.savewave.app.ui.coordinators.NetworkAndUpdateCoordinator
 import com.savewave.app.ui.coordinators.ShazamYoutubeCoordinator
@@ -160,6 +162,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         onBanner = { _bannerMessage.value = it },
         onPlaylistSelectedAfterRestore = { _selectedPlaylistId.value = it }
     )
+    private val lanSync = LanSyncCoordinator(
+        store = store,
+        scope = viewModelScope,
+        onBusy = { _busyMessage.value = it },
+        onBanner = { _bannerMessage.value = it }
+    )
     private val shazamYoutube = ShazamYoutubeCoordinator(
         app = app,
         store = store,
@@ -237,6 +245,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
     val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
     val stationCastState: StateFlow<StationCastUiState> = stationCast.state
+    val lanSyncState: StateFlow<LanSyncUiState> = lanSync.uiState
     val diagnosticsLogs: StateFlow<List<String>> = networkUpdate.diagnosticsLogs
     val diagnosticsReport: StateFlow<NetworkDiagnosticsReport?> = networkUpdate.diagnosticsReport
     val updateInfo: StateFlow<ReleaseUpdateInfo?> = networkUpdate.updateInfo
@@ -1721,11 +1730,18 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun switchStationToBluetooth() = stationCast.switchToBluetooth()
 
+    fun startLanDiscovery() = lanSync.ensureDiscoveryStarted()
+    fun startLanSyncHost() = lanSync.startHosting()
+    fun stopLanSyncHost() = lanSync.stopHosting()
+    fun rotateLanSyncPin() = lanSync.rotatePin()
+    fun syncFromLanPeer(host: String, port: Int, pin: String) = lanSync.syncFromPeer(host, port, pin)
+
     override fun onCleared() {
         val pendingUndo = _pendingUndoTracks.value
         if (pendingUndo.isNotEmpty()) {
             store.cleanupOrphanAudioPathsAsync(pendingUndo.mapNotNull { it.localPath })
         }
+        lanSync.close()
         shazamYoutube.close()
         dailyMixLib.close()
         importSearch.close()
