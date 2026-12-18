@@ -72,6 +72,7 @@ import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.desktop.healer.DesktopHealQueueState
+import com.savewave.desktop.healer.DesktopTrackDownloadProgress
 import java.io.File
 import javax.swing.JFileChooser
 
@@ -93,6 +94,7 @@ fun DesktopLibraryTab(
     selectedPlaylistId: String?,
     isImporting: Boolean,
     healQueueState: DesktopHealQueueState,
+    trackProgressMap: Map<String, DesktopTrackDownloadProgress> = emptyMap(),
     searchFocusSignal: Int,
     onSearchFocusChanged: (Boolean) -> Unit,
     onSearchOnline: (String) -> Unit,
@@ -110,12 +112,16 @@ fun DesktopLibraryTab(
     onRequestRenamePlaylist: (PlaylistEntry) -> Unit,
     onDeletePlaylist: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
+    onClearFiltered: (trackIds: List<String>, deleteFilesOnly: Boolean, pruneEmptyPlaylists: Boolean) -> Unit = { _, _, _ -> },
+    isAppOwnedPath: (String?) -> Boolean = { false },
     onAddTrackToPlaylist: (String, String) -> Unit
 ) {
     val pal = LocalDesktopPalette.current
     var query by remember { mutableStateOf("") }
     var offlineOnly by remember { mutableStateOf(false) }
     var playlistForMenuTrack by remember { mutableStateOf<String?>(null) }
+    var showBatchDialog by remember { mutableStateOf(false) }
+    var showCleanupDialog by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(searchFocusSignal) {
@@ -170,12 +176,24 @@ fun DesktopLibraryTab(
                 if (missingTracks.isNotEmpty() && !healQueueState.isRunning) {
                     DesktopTooltip("Найти и скачать недостающие треки офлайн с тегами и обложками") {
                         OutlinedButton(
-                            onClick = { onHealAllMissing(missingTracks) },
+                            onClick = {
+                                if (missingTracks.size > 20) showBatchDialog = true
+                                else onHealAllMissing(missingTracks)
+                            },
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Скачать (${missingTracks.size})", maxLines = 1)
+                        }
+                    }
+                }
+                if (db.tracks.isNotEmpty()) {
+                    DesktopTooltip("Выборочная очистка по источнику (ЯМ, ВК, файлы)") {
+                        OutlinedButton(onClick = { showCleanupDialog = true }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Очистить…", color = MaterialTheme.colorScheme.error, maxLines = 1)
                         }
                     }
                 }
@@ -422,19 +440,43 @@ fun DesktopLibraryTab(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )
+                                val dlProg = if (isHealing) trackProgressMap[tr.id] else null
                                 Text(
                                     buildString {
                                         append(tr.artist)
                                         tr.albumName?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
-                                        if (!tr.isPlayableOffline && !tr.lastError.isNullOrBlank()) {
+                                        if (dlProg != null) {
+                                            append(" • ")
+                                            append(formatDesktopTrackProgressText(dlProg))
+                                        } else if (isHealing) {
+                                            append(" • Подготовка загрузки…")
+                                        } else if (!tr.isPlayableOffline && !tr.lastError.isNullOrBlank()) {
                                             append(" • ${tr.lastError}")
                                         }
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (tr.status == TrackStatus.UNRESOLVED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isHealing -> MaterialTheme.colorScheme.primary
+                                        tr.status == TrackStatus.UNRESOLVED -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
+                                if (isHealing) {
+                                    val frac = dlProg?.resolvedFraction
+                                    Spacer(Modifier.height(3.dp))
+                                    if (frac != null) {
+                                        LinearProgressIndicator(
+                                            progress = { frac },
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                        )
+                                    }
+                                }
                             }
                             if (tr.isPlayableOffline) {
                                 tr.localExt?.takeIf { it.isNotBlank() }?.let { ext ->
@@ -521,6 +563,32 @@ fun DesktopLibraryTab(
                 }
             }
         }
+    }
+
+    if (showBatchDialog) {
+        DesktopBatchDownloadDialog(
+            missingTracks = missingTracks,
+            onDismiss = { showBatchDialog = false },
+            onConfirm = { chosen ->
+                showBatchDialog = false
+                onHealAllMissing(chosen)
+            }
+        )
+    }
+
+    if (showCleanupDialog) {
+        DesktopSelectiveCleanupDialog(
+            allTracks = db.tracks,
+            currentViewTracks = filtered,
+            currentViewLabel = headerTitle,
+            isSubset = filtered.size < db.tracks.size,
+            isAppOwnedPath = isAppOwnedPath,
+            onDismiss = { showCleanupDialog = false },
+            onConfirm = { ids, filesOnly, pruneEmpty ->
+                showCleanupDialog = false
+                onClearFiltered(ids, filesOnly, pruneEmpty)
+            }
+        )
     }
 }
 

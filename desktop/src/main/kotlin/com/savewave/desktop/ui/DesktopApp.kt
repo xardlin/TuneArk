@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import javax.swing.JFileChooser
 import com.savewave.app.cast.DlnaCastClient
@@ -153,6 +154,8 @@ fun TuneArkDesktopApp(
     val updateHttp = remember { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
     val selfUpdater = remember { DesktopSelfUpdater(store.dataDir) }
     val updateDownloadState by selfUpdater.state.collectAsState()
+    val trackProgressMap by healManager.trackProgress.collectAsState()
+    LaunchedEffect(db.crossfadeSec) { engine.setCrossfadeSec(db.crossfadeSec) }
     var updateInfo by remember { mutableStateOf<DesktopReleaseCheckResult?>(null) }
     var updateBannerDismissed by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -167,7 +170,7 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.5.1"
+    val currentAppVersion = "1.6.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
@@ -647,6 +650,7 @@ fun TuneArkDesktopApp(
                                 selectedPlaylistId = selectedPlaylistId,
                                 isImporting = isImporting || authBusy,
                                 healQueueState = healQueueState,
+                                trackProgressMap = trackProgressMap,
                                 searchFocusSignal = internalSearchFocusSignal,
                                 onSearchFocusChanged = { searchFieldFocused = it },
                                 onSearchOnline = runOnlineSearch,
@@ -680,6 +684,22 @@ fun TuneArkDesktopApp(
                                     scope.launch { snackbar.showSnackbar("Плейлист удалён (треков: $removed)") }
                                 },
                                 onRemoveTrack = { tid -> store.removeTrack(tid) },
+                                onClearFiltered = { ids, filesOnly, pruneEmpty ->
+                                    scope.launch {
+                                        val count = withContext(Dispatchers.IO) {
+                                            if (filesOnly) store.resetDownloadedFiles(ids, onlyAppOwned = true).size
+                                            else store.removeTracksByIds(ids, deleteLocalFiles = true, pruneEmptyPlaylists = pruneEmpty).size
+                                        }
+                                        if (!filesOnly && selectedPlaylistId != null && store.state.value.playlists.none { it.id == selectedPlaylistId }) {
+                                            selectedPlaylistId = null
+                                        }
+                                        snackbar.showSnackbar(
+                                            if (filesOnly) "Удалены скачанные файлы: $count (список сохранён)"
+                                            else "Удалено треков: $count"
+                                        )
+                                    }
+                                },
+                                isAppOwnedPath = { p -> store.isAppOwnedAudioPath(p) },
                                 onAddTrackToPlaylist = { tid, pid ->
                                     if (store.addTrackToPlaylist(tid, pid, copy = true)) {
                                         scope.launch { snackbar.showSnackbar("Трек скопирован в плейлист") }
@@ -1170,6 +1190,22 @@ fun TuneArkDesktopApp(
                                         onClick = runAutoLoginVk,
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Войти в ВК") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            SystemMediaBridge.openExternalUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
+                                            authGuideHint = "Открыто в вашем браузере по умолчанию: нажмите «Разрешить», затем скопируйте адресную строку (#access_token=...) и вставьте ниже."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("ЯМ в обычном браузере", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    TextButton(
+                                        enabled = !authBusy,
+                                        onClick = {
+                                            val cleared = DesktopCdpAuthBridge.clearSavedAuthProfile(store.dataDir)
+                                            authGuideHint = if (cleared) "Сохранённая сессия окна входа очищена." else "Сохранённой сессии нет."
+                                        }
+                                    ) { Text("Сбросить вход", maxLines = 1) }
                                 }
                                 if (authGuideHint != null) {
                                     Text(

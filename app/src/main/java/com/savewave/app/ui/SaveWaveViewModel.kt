@@ -892,6 +892,45 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun retryNetworkErrorsOnly(playlistId: String?) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим перед загрузкой"
+            return
+        }
+        viewModelScope.launch {
+            val netFailedIds = store.state.value.tracks
+                .filter { t ->
+                    (playlistId == null || t.playlistId == playlistId) &&
+                        !t.isPlayableOffline &&
+                        !t.lastError.isNullOrBlank() &&
+                        BuiltInVpnManager.isNetworkOrBlockError(IllegalStateException(t.lastError))
+                }
+                .map { it.id }
+            if (netFailedIds.isEmpty()) {
+                _bannerMessage.value = "Сетевых ошибок для повтора не найдено"
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                store.setHealQueue(netFailedIds)
+            }
+            HealWorker.enqueueQueue(app, playlistId, append = false, cumulativeDone = 0, grandTotal = netFailedIds.size)
+            _bannerMessage.value = "Повтор сетевых ошибок: ${netFailedIds.size} треков"
+        }
+    }
+
+    fun enrichMissingArtworkAndLyrics(playlistId: String?) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим для загрузки обложек и текстов"
+            return
+        }
+        com.savewave.app.media.ArtworkLyricsEnrichWorker.enqueue(
+            context = app,
+            playlistId = playlistId,
+            wifiOnly = store.state.value.wifiOnlyDownloads
+        )
+        _bannerMessage.value = "Запущена фоновая докачка недостающих обложек и текстов"
+    }
+
     fun stopHealing() {
         HealWorker.cancelAll(app)
         viewModelScope.launch(Dispatchers.IO) {
@@ -1091,8 +1130,34 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         _bannerMessage.value = "Скачиваем и включаем: ${latestTrack.title.ifBlank { latestTrack.artist }}…"
         priorityPlayJob = viewModelScope.launch {
             var settled = false
+            var instantStreamStarted = false
             val prevStatus = latestTrack.status
             try {
+                suspend fun startInstantStreamIfCurrent(streamUrl: String) {
+                    if (reqId != playRequestSeq.get()) return
+                    val streamItem = SaveWaveMediaService.toDirectStreamMediaItem(latestTrack, streamUrl) ?: return
+                    withContext(Dispatchers.Main) {
+                        if (reqId != playRequestSeq.get()) return@withContext
+                        val existingOffline = queueTracks
+                            .filter { it.isPlayableOffline && it.id != latestTrack.id }
+                            .mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
+                        val insertPos = queueTracks.indexOfFirst { it.id == latestTrack.id }.coerceAtLeast(0)
+                        val before = existingOffline.take(insertPos.coerceAtMost(existingOffline.size))
+                        val after = existingOffline.drop(before.size)
+                        val combined = before + streamItem + after
+                        val startIdx = before.size
+                        runWithController { mc ->
+                            mc.setMediaItems(combined, startIdx, 0L)
+                            mc.prepare()
+                            mc.play()
+                            queueDirty = true
+                            syncPlayerUi()
+                        }
+                        instantStreamStarted = true
+                        _bannerMessage.value = "Играем сразу + сохраняем в оффлайн: ${latestTrack.title.ifBlank { latestTrack.artist }}"
+                    }
+                }
+
                 val downloadedTrack = withContext(Dispatchers.IO) {
                     HealWorker.cancelTrack(latestTrack.id)
                     store.removeFromHealQueue(listOf(latestTrack.id))
@@ -1174,6 +1239,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                         }
                         if (!directUrl.isNullOrBlank()) {
                             HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
+                            if (AudioHealer.isAllowedVkStreamUrl(directUrl) || curNow.sourcePlatform == SourcePlatform.BANDCAMP) {
+                                startInstantStreamIfCurrent(directUrl)
+                            }
                             val dl = if (AudioHealer.isAllowedVkStreamUrl(directUrl)) {
                                 searchHealer.downloadDirectAudioFile(directUrl, store.audioDir, curNow.id, onProgress = onDlProgress)
                             } else {
@@ -1196,6 +1264,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                             HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
                             val ymStream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                             if (ymStream != null) {
+                                startInstantStreamIfCurrent(ymStream.url)
                                 val dl = searchHealer.downloadGenericDirectAudio(ymStream.url, store.audioDir, curNow.id, forcedExt = ymStream.ext, onProgress = onDlProgress)
                                 dl.getOrNull()?.let { (file, ext) ->
                                     val label = if (ext == "flac") "YM FLAC" else "YM ${ymStream.bitrateKbps}k"
@@ -1330,9 +1399,13 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                     null
                 }
                 if (downloadedTrack != null && reqId == playRequestSeq.get()) {
-                    val byId = store.state.value.tracks.associateBy { it.id }
-                    val freshQueue = queueIdsSnapshot.mapNotNull { byId[it] }
-                    playTracksInternal(freshQueue.ifEmpty { listOf(downloadedTrack) }, downloadedTrack.id)
+                    if (!instantStreamStarted) {
+                        val byId = store.state.value.tracks.associateBy { it.id }
+                        val freshQueue = queueIdsSnapshot.mapNotNull { byId[it] }
+                        playTracksInternal(freshQueue.ifEmpty { listOf(downloadedTrack) }, downloadedTrack.id)
+                    } else {
+                        _bannerMessage.value = "Сохранено в оффлайн: ${downloadedTrack.title.ifBlank { downloadedTrack.artist }}"
+                    }
                 } else if (downloadedTrack == null && reqId == playRequestSeq.get()) {
                     val updated = store.state.value.tracks.firstOrNull { it.id == latestTrack.id }
                     if (updated?.status == TrackStatus.NEEDS_CONFIRMATION) {
@@ -2192,6 +2265,27 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun updateAutoBackup(enabled: Boolean, intervalDays: Int, uploadToWebDav: Boolean) =
         libraryTools.updateAutoBackup(enabled, intervalDays, uploadToWebDav)
+
+    fun updatePlaylistAutoSync(enabled: Boolean, autoDownloadWifiOnly: Boolean, intervalHours: Int = 24) {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.updatePlaylistAutoSync(enabled, autoDownloadWifiOnly, intervalHours)
+        }
+        com.savewave.app.sync.PlaylistAutoSyncWorker.schedule(app, enabled, intervalHours, autoDownloadWifiOnly)
+        _bannerMessage.value = if (enabled) {
+            "Автосинхронизация плейлистов включена (раз в ${intervalHours}ч)"
+        } else {
+            "Автосинхронизация плейлистов отключена"
+        }
+    }
+
+    fun runPlaylistAutoSyncNow() {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим для проверки обновлений плейлистов"
+            return
+        }
+        com.savewave.app.sync.PlaylistAutoSyncWorker.enqueueImmediateCheck(app)
+        _bannerMessage.value = "Проверяем новые треки в плейлистах ЯМ / ВК / Spotify…"
+    }
 
     fun runNetworkDiagnostics() = networkUpdate.runNetworkDiagnostics()
 

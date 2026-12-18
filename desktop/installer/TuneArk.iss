@@ -4,7 +4,7 @@
 ; and Launch TuneArk checkbox on Finish page.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.1"
+  #define MyAppVersion "1.6.0"
 #endif
 
 #ifndef SourceDir

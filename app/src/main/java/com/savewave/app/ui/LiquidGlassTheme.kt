@@ -155,8 +155,8 @@ object LiquidGlassPalettes {
         surfaceContainer = Color(0xF013224A),
         surfaceHigh = Color(0xFF1A2D5C),
         glow1 = Color(0xFF2563EB),
-        glow2 = Color(0xFF38BDF8),
-        glow3 = Color(0xFF6366F1),
+        glow2 = Color(0xFF9333EA),
+        glow3 = Color(0xFF38BDF8),
         alphaScale = 1.05f
     )
 
@@ -170,8 +170,8 @@ object LiquidGlassPalettes {
         surface = Color(0xFF091E17),
         surfaceContainer = Color(0xF00F2C22),
         surfaceHigh = Color(0xFF153B2E),
-        glow1 = Color(0xFF10B981),
-        glow2 = Color(0xFF14B8A6),
+        glow1 = Color(0xFF059669),
+        glow2 = Color(0xFF06B6D4),
         glow3 = Color(0xFF84CC16),
         alphaScale = 0.95f
     )
@@ -473,11 +473,6 @@ uniform float3 uGlow1;
 uniform float3 uGlow2;
 uniform float3 uGlow3;
 
-float orbField(float2 wp, float2 center, float2 invRadii, float sharpness) {
-    float2 d = (wp - center) * invRadii;
-    return exp(-dot(d, d) * sharpness);
-}
-
 half4 main(float2 fragCoord) {
     float2 safeSize = max(uSize, float2(1.0, 1.0));
     float2 uv = fragCoord / safeSize;
@@ -487,36 +482,37 @@ half4 main(float2 fragCoord) {
     float3 bg = mix(mix(uBgTop, uBgMid, sy), mix(uBgMid, uBgBot, sy), sy);
 
     float t = uPhase * 6.2831853;
-    float2 p = (uv - 0.5) * float2(aspect, 1.0);
-    float2 wp = p + 0.036 * float2(
-        sin(p.y * 3.1 + t) + 0.5 * cos(p.x * 2.3 - t),
-        cos(p.x * 2.9 - t) + 0.5 * sin(p.y * 2.1 + t)
+    float2 p = (uv - 0.5) * float2(clamp(aspect, 0.62, 1.75), 1.0);
+    float2 w = p + 0.17 * float2(
+        sin(p.y * 2.3 + t) + 0.50 * cos(p.x * 1.8 - t),
+        cos(p.x * 2.1 - t) + 0.50 * sin(p.y * 2.0 + t)
+    );
+    w += 0.055 * float2(
+        sin(w.y * 4.6 - t * 2.0),
+        cos(w.x * 4.3 + t * 2.0)
     );
 
-    float xSpan = max(aspect * 0.34, 0.20);
-    float g1 = orbField(wp, float2(-xSpan + 0.07 * cos(t), -0.24 + 0.07 * sin(2.0 * t)), float2(1.15, 0.88), 5.4);
-    float g2 = orbField(wp, float2( xSpan + 0.07 * sin(2.0 * t + 1.1), 0.22 + 0.07 * cos(3.0 * t)), float2(0.95, 1.05), 5.8);
-    float g3 = orbField(wp, float2( 0.72 * xSpan + 0.06 * cos(3.0 * t + 2.2), -0.18 + 0.06 * sin(4.0 * t)), float2(1.10, 1.00), 6.6);
-    float g4 = orbField(wp, float2(-0.78 * xSpan + 0.06 * sin(t + 4.1), 0.24 + 0.06 * cos(3.0 * t + 1.0)), float2(1.00, 0.92), 6.8);
+    float axis = w.x * 0.72 + w.y * 0.58 + 0.14 * sin(w.x * 2.4 - w.y * 1.9 + t);
+    float band = smoothstep(-0.54, 0.54, axis);
+    float plume = 0.58 + 0.42 * sin(w.x * 2.1 - w.y * 2.4 + t);
+    float seam = exp(-axis * axis * 3.6);
+    float vig = 1.0 - 0.16 * clamp(length(uv - 0.5) * 1.4, 0.0, 1.0);
 
-    float alpha = clamp(uAlphaScale, 0.0, 1.6);
-    float3 orbMix = uGlow1 * (g1 * 0.44) + uGlow2 * (g2 * 0.38) + uGlow3 * (g3 * 0.28) + mix(uGlow1, uGlow2, 0.5) * (g4 * 0.22);
-    float3 scaledGlow = orbMix * alpha;
-    float3 tonedGlow = scaledGlow / (1.0 + 0.28 * scaledGlow);
+    float alpha = clamp(uAlphaScale, 0.0, 1.5);
+    float3 dualCol = mix(uGlow1, uGlow2, band);
+    float3 veil = (dualCol * (0.48 + 0.24 * plume) + mix(dualCol, uGlow3, 0.45) * (seam * 0.20)) * alpha * vig;
+    float3 tonedGlow = veil / (1.0 + 0.42 * veil);
 
     if (uOverlayOnly > 0.5) {
-        float peak = clamp((g1 * 0.32 + g2 * 0.28 + g3 * 0.20 + g4 * 0.16) * alpha, 0.0, 0.46);
+        float peak = clamp((0.26 + 0.18 * plume + 0.10 * seam) * alpha, 0.0, 0.48);
         float3 normCol = tonedGlow / max(max(tonedGlow.r, max(tonedGlow.g, tonedGlow.b)), 0.001);
         float3 premulRgb = clamp(normCol, float3(0.0), float3(1.0)) * peak;
         return half4(half3(premulRgb), peak);
     }
 
-    float3 darkRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow, float3(0.0), float3(0.82)));
-    float3 amoledRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow * 0.42, float3(0.0), float3(0.42)));
-
-    float lumaGlow = clamp(max(tonedGlow.r, max(tonedGlow.g, tonedGlow.b)), 0.0, 0.38);
-    float3 pastelTarget = mix(bg, clamp(tonedGlow * 1.15 + 0.65, float3(0.0), float3(1.0)), 0.35);
-    float3 lightRgb = mix(bg, pastelTarget, lumaGlow);
+    float3 darkRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow * 0.88, float3(0.0), float3(0.76)));
+    float3 amoledRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow * 0.42, float3(0.0), float3(0.40)));
+    float3 lightRgb = mix(bg, mix(bg, dualCol, 0.28 + 0.10 * seam), clamp(alpha * 0.85, 0.0, 0.90));
 
     float3 nonLightRgb = mix(darkRgb, amoledRgb, clamp(uAmoled, 0.0, 1.0));
     float3 finalRgb = mix(nonLightRgb, lightRgb, clamp(uIsLight, 0.0, 1.0));
@@ -692,20 +688,20 @@ private fun Modifier.livingFogFallback(
     val g1 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow1, dynamicGlowTint.first, blendFactor) else pal.glow1
     val g2 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow2, dynamicGlowTint.second, blendFactor) else pal.glow2
     val g3 = pal.glow3
-    val a1 = (0.24f * effectiveScale).coerceAtMost(0.36f)
-    val a2 = (0.20f * effectiveScale).coerceAtMost(0.30f)
-    val a3 = (0.15f * effectiveScale).coerceAtMost(0.24f)
+    val a1 = (0.36f * effectiveScale).coerceAtMost(0.52f)
+    val a2 = (0.34f * effectiveScale).coerceAtMost(0.48f)
+    val a3 = (0.18f * effectiveScale).coerceAtMost(0.28f)
     val c1 = gaussianStops(g1, a1)
     val c2 = gaussianStops(g2, a2)
     val c3 = gaussianStops(g3, a3)
     onDrawBehind {
         val t = (phaseState?.value ?: 0f) * TWO_PI_F
-        val p1 = Offset(size.width * (0.22f + 0.06f * cos(t)), size.height * (0.22f + 0.06f * sin(2f * t)))
-        val p2 = Offset(size.width * (0.78f + 0.06f * sin(2f * t + 1.1f)), size.height * (0.74f + 0.06f * cos(3f * t)))
-        val p3 = Offset(size.width * (0.68f + 0.05f * cos(3f * t + 2.2f)), size.height * (0.28f + 0.05f * sin(4f * t)))
-        val r1 = size.minDimension * 0.72f
-        val r2 = size.minDimension * 0.68f
-        val r3 = size.minDimension * 0.58f
+        val p1 = Offset(size.width * (0.16f + 0.09f * cos(t)), size.height * (0.18f + 0.08f * sin(t)))
+        val p2 = Offset(size.width * (0.84f + 0.09f * sin(t + 1.1f)), size.height * (0.80f + 0.08f * cos(t)))
+        val p3 = Offset(size.width * (0.50f + 0.10f * cos(t + 2.2f)), size.height * (0.48f + 0.08f * sin(2f * t)))
+        val r1 = size.maxDimension * 0.72f
+        val r2 = size.maxDimension * 0.70f
+        val r3 = size.minDimension * 0.56f
         drawCircle(brush = Brush.radialGradient(c1, center = p1, radius = r1), radius = r1, center = p1)
         drawCircle(brush = Brush.radialGradient(c2, center = p2, radius = r2), radius = r2, center = p2)
         drawCircle(brush = Brush.radialGradient(c3, center = p3, radius = r3), radius = r3, center = p3)

@@ -40,6 +40,20 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+data class DesktopTrackDownloadProgress(
+    val stage: String,
+    val bytesRead: Long = 0L,
+    val totalBytes: Long = -1L,
+    val fraction: Float? = null
+) {
+    val resolvedFraction: Float?
+        get() = (fraction ?: if (totalBytes > 0L) bytesRead.toFloat() / totalBytes.toFloat() else null)
+            ?.coerceIn(0f, 1f)
+
+    val percent: Int?
+        get() = resolvedFraction?.times(100f)?.toInt()
+}
+
 data class DesktopHealQueueState(
     val isRunning: Boolean = false,
     val total: Int = 0,
@@ -64,10 +78,13 @@ class DesktopHealManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val healer = CoreAudioHealer(httpClient)
     private val ymImporter = YandexMusicImporter(httpClient)
-    private val gate = Semaphore(2)
+    private val gate = Semaphore(4)
 
     private val _queueState = MutableStateFlow(DesktopHealQueueState())
     val queueState: StateFlow<DesktopHealQueueState> = _queueState.asStateFlow()
+
+    private val _trackProgress = MutableStateFlow<Map<String, DesktopTrackDownloadProgress>>(emptyMap())
+    val trackProgress: StateFlow<Map<String, DesktopTrackDownloadProgress>> = _trackProgress.asStateFlow()
 
     private val inFlightIds = ConcurrentHashMap.newKeySet<String>()
     private val singleJobs = ConcurrentHashMap.newKeySet<Job>()
@@ -232,6 +249,7 @@ class DesktopHealManager(
         singleJobs.toList().forEach { it.cancel() }
         singleJobs.clear()
         _queueState.value = DesktopHealQueueState()
+        _trackProgress.value = emptyMap()
     }
 
     fun dispose() {
@@ -240,9 +258,13 @@ class DesktopHealManager(
     }
 
     private suspend fun healOneInternal(track: TrackItem): Result<String> {
+        val onDlProgress: (Long, Long, Float?) -> Unit = { read, total, frac ->
+            _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Скачивание", read, total, frac)) }
+        }
         return try {
             currentCoroutineContext().ensureActive()
             store.markTrackHealing(track.id)
+            _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Подключение")) }
             ensureNewPipe()
             val ymToken = store.loadSecrets().ymOAuthToken.trim()
             val qualityMode = store.state.value.qualityMode
@@ -256,7 +278,7 @@ class DesktopHealManager(
                 val direct = ymImporter.resolveDirectStream(track.ymTrackId!!, ymToken, "", qualityMode)
                 if (direct != null) {
                     currentCoroutineContext().ensureActive()
-                    healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext)
+                    healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext, onProgress = onDlProgress)
                         .onSuccess { (file, ext) ->
                             if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
                                 downloaded = Triple(file, ext, "Яндекс (${direct.bitrateKbps}k)")
@@ -272,7 +294,7 @@ class DesktopHealManager(
                 CoreAudioHealer.isAllowedVkStreamUrl(track.directStreamUrl!!)
             ) {
                 currentCoroutineContext().ensureActive()
-                healer.downloadDirectAudioFile(track.directStreamUrl!!, destDir, track.id)
+                healer.downloadDirectAudioFile(track.directStreamUrl!!, destDir, track.id, onProgress = onDlProgress)
                     .onSuccess { (file, ext) ->
                         if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
                             downloaded = Triple(file, ext, "ВК")
@@ -289,7 +311,7 @@ class DesktopHealManager(
                 (directCandUrl.contains("youtube.com", true) || directCandUrl.contains("youtu.be", true) || directCandUrl.contains("soundcloud.com", true))
             ) {
                 currentCoroutineContext().ensureActive()
-                healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode)
+                healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
                     .onSuccess { (file, ext) ->
                         if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
                             downloaded = Triple(file, ext, track.healedSource ?: "Онлайн")
@@ -302,6 +324,7 @@ class DesktopHealManager(
             // 3. Cross-platform studio match (Yandex / SoundCloud / YouTube)
             if (downloaded == null) {
                 currentCoroutineContext().ensureActive()
+                _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Поиск")) }
                 val res = healer.findReplacements(
                     track = track,
                     preferSoundCloud = false,
@@ -320,15 +343,16 @@ class DesktopHealManager(
 
                 for (cand in candidates.take(4)) {
                     currentCoroutineContext().ensureActive()
+                    _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Подключение")) }
                     val dlRes = if (cand.source == "Яндекс" && ymToken.isNotBlank() && !cand.ymTrackId.isNullOrBlank()) {
                         val direct = ymImporter.resolveDirectStream(cand.ymTrackId!!, ymToken, "", qualityMode)
                         if (direct != null) {
-                            healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext)
+                            healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext, onProgress = onDlProgress)
                         } else Result.failure(IllegalStateException("ЯМ поток недоступен"))
                     } else if (!cand.directStreamUrl.isNullOrBlank()) {
-                        healer.downloadGenericDirectAudio(cand.directStreamUrl!!, destDir, track.id)
+                        healer.downloadGenericDirectAudio(cand.directStreamUrl!!, destDir, track.id, onProgress = onDlProgress)
                     } else {
-                        healer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode)
+                        healer.downloadAudioToFile(cand.url, destDir, track.id, qualityMode, onProgress = onDlProgress)
                     }
 
                     val pair = dlRes.getOrNull()
@@ -356,6 +380,7 @@ class DesktopHealManager(
             }
 
             val (file, ext, sourceLabel) = result
+            _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Теги", fraction = 1f)) }
             val playlistName = store.state.value.playlists.firstOrNull { it.id == track.playlistId }?.name
             DesktopTagWriter.writeTagsAndArtAtomic(
                 audioFile = file,
@@ -375,6 +400,8 @@ class DesktopHealManager(
             val msg = t.message ?: "Ошибка загрузки"
             store.markTrackHealError(track.id, msg)
             Result.failure(t)
+        } finally {
+            _trackProgress.update { if (track.id in it) it - track.id else it }
         }
     }
 

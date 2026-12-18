@@ -51,11 +51,6 @@ uniform float uAlphaScale;
 uniform float uAmoled;
 uniform float uIsLight;
 
-float orbField(float2 wp, float2 center, float2 invRadii, float sharpness) {
-    float2 d = (wp - center) * invRadii;
-    return exp(-dot(d, d) * sharpness);
-}
-
 half4 main(float2 fragCoord) {
     float2 safeRes = max(iResolution, float2(1.0, 1.0));
     float2 uv = fragCoord / safeRes;
@@ -63,29 +58,38 @@ half4 main(float2 fragCoord) {
     float sy = clamp(uv.y, 0.0, 1.0);
     float3 bg = mix(mix(uBgTop, uBgMid, sy), mix(uBgMid, uBgBot, sy), sy);
 
-    float t = iTime * 0.25;
-    float2 p = (uv - 0.5) * float2(aspect, 1.0);
-    float2 wp = p + 0.034 * float2(
-        sin(p.y * 3.1 + t) + 0.5 * cos(p.x * 2.3 - t),
-        cos(p.x * 2.9 - t) + 0.5 * sin(p.y * 2.1 + t)
+    float t = iTime * 0.24;
+    float2 p = (uv - 0.5) * float2(min(aspect, 1.75), 1.0);
+
+    // Silky two-layer domain warp for an organic dual-color flowing curtain
+    float2 w = p + 0.17 * float2(
+        sin(p.y * 2.3 + t * 0.85) + 0.50 * cos(p.x * 1.8 - t * 0.65),
+        cos(p.x * 2.1 - t * 0.75) + 0.50 * sin(p.y * 2.0 + t * 0.60)
+    );
+    w += 0.055 * float2(
+        sin(w.y * 4.6 - t * 1.10),
+        cos(w.x * 4.3 + t * 1.00)
     );
 
-    float xSpan = max(aspect * 0.34, 0.22);
-    float g1 = orbField(wp, float2(-xSpan + 0.07 * cos(t), -0.24 + 0.07 * sin(2.0 * t)), float2(1.15, 0.88), 5.4);
-    float g2 = orbField(wp, float2( xSpan + 0.07 * sin(2.0 * t + 1.1), 0.22 + 0.07 * cos(3.0 * t)), float2(0.95, 1.05), 5.8);
-    float g3 = orbField(wp, float2( 0.72 * xSpan + 0.06 * cos(3.0 * t + 2.2), -0.18 + 0.06 * sin(4.0 * t)), float2(1.10, 1.00), 6.6);
-    float g4 = orbField(wp, float2(-0.78 * xSpan + 0.06 * sin(t + 4.1), 0.24 + 0.06 * cos(3.0 * t + 1.0)), float2(1.00, 0.92), 6.8);
+    // Distinct diagonal two-color split with curved organic boundary
+    float axis = w.x * 0.72 + w.y * 0.58 + 0.14 * sin(w.x * 2.4 - w.y * 1.9 + t * 0.55);
+    float band = smoothstep(-0.54, 0.54, axis);
+    float plume = 0.58 + 0.42 * sin(w.x * 2.1 - w.y * 2.4 + t * 0.70);
+    float seam = exp(-axis * axis * 3.6);
+    float vig = 1.0 - 0.16 * clamp(length(uv - 0.5) * 1.4, 0.0, 1.0);
 
-    float alpha = clamp(uAlphaScale, 0.0, 1.6);
-    float3 glow = (uGlow1 * (g1 * 0.44) + uGlow2 * (g2 * 0.38) + uGlow3 * (g3 * 0.28) + mix(uGlow1, uGlow2, 0.5) * (g4 * 0.22)) * alpha;
-    glow = glow / (1.0 + 0.28 * glow);
+    float alpha = clamp(uAlphaScale, 0.0, 1.5);
+    float3 dualCol = mix(uGlow1, uGlow2, band);
+    float3 veil = (dualCol * (0.48 + 0.24 * plume) + mix(dualCol, uGlow3, 0.45) * (seam * 0.20)) * alpha * vig;
+    veil = veil / (1.0 + 0.42 * veil);
 
-    float3 darkCol = 1.0 - (1.0 - bg) * (1.0 - clamp(glow, float3(0.0), float3(0.82)));
-    float3 amoledCol = 1.0 - (1.0 - bg) * (1.0 - clamp(glow * 0.42, float3(0.0), float3(0.42)));
-    float luma = clamp(max(glow.r, max(glow.g, glow.b)), 0.0, 0.38);
-    float3 lightCol = mix(bg, mix(bg, clamp(glow * 1.15 + 0.65, float3(0.0), float3(1.0)), 0.35), luma);
+    float3 darkCol = 1.0 - (1.0 - bg) * (1.0 - clamp(veil * 0.88, float3(0.0), float3(0.76)));
+    float3 amoledCol = 1.0 - (1.0 - bg) * (1.0 - clamp(veil * 0.42, float3(0.0), float3(0.40)));
+    float3 lightCol = mix(bg, mix(bg, dualCol, 0.28 + 0.10 * seam), clamp(alpha * 0.85, 0.0, 0.90));
 
     float3 col = mix(mix(darkCol, amoledCol, clamp(uAmoled, 0.0, 1.0)), lightCol, clamp(uIsLight, 0.0, 1.0));
+    float ign = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+    col = clamp(col + (ign - 0.5) * (1.2 / 255.0), float3(0.0), float3(1.0));
     return half4(half3(col), 1.0);
 }
 """
@@ -122,7 +126,7 @@ fun desktopPaletteFor(theme: AppThemeId): DesktopPalette = when (theme) {
     )
     AppThemeId.MIDNIGHT -> DesktopPalette(
         Color(0xFF060C1A), Color(0xFF0B1632), Color(0xFF050A15),
-        Color(0xFF2563EB), Color(0xFF38BDF8), Color(0xFF818CF8),
+        Color(0xFF2563EB), Color(0xFF9333EA), Color(0xFF38BDF8),
         Color(0x990D1932), Color(0x4260A5FA),
         colorScheme = darkColorScheme(
             primary = Color(0xFF60A5FA), onPrimary = Color(0xFF07152B),
@@ -135,7 +139,7 @@ fun desktopPaletteFor(theme: AppThemeId): DesktopPalette = when (theme) {
     )
     AppThemeId.EMERALD -> DesktopPalette(
         Color(0xFF041410), Color(0xFF08241C), Color(0xFF04120E),
-        Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF34D399),
+        Color(0xFF059669), Color(0xFF06B6D4), Color(0xFF84CC16),
         Color(0x990B221B), Color(0x4234D399),
         colorScheme = darkColorScheme(
             primary = Color(0xFF34D399), onPrimary = Color(0xFF032117),

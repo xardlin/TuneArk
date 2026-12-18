@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -105,7 +106,10 @@ import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 
 @Composable
-fun PlaylistsTab(viewModel: SaveWaveViewModel) {
+fun PlaylistsTab(
+    viewModel: SaveWaveViewModel,
+    onOpenImport: () -> Unit = {}
+) {
     val db by viewModel.dbState.collectAsState()
     val selectedId by viewModel.selectedPlaylistId.collectAsState()
     val grouping by viewModel.libraryGrouping.collectAsState()
@@ -431,6 +435,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
             Spacer(Modifier.weight(1f))
             CompactGlassIcon(
+                icon = Icons.Default.CloudDownload,
+                contentDescription = "Импорт ЯМ / ВК",
+                onClick = onOpenImport
+            )
+            CompactGlassIcon(
                 icon = Icons.Default.Search,
                 contentDescription = "Поиск",
                 active = showSearchBar || searchQuery.isNotEmpty(),
@@ -474,6 +483,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 )
                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                     DropdownMenuItem(
+                        text = { Text("Импорт из ЯМ / ВК / ссылки…") },
+                        leadingIcon = { Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { showMoreMenu = false; onOpenImport() }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Сканировать телефон") },
                         onClick = { showMoreMenu = false; triggerScan(false) }
                     )
@@ -485,6 +499,18 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         DropdownMenuItem(
                             text = { Text("Обновить плейлист") },
                             onClick = { showMoreMenu = false; viewModel.syncPlaylistByUrl(selectedId!!) }
+                        )
+                    }
+                    if (errorCount > 0) {
+                        DropdownMenuItem(
+                            text = { Text("Повторить сетевые ошибки") },
+                            onClick = { showMoreMenu = false; viewModel.retryNetworkErrorsOnly(selectedId) }
+                        )
+                    }
+                    if (readyCount > 0) {
+                        DropdownMenuItem(
+                            text = { Text("Докачать обложки и тексты") },
+                            onClick = { showMoreMenu = false; viewModel.enrichMissingArtworkAndLyrics(selectedId) }
                         )
                     }
                     DropdownMenuItem(

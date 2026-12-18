@@ -58,6 +58,9 @@ class LibMpvPlaybackEngine(
     private var queue: List<TrackItem> = emptyList()
     private var currentIndex: Int = -1
     private var released = false
+    @Volatile private var userVolume01: Float = 1.0f
+    @Volatile private var crossfadeSec: Int = 0
+    private var lastAppliedVolume: Float = 1.0f
 
     val available: Boolean
     val statusMessage: String
@@ -193,11 +196,27 @@ class LibMpvPlaybackEngine(
     }
 
     fun setVolume(volume01: Float) {
+        val clamped = volume01.coerceIn(0f, 1f)
+        userVolume01 = clamped
         if (released) return
         actor.execute {
             val l = lib ?: return@execute
             val h = handle ?: return@execute
-            l.mpv_set_property_string(h, "volume", LibMpvCommands.mapVolume01ToMpv(volume01))
+            lastAppliedVolume = clamped
+            l.mpv_set_property_string(h, "volume", LibMpvCommands.mapVolume01ToMpv(clamped))
+        }
+    }
+
+    fun setCrossfadeSec(sec: Int) {
+        crossfadeSec = sec.coerceIn(0, 8)
+        if (crossfadeSec == 0 && !released) {
+            actor.execute {
+                val l = lib ?: return@execute
+                val h = handle ?: return@execute
+                val v = userVolume01
+                lastAppliedVolume = v
+                l.mpv_set_property_string(h, "volume", LibMpvCommands.mapVolume01ToMpv(v))
+            }
         }
     }
 
@@ -297,10 +316,24 @@ class LibMpvPlaybackEngine(
             return
         }
         if (posSec != null || durSec != null) {
+            val posMs = posSec?.let { (it * 1000.0).toLong().coerceAtLeast(0L) } ?: cur.positionMs
+            val durMs = durSec?.let { (it * 1000.0).toLong().coerceAtLeast(0L) } ?: cur.durationMs
+            val cf = crossfadeSec
+            if (cf > 0 && !paused && !idle && durMs > cf * 2500L) {
+                val cfMs = cf * 1000.0
+                val remMs = (durMs - posMs).coerceAtLeast(0L).toDouble()
+                val fadeIn = (posMs / cfMs).coerceIn(0.05, 1.0)
+                val fadeOut = (remMs / cfMs).coerceIn(0.05, 1.0)
+                val effVol = (userVolume01 * minOf(fadeIn, fadeOut).toFloat()).coerceIn(0f, 1f)
+                if (abs(effVol - lastAppliedVolume) >= 0.02f) {
+                    lastAppliedVolume = effVol
+                    l.mpv_set_property_string(h, "volume", LibMpvCommands.mapVolume01ToMpv(effVol))
+                }
+            }
             _state.value = cur.copy(
                 isPlaying = !paused && !idle,
-                positionMs = posSec?.let { (it * 1000.0).toLong().coerceAtLeast(0L) } ?: cur.positionMs,
-                durationMs = durSec?.let { (it * 1000.0).toLong().coerceAtLeast(0L) } ?: cur.durationMs
+                positionMs = posMs,
+                durationMs = durMs
             )
         }
     }

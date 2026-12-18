@@ -146,10 +146,13 @@ internal class ShazamYoutubeCoordinator(
             if (res.isFailure && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
                 !app.vpnManager.isRunning() && BuiltInVpnManager.isNetworkOrBlockError(res.exceptionOrNull())
             ) {
-                onActiveTransfer(ActiveTransferUi(transferKey, media.title, "Подключаем встроенный VPN…", 0L, 0L))
+                onActiveTransfer(ActiveTransferUi(transferKey, media.title, "Подключаем встроенный VPN и обновляем поток…", 0L, 0L))
                 if (app.vpnManager.ensureConnectedForAutoFallback()) {
-                    res = ytDownloader.downloadOption(app, media, option, store.audioDir, trackId) { stage, r, tot ->
-                        onActiveTransfer(ActiveTransferUi(transferKey, media.title, stage, r, tot))
+                    val freshMedia = ytDownloader.inspectYoutubeUrl(media.pageUrl).getOrNull()
+                    val freshOption = freshMedia?.let { ytDownloader.findMatchingOption(it, option) } ?: option
+                    val effectiveMedia = freshMedia ?: media
+                    res = ytDownloader.downloadOption(app, effectiveMedia, freshOption, store.audioDir, trackId) { stage, r, tot ->
+                        onActiveTransfer(ActiveTransferUi(transferKey, effectiveMedia.title, stage, r, tot))
                     }
                 }
             }
@@ -166,7 +169,7 @@ internal class ShazamYoutubeCoordinator(
                             originalAvailable = true,
                             coverUrl = media.coverUrl,
                             status = TrackStatus.READY_OFFLINE,
-                            healedSource = "YouTube (${option.containerExt.uppercase()})",
+                            healedSource = "YouTube (${downloaded.ext.uppercase()})",
                             healedUrl = media.pageUrl,
                             matchConfidence = 1.0,
                             localPath = downloaded.file.absolutePath,

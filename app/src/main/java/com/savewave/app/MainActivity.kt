@@ -413,11 +413,10 @@ private fun SaveWaveRoot(
     val useTwoPane = isTvDevice || screenWidthDp >= 840
     val navItems = remember {
         listOf(
-            Triple(0, "Поиск", Icons.Default.Search),
-            Triple(1, "Импорт", Icons.Default.CloudDownload),
             Triple(2, "Треки", Icons.Default.LibraryMusic),
+            Triple(0, "Поиск", Icons.Default.Search),
             Triple(3, "Плеер", Icons.Default.PlayArrow),
-            Triple(4, "Экспорт", Icons.Default.CloudUpload)
+            Triple(4, "Ещё", Icons.Default.CloudUpload)
         )
     }
 
@@ -637,7 +636,7 @@ private fun SaveWaveRoot(
                                     onOpenVkWebView = { showVkWebView = true },
                                     onOpenYmWebView = { showYmWebView = true }
                                 )
-                                2 -> PlaylistsTab(vm)
+                                2 -> PlaylistsTab(vm, onOpenImport = { tabIndex = 1 })
                                 else -> ExportCloudTab(vm)
                             }
                         }
@@ -670,7 +669,7 @@ private fun SaveWaveRoot(
                                 onOpenVkWebView = { showVkWebView = true },
                                 onOpenYmWebView = { showYmWebView = true }
                             )
-                            2 -> PlaylistsTab(vm)
+                            2 -> PlaylistsTab(vm, onOpenImport = { tabIndex = 1 })
                             3 -> PlayerTab(vm)
                             else -> ExportCloudTab(vm)
                         }

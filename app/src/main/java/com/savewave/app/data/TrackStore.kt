@@ -358,6 +358,19 @@ class TrackStore private constructor(
         }
     }
 
+    fun appendToHealQueue(ids: Collection<String>): Int {
+        if (ids.isEmpty()) return 0
+        return synchronized(lock) {
+            val cur = _state.value
+            val merged = (cur.healQueueIds + ids).distinct()
+            val added = merged.size - cur.healQueueIds.size
+            if (added > 0) {
+                persistLocked(cur.copy(healQueueIds = merged), withBackup = false)
+            }
+            added
+        }
+    }
+
     fun peekHealQueue(limit: Int): List<String> = synchronized(lock) {
         _state.value.healQueueIds.take(limit)
     }
@@ -735,6 +748,25 @@ class TrackStore private constructor(
         synchronized(lock) {
             val cur = _state.value
             persistLocked(cur.copy(autoBackup = cur.autoBackup.copy(lastAutoBackupMs = timestampMs)))
+        }
+    }
+
+    fun updatePlaylistAutoSync(enabled: Boolean, autoDownloadWifiOnly: Boolean, intervalHours: Int = 24) {
+        synchronized(lock) {
+            val cur = _state.value
+            val next = cur.playlistAutoSync.copy(
+                enabled = enabled,
+                autoDownloadWifiOnly = autoDownloadWifiOnly,
+                intervalHours = intervalHours.coerceIn(6, 168)
+            )
+            persistLocked(cur.copy(playlistAutoSync = next))
+        }
+    }
+
+    fun markPlaylistAutoSyncDone(timestampMs: Long) {
+        synchronized(lock) {
+            val cur = _state.value
+            persistLocked(cur.copy(playlistAutoSync = cur.playlistAutoSync.copy(lastAutoSyncMs = timestampMs)))
         }
     }
 
@@ -1350,25 +1382,40 @@ class TrackStore private constructor(
                 groups.getOrPut(key) { mutableListOf() }.add(t)
             }
 
-            val winnerIds = mutableSetOf<String>()
+            val winnerById = mutableMapOf<String, TrackItem>()
             val remap = mutableMapOf<String, String>()
             var groupsMerged = 0
             for ((_, items) in groups) {
                 if (items.size <= 1) {
-                    winnerIds += items.first().id
+                    val only = items.first()
+                    winnerById[only.id] = only
                     continue
                 }
                 groupsMerged++
                 val best = items.maxByOrNull { scoreTrackPriority(it) }!!
-                winnerIds += best.id
+                // Carry over non-null metadata & cumulative play stats from losing duplicates
+                var merged = best
                 for (other in items) {
-                    if (other.id != best.id) remap[other.id] = best.id
+                    if (other.id == best.id) continue
+                    remap[other.id] = best.id
+                    merged = merged.copy(
+                        albumName = merged.albumName ?: other.albumName,
+                        coverUrl = merged.coverUrl ?: other.coverUrl,
+                        ymTrackId = merged.ymTrackId ?: other.ymTrackId,
+                        directStreamUrl = merged.directStreamUrl ?: other.directStreamUrl,
+                        replayGainDb = merged.replayGainDb ?: other.replayGainDb,
+                        replayGainPeak = merged.replayGainPeak ?: other.replayGainPeak,
+                        playCount = maxOf(merged.playCount, other.playCount),
+                        totalListenedMs = maxOf(merged.totalListenedMs, other.totalListenedMs),
+                        lastPlayedAtMs = maxOf(merged.lastPlayedAtMs, other.lastPlayedAtMs)
+                    )
                 }
+                winnerById[best.id] = merged
             }
             if (remap.isEmpty()) return@synchronized emptyList<String>() to DedupeResult(0, 0)
 
             val doomed = scopeTracks.filter { it.id in remap.keys }
-            val kept = scopeTracks.filter { it.id in winnerIds }
+            val kept = scopeTracks.mapNotNull { winnerById[it.id] }
             val nextQueue = cur.healQueueIds.map { remap[it] ?: it }.distinct().filter { id ->
                 kept.any { it.id == id } || otherTracks.any { it.id == id }
             }
@@ -1580,7 +1627,22 @@ class TrackStore private constructor(
 
     private fun scoreTrackPriority(t: TrackItem): Int {
         var score = 0
-        if (t.isPlayableOffline && isLocalMediaPresentFast(t.localPath)) score += 1000
+        if (t.isPlayableOffline && isLocalMediaPresentFast(t.localPath)) {
+            score += 2000
+            val ext = (t.localExt ?: t.localPath?.substringAfterLast('.', "")).orEmpty().lowercase()
+            score += when (ext) {
+                "flac", "alac", "wav" -> 600
+                "m4a", "aac" -> 320
+                "ogg", "opus", "webm" -> 280
+                "mp3" -> 200
+                else -> 100
+            }
+            val lp = t.localPath
+            if (!lp.isNullOrBlank() && !lp.startsWith("content://")) {
+                val mb = runCatching { File(lp).length() / (1024L * 1024L) }.getOrDefault(0L)
+                score += mb.coerceIn(0L, 40L).toInt() * 4
+            }
+        }
         if (t.originalAvailable) score += 200
         if (!t.healedUrl.isNullOrBlank()) score += 100
         if (t.userEdited) score += 50

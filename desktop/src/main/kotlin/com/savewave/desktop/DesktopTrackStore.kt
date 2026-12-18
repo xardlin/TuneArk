@@ -271,6 +271,94 @@ class DesktopTrackStore(
         }
     }
 
+    fun isAppOwnedAudioPath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        return runCatching {
+            File(path).canonicalPath.startsWith(audioDir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+    }
+
+    private fun deleteAppOwnedAudioFile(path: String?) {
+        if (isAppOwnedAudioPath(path)) {
+            runCatching { File(path!!).delete() }
+        }
+    }
+
+    fun removeTracksByIds(
+        trackIds: Collection<String>,
+        deleteLocalFiles: Boolean = true,
+        pruneEmptyPlaylists: Boolean = false
+    ): Set<String> {
+        val targetSet = trackIds.toSet()
+        if (targetSet.isEmpty()) return emptySet()
+        val now = System.currentTimeMillis()
+        val (pathsToDelete, removedIds) = synchronized(lock) {
+            val cur = _state.value
+            val doomedTracks = cur.tracks.filter { it.id in targetSet }
+            if (doomedTracks.isEmpty()) return@synchronized emptyList<String>() to emptySet()
+            val doomedIds = doomedTracks.map { it.id }.toSet()
+            val nextTracks = cur.tracks.filterNot { it.id in doomedIds }
+            val nextDelTr = LibraryMergeEngine.mergeMapsMax(cur.deletedTrackIds, doomedIds.associateWith { now }, now)
+            val (nextPlaylists, nextDelPl) = if (pruneEmptyPlaylists) {
+                val affectedPl = doomedTracks.map { it.playlistId }.toSet()
+                val survivingPl = nextTracks.mapTo(HashSet()) { it.playlistId }
+                val emptyPl = affectedPl.filterNot { it in survivingPl }.toSet()
+                if (emptyPl.isNotEmpty()) {
+                    cur.playlists.filterNot { it.id in emptyPl } to
+                        LibraryMergeEngine.mergeMapsMax(cur.deletedPlaylistIds, emptyPl.associateWith { now }, now)
+                } else {
+                    cur.playlists to cur.deletedPlaylistIds
+                }
+            } else {
+                cur.playlists to cur.deletedPlaylistIds
+            }
+            persistLocked(
+                cur.copy(
+                    playlists = nextPlaylists,
+                    tracks = nextTracks,
+                    deletedTrackIds = nextDelTr,
+                    deletedPlaylistIds = nextDelPl
+                )
+            )
+            val survivingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
+            doomedTracks.mapNotNull { it.localPath }.filter { it !in survivingPaths } to doomedIds
+        }
+        if (deleteLocalFiles) {
+            pathsToDelete.forEach { deleteAppOwnedAudioFile(it) }
+        }
+        return removedIds
+    }
+
+    fun resetDownloadedFiles(trackIds: Collection<String>, onlyAppOwned: Boolean = true): Set<String> {
+        val targetSet = trackIds.toSet()
+        if (targetSet.isEmpty()) return emptySet()
+        val (pathsToDelete, resetIds) = synchronized(lock) {
+            val cur = _state.value
+            val targets = cur.tracks.filter { t ->
+                t.id in targetSet &&
+                    (!t.localPath.isNullOrBlank() || t.status == TrackStatus.READY_OFFLINE) &&
+                    (!onlyAppOwned || isAppOwnedAudioPath(t.localPath))
+            }
+            if (targets.isEmpty()) return@synchronized emptyList<String>() to emptySet()
+            val resetSet = targets.map { it.id }.toSet()
+            val nextTracks = cur.tracks.map { t ->
+                if (t.id in resetSet) {
+                    t.copy(
+                        localPath = null,
+                        localExt = null,
+                        lastError = null,
+                        status = if (t.originalAvailable) TrackStatus.AVAILABLE_ORIGINAL else TrackStatus.BLOCKED_NEEDS_HEAL
+                    )
+                } else t
+            }
+            persistLocked(cur.copy(tracks = nextTracks))
+            val survivingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
+            targets.mapNotNull { it.localPath }.filter { it !in survivingPaths } to resetSet
+        }
+        pathsToDelete.forEach { deleteAppOwnedAudioFile(it) }
+        return resetIds
+    }
+
     fun removeTrack(trackId: String): Boolean {
         val now = System.currentTimeMillis()
         return synchronized(lock) {
@@ -362,13 +450,18 @@ class DesktopTrackStore(
         }
     }
 
-    fun updateDspSettings(replayGainEnabled: Boolean? = null, skipSilence: Boolean? = null) {
+    fun updateDspSettings(
+        replayGainEnabled: Boolean? = null,
+        skipSilence: Boolean? = null,
+        crossfadeSec: Int? = null
+    ) {
         synchronized(lock) {
             val cur = _state.value
             persistLocked(
                 cur.copy(
                     replayGainEnabled = replayGainEnabled ?: cur.replayGainEnabled,
-                    skipSilence = skipSilence ?: cur.skipSilence
+                    skipSilence = skipSilence ?: cur.skipSilence,
+                    crossfadeSec = (crossfadeSec ?: cur.crossfadeSec).coerceIn(0, 8)
                 )
             )
         }

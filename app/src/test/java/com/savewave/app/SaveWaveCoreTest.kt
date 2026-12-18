@@ -1590,4 +1590,65 @@ class SaveWaveCoreTest {
         assertEquals("Поиск источника…", com.savewave.app.ui.formatTrackDownloadProgressText("Поиск", 0L, -1L, null))
         assertEquals("Проверка и запись тегов…", com.savewave.app.ui.formatTrackDownloadProgressText("Теги", 0L, -1L, 100))
     }
+
+    @Test
+    fun youtubeUserAgentMatchesClientAndFlacWinsCrossPlatformDedup() {
+        val androidUrl = "https://rr3---sn-test.googlevideo.com/videoplayback?itag=251&c=ANDROID&expire=999999"
+        val iosUrl = "https://rr3---sn-test.googlevideo.com/videoplayback?itag=140&c=IOS&expire=999999"
+        val webUrl = "https://rr3---sn-test.googlevideo.com/videoplayback?itag=251&c=WEB&expire=999999"
+        assertTrue(com.savewave.app.healer.CoreAudioHealer.userAgentForStreamUrl(androidUrl).contains("com.google.android.youtube"))
+        assertTrue(com.savewave.app.healer.CoreAudioHealer.userAgentForStreamUrl(iosUrl).contains("com.google.ios.youtube"))
+        assertTrue(com.savewave.app.healer.CoreAudioHealer.userAgentForStreamUrl(webUrl).contains("Chrome/"))
+        assertEquals("https://www.youtube.com", com.savewave.app.healer.CoreAudioHealer.extraHeadersForStreamUrl(webUrl)["Origin"])
+
+        val root = Files.createTempDirectory("sw_flac_dedup").toFile()
+        try {
+            val filesDir = File(root, "f").apply { mkdirs() }
+            val cacheDir = File(root, "c").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+            val mp3File = File(store.audioDir, "vk_dup.mp3").apply { writeBytes(ByteArray(12_000) { 1 }) }
+            val flacFile = File(store.audioDir, "ym_dup.flac").apply { writeBytes(ByteArray(32_000) { 2 }) }
+
+            val vkTrack = TrackItem(
+                id = "vk_d",
+                playlistId = "pl_vk",
+                artist = "Daft Punk",
+                title = "Voyager",
+                durationSec = 227L,
+                sourcePlatform = SourcePlatform.VK,
+                coverUrl = "https://example.com/vk_cover.jpg",
+                status = TrackStatus.READY_OFFLINE,
+                localPath = mp3File.absolutePath,
+                localExt = "mp3",
+                playCount = 7
+            )
+            val ymTrack = TrackItem(
+                id = "ym_d",
+                playlistId = "pl_ym",
+                artist = "Daft Punk",
+                title = "Voyager",
+                durationSec = 227L,
+                sourcePlatform = SourcePlatform.YANDEX_MUSIC,
+                status = TrackStatus.READY_OFFLINE,
+                localPath = flacFile.absolutePath,
+                localExt = "flac",
+                playCount = 1
+            )
+            store.upsertPlaylistAndTracks(PlaylistEntry("pl_vk", "ВК", SourcePlatform.VK), listOf(vkTrack))
+            store.upsertPlaylistAndTracks(PlaylistEntry("pl_ym", "ЯМ", SourcePlatform.YANDEX_MUSIC), listOf(ymTrack))
+
+            val res = store.mergeDuplicates(playlistId = null)
+            assertEquals(1, res.removedCount)
+            assertEquals(1, store.state.value.tracks.size)
+            val winner = store.state.value.tracks.first()
+            assertEquals("ym_d", winner.id)
+            assertEquals("flac", winner.localExt)
+            assertEquals("https://example.com/vk_cover.jpg", winner.coverUrl)
+            assertEquals(7, winner.playCount)
+            assertTrue("FLAC winner file must survive", flacFile.exists())
+            assertFalse("Losing MP3 file must be cleaned up", mp3File.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

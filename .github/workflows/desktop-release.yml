@@ -139,6 +139,8 @@ jobs:
           cp -v "$WIN_SRC" "$WIN_OUT"
           cp -v "$DMG_SRC" "$DMG_OUT"
           cp -v "$DEB_SRC" "$DEB_OUT"
+          (cd release-files && sha256sum TuneArk-${TAG}-* > SHA256SUMS.txt)
+          cat release-files/SHA256SUMS.txt
           ls -lh release-files
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --target "$SHA" --title "TuneArk $TAG" --generate-notes
@@ -147,6 +149,7 @@ jobs:
             "${WIN_OUT}#Windows (ПК 64-bit, установщик) — ${TAG}.exe" \
             "${DMG_OUT}#macOS (Apple Silicon M1-M4) — ${TAG}.dmg" \
             "${DEB_OUT}#Linux (Ubuntu / Debian 64-bit) — ${TAG}.deb" \
+            "release-files/SHA256SUMS.txt#Контрольные суммы (SHA-256).txt" \
             -R "$REPO" --clobber
           ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')
           echo "Published release assets:"

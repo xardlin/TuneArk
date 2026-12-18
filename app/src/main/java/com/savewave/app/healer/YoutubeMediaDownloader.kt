@@ -34,6 +34,7 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
@@ -72,17 +73,19 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
             require(AudioHealer.isSafePublicHttpsUrl(clean, vkHostsOnly = false)) {
                 "Некорректная или небезопасная ссылка YouTube"
             }
-            val info = withTimeoutOrNull(20_000L) {
+            val info = withTimeoutOrNull(35_000L) {
                 runInterruptible { StreamInfo.getInfo(clean) }
-            } ?: error("Таймаут получения потоков YouTube")
+            } ?: throw IOException("Таймаут получения потоков YouTube")
 
             val dur = info.duration.coerceAtLeast(0L)
             val cover = info.thumbnails.maxByOrNull { it.width }?.url
                 ?.takeIf { AudioHealer.isSafePublicHttpsUrl(it, false) }
 
-            val progressiveAudio = info.audioStreams.orEmpty()
-                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.content.isNullOrBlank() }
-                .filter { AudioHealer.isSafePublicHttpsUrl(it.content, false) }
+            val allHttpAudio = info.audioStreams.orEmpty()
+                .filter { !it.content.isNullOrBlank() && AudioHealer.isSafePublicHttpsUrl(it.content, false) }
+            val progressiveAudio = allHttpAudio
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+                .ifEmpty { allHttpAudio.filter { it.deliveryMethod != DeliveryMethod.HLS } }
 
             val audioOptions = progressiveAudio
                 .sortedByDescending { it.averageBitrate }
@@ -181,6 +184,19 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         }
     }
 
+    fun findMatchingOption(fresh: YoutubeMediaOptions, desired: YoutubeFormatOption): YoutubeFormatOption? {
+        val pool = if (desired.isVideo) fresh.videoOptions else fresh.audioOptions
+        if (pool.isEmpty()) return null
+        return pool.firstOrNull { it.id == desired.id }
+            ?: pool.firstOrNull { it.title == desired.title && it.containerExt == desired.containerExt }
+            ?: pool.firstOrNull {
+                it.containerExt.equals(desired.containerExt, ignoreCase = true) &&
+                    (!desired.isVideo || parseHeight(it.title) == parseHeight(desired.title))
+            }
+            ?: pool.firstOrNull { it.containerExt.equals(desired.containerExt, ignoreCase = true) }
+            ?: pool.first()
+    }
+
     suspend fun downloadOption(
         context: Context,
         media: YoutubeMediaOptions,
@@ -192,47 +208,59 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         val cacheTmpFiles = mutableListOf<File>()
         try {
             val ctx = currentCoroutineContext()
-            if (!option.isVideo) {
-                audioDestDir.mkdirs()
-                val safeId = audioTrackId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").take(40).ifBlank { "audio" }
-                val targetFile = File(audioDestDir, "yt_$safeId.${option.containerExt}")
-                onProgress("Скачиваем аудио (${option.title})…", 0L, 0L)
+            var activeOption = option
+            for (reextractPass in 0..1) {
                 try {
-                    downloadStreamToFile(option.primaryUrl, targetFile, MAX_VIDEO_BYTES, ctx) { r, tot ->
-                        onProgress("Скачиваем аудио (${option.title})…", r, tot)
+                    if (!activeOption.isVideo) {
+                        audioDestDir.mkdirs()
+                        val safeId = audioTrackId.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").take(40).ifBlank { "audio" }
+                        val targetFile = File(audioDestDir, "yt_$safeId.${activeOption.containerExt}")
+                        onProgress("Скачиваем аудио (${activeOption.title})…", 0L, 0L)
+                        downloadStreamToFile(activeOption.primaryUrl, targetFile, MAX_VIDEO_BYTES, ctx) { r, tot ->
+                            onProgress("Скачиваем аудио (${activeOption.title})…", r, tot)
+                        }
+                        return@withContext Result.success(DownloadedYoutubeMedia.Audio(targetFile, activeOption.containerExt))
                     }
-                    return@withContext Result.success(DownloadedYoutubeMedia.Audio(targetFile, option.containerExt))
-                } catch (t: Throwable) {
-                    runCatching { if (targetFile.exists()) targetFile.delete() }
-                    throw t
+
+                    val finalTmp = File(context.cacheDir, "yt_out_${UUID.randomUUID()}.mp4").also { cacheTmpFiles += it }
+                    if (!activeOption.needsMuxing || activeOption.pairedAudioUrl.isNullOrBlank()) {
+                        onProgress("Скачиваем видео (${activeOption.title})…", 0L, 0L)
+                        downloadStreamToFile(activeOption.primaryUrl, finalTmp, MAX_VIDEO_BYTES, ctx) { r, tot ->
+                            onProgress("Скачиваем видео (${activeOption.title})…", r, tot)
+                        }
+                    } else {
+                        val vidTmp = File(context.cacheDir, "yt_vid_${UUID.randomUUID()}.mp4").also { cacheTmpFiles += it }
+                        val audTmp = File(context.cacheDir, "yt_aud_${UUID.randomUUID()}.m4a").also { cacheTmpFiles += it }
+                        onProgress("Скачиваем видеопоток (${activeOption.title})…", 0L, 0L)
+                        downloadStreamToFile(activeOption.primaryUrl, vidTmp, MAX_VIDEO_BYTES, ctx) { r, tot ->
+                            onProgress("Скачиваем видеопоток (${activeOption.title})…", r, tot)
+                        }
+                        onProgress("Скачиваем звуковую дорожку…", 0L, 0L)
+                        downloadStreamToFile(activeOption.pairedAudioUrl!!, audTmp, MAX_AUDIO_BYTES, ctx) { r, tot ->
+                            onProgress("Скачиваем звуковую дорожку…", r, tot)
+                        }
+                        onProgress("Склеиваем видео + звук (MP4)…", 0L, 0L)
+                        muxMp4Tracks(vidTmp, audTmp, finalTmp, ctx)
+                    }
+
+                    val displayName = sanitizeFileName("${media.author} - ${media.title}") + ".mp4"
+                    onProgress("Сохраняем в Фильмы / TuneArk…", finalTmp.length(), finalTmp.length())
+                    val savedUri = saveMp4ToMovies(context, finalTmp, displayName)
+                    return@withContext Result.success(DownloadedYoutubeMedia.Video(savedUri, displayName, finalTmp.length()))
+                } catch (forbidden: HttpForbiddenException) {
+                    if (reextractPass == 0) {
+                        onProgress("Обновляем ссылку YouTube (${forbidden.code})…", 0L, 0L)
+                        val refreshed = inspectYoutubeUrl(media.pageUrl).getOrNull()
+                        val matched = refreshed?.let { findMatchingOption(it, activeOption) }
+                        if (matched != null) {
+                            activeOption = matched
+                            continue
+                        }
+                    }
+                    throw forbidden
                 }
             }
-
-            val finalTmp = File(context.cacheDir, "yt_out_${UUID.randomUUID()}.mp4").also { cacheTmpFiles += it }
-            if (!option.needsMuxing || option.pairedAudioUrl.isNullOrBlank()) {
-                onProgress("Скачиваем видео (${option.title})…", 0L, 0L)
-                downloadStreamToFile(option.primaryUrl, finalTmp, MAX_VIDEO_BYTES, ctx) { r, tot ->
-                    onProgress("Скачиваем видео (${option.title})…", r, tot)
-                }
-            } else {
-                val vidTmp = File(context.cacheDir, "yt_vid_${UUID.randomUUID()}.mp4").also { cacheTmpFiles += it }
-                val audTmp = File(context.cacheDir, "yt_aud_${UUID.randomUUID()}.m4a").also { cacheTmpFiles += it }
-                onProgress("Скачиваем видеопоток (${option.title})…", 0L, 0L)
-                downloadStreamToFile(option.primaryUrl, vidTmp, MAX_VIDEO_BYTES, ctx) { r, tot ->
-                    onProgress("Скачиваем видеопоток (${option.title})…", r, tot)
-                }
-                onProgress("Скачиваем звуковую дорожку…", 0L, 0L)
-                downloadStreamToFile(option.pairedAudioUrl, audTmp, MAX_AUDIO_BYTES, ctx) { r, tot ->
-                    onProgress("Скачиваем звуковую дорожку…", r, tot)
-                }
-                onProgress("Склеиваем видео + звук (MP4)…", 0L, 0L)
-                muxMp4Tracks(vidTmp, audTmp, finalTmp, ctx)
-            }
-
-            val displayName = sanitizeFileName("${media.author} - ${media.title}") + ".mp4"
-            onProgress("Сохраняем в Фильмы / TuneArk…", finalTmp.length(), finalTmp.length())
-            val savedUri = saveMp4ToMovies(context, finalTmp, displayName)
-            Result.success(DownloadedYoutubeMedia.Video(savedUri, displayName, finalTmp.length()))
+            Result.failure(IOException("Не удалось скачать поток YouTube"))
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -249,6 +277,24 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
         ctx: CoroutineContext,
         onBytes: (Long, Long) -> Unit
     ) {
+        try {
+            downloadStreamSinglePass(url, destFile, maxBytes, ctx, onBytes)
+        } catch (forbidden: HttpForbiddenException) {
+            if (CoreAudioHealer.isGoogleVideoUrl(url)) {
+                downloadChunkedRangeToFile(url, destFile, maxBytes, ctx, onBytes)
+            } else {
+                throw forbidden
+            }
+        }
+    }
+
+    private suspend fun downloadStreamSinglePass(
+        url: String,
+        destFile: File,
+        maxBytes: Long,
+        ctx: CoroutineContext,
+        onBytes: (Long, Long) -> Unit
+    ) {
         var cur = url
         for (hop in 0..5) {
             ctx.ensureActive()
@@ -258,11 +304,14 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
                 url = cur,
                 connectTimeoutSec = 12L,
                 readTimeoutSec = 25L,
-                callTimeoutSec = 180L
+                callTimeoutSec = 240L
             )
             val req = Request.Builder()
                 .url(cur)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                .header("User-Agent", CoreAudioHealer.userAgentForStreamUrl(cur))
+                .apply {
+                    CoreAudioHealer.extraHeadersForStreamUrl(cur).forEach { (k, v) -> header(k, v) }
+                }
                 .build()
             var nextUrl: String? = null
             var finished = false
@@ -277,6 +326,9 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
                             val loc = resp.header("Location") ?: error("Редирект без Location")
                             nextUrl = resp.request.url.resolve(loc)?.toString() ?: error("Некорректный редирект")
                             return@use
+                        }
+                        if (resp.code == 403 || resp.code == 410) {
+                            throw HttpForbiddenException(resp.code, "HTTP ${resp.code}")
                         }
                         if (!resp.isSuccessful) error("HTTP ${resp.code}")
                         val body = resp.body ?: error("Пустой ответ потока")
@@ -325,6 +377,102 @@ class YoutubeMediaDownloader(private val client: OkHttpClient) {
             if (nextUrl != null) cur = nextUrl!!
         }
         error("Превышен лимит редиректов")
+    }
+
+    private suspend fun downloadChunkedRangeToFile(
+        url: String,
+        destFile: File,
+        maxBytes: Long,
+        ctx: CoroutineContext,
+        onBytes: (Long, Long) -> Unit
+    ) {
+        require(AudioHealer.isSafePublicHttpsUrl(url, vkHostsOnly = false)) { "Заблокирован небезопасный URL" }
+        val dlClient = SafeHttpTransfer.buildClientForUrl(
+            baseClient = client,
+            url = url,
+            connectTimeoutSec = 12L,
+            readTimeoutSec = 25L,
+            callTimeoutSec = 120L
+        )
+        val chunkSize = 2L * 1024L * 1024L
+        val part = File(destFile.parentFile, "${destFile.name}.${UUID.randomUUID()}.part")
+        var offset = 0L
+        var expectedTotal = -1L
+        var lastReportMs = 0L
+        try {
+            FileOutputStream(part).use { out ->
+                val buf = ByteArray(32 * 1024)
+                while (expectedTotal < 0L || offset < expectedTotal) {
+                    ctx.ensureActive()
+                    val end = if (expectedTotal > 0L) minOf(offset + chunkSize - 1L, expectedTotal - 1L) else (offset + chunkSize - 1L)
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", CoreAudioHealer.userAgentForStreamUrl(url))
+                        .header("Range", "bytes=$offset-$end")
+                        .apply {
+                            CoreAudioHealer.extraHeadersForStreamUrl(url).forEach { (k, v) -> header(k, v) }
+                        }
+                        .build()
+                    coroutineScope {
+                        val call = dlClient.newCall(req)
+                        val watcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                            try { awaitCancellation() } finally { runCatching { call.cancel() } }
+                        }
+                        try {
+                            call.execute().use { resp ->
+                                if (resp.code == 403 || resp.code == 410) {
+                                    throw HttpForbiddenException(resp.code, "HTTP ${resp.code}")
+                                }
+                                if (resp.code != 206 && resp.code != 200) error("HTTP ${resp.code}")
+                                val cr = CoreAudioHealer.parseContentRange(resp.header("Content-Range"))
+                                if (resp.code == 206) {
+                                    require(cr != null && cr.start == offset) { "Некорректный Content-Range" }
+                                    if (expectedTotal < 0L) expectedTotal = cr.total
+                                    else require(cr.total == expectedTotal) { "Размер потока изменился" }
+                                } else {
+                                    val len = resp.body?.contentLength() ?: -1L
+                                    if (offset == 0L && len > 0L) expectedTotal = len
+                                }
+                                if (expectedTotal > maxBytes) error("Файл слишком большой (${expectedTotal / (1024 * 1024)} МБ)")
+                                val inp = resp.body?.byteStream() ?: error("Пустой фрагмент потока")
+                                var chunkRead = 0L
+                                while (true) {
+                                    ctx.ensureActive()
+                                    val r = inp.read(buf)
+                                    if (r < 0) break
+                                    if (r > 0) {
+                                        offset += r
+                                        chunkRead += r
+                                        if (offset > maxBytes) error("Превышен лимит размера")
+                                        out.write(buf, 0, r)
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastReportMs >= 150L) {
+                                            lastReportMs = now
+                                            onBytes(offset, expectedTotal)
+                                        }
+                                    }
+                                }
+                                if (chunkRead == 0L) error("Пустой фрагмент YouTube")
+                                if (resp.code == 200 && expectedTotal < 0L) {
+                                    expectedTotal = offset
+                                }
+                            }
+                        } finally {
+                            watcher.cancel()
+                        }
+                    }
+                }
+                out.fd.sync()
+            }
+            onBytes(offset, expectedTotal)
+            if (part.length() < 1024L || (expectedTotal > 0L && part.length() != expectedTotal)) {
+                error("Неполная загрузка (${part.length()} из $expectedTotal)")
+            }
+            destFile.parentFile?.mkdirs()
+            AtomicFiles.moveReplacing(part, destFile)
+        } finally {
+            if (part.exists()) part.delete()
+        }
     }
 
     private fun muxMp4Tracks(videoFile: File, audioFile: File, outFile: File, ctx: CoroutineContext) {

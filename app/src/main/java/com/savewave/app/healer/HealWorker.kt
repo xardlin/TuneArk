@@ -397,9 +397,45 @@ class HealWorker(
                         settled = true
                         directOk = true
                     }
-                }.onFailure {
+                }.onFailure { err ->
                     if (!isStopped) {
                         store.updateTrackIfPresent(track.id) { it.copy(directStreamUrl = null) }
+                        // Smart VK CDN refresh: when a long batch runs >1h and VK CDN URL expires (403/410),
+                        // re-resolve a fresh direct VK URL before falling back to YouTube/SoundCloud search.
+                        if (track.sourcePlatform == SourcePlatform.VK &&
+                            ((vkToken.isNotBlank() && vkClientId.isNotBlank()) || vkCookie.isNotBlank()) &&
+                            (err is HttpForbiddenException || err.message?.contains("403") == true || err.message?.contains("410") == true)
+                        ) {
+                            updateTrackProgress(track.id, TrackDownloadProgress(stage = "Подключение"))
+                            val q = "${track.artist} ${track.title}".trim()
+                            val refreshedCand = runCatching {
+                                vkImporter.searchVkAudio(q, vkToken, vkClientId, vkCookie, probeQuality = false)
+                            }.getOrDefault(emptyList()).firstOrNull { cand ->
+                                !cand.directStreamUrl.isNullOrBlank() &&
+                                    AudioHealer.isAllowedVkStreamUrl(cand.directStreamUrl!!) &&
+                                    TrackMatcher.scoreCandidate(
+                                        source = "ВК",
+                                        candidateTitle = cand.title,
+                                        candidateUploader = cand.artist,
+                                        candidateUrl = cand.url,
+                                        candidateDurationSec = cand.durationSec,
+                                        targetArtist = track.artist,
+                                        targetTitle = track.title,
+                                        targetDurationSec = track.durationSec
+                                    ).confidence >= 0.82
+                            }
+                            val freshUrl = refreshedCand?.directStreamUrl
+                            if (!freshUrl.isNullOrBlank()) {
+                                store.updateTrackIfPresent(track.id) { it.copy(directStreamUrl = freshUrl) }
+                                healer.downloadDirectAudioFile(freshUrl, store.audioDir, track.id, onProgress = onDlProgress)
+                                    .onSuccess { (file, ext) ->
+                                        if (commitDownloadedTrack(file, ext, track, store, app, "VK", freshUrl, 1.0, fastBatchMode = fastBatchMode)) {
+                                            settled = true
+                                            directOk = true
+                                        }
+                                    }
+                            }
+                        }
                     }
                 }
                 if (directOk || isStopped) return

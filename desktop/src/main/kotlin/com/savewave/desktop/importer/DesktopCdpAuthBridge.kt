@@ -86,6 +86,11 @@ object DesktopCdpAuthBridge {
         return candidates.firstOrNull { it.isFile && it.canExecute() }
     }
 
+    fun savedAuthProfileDir(dataDir: File): File = File(dataDir, "auth_profile")
+
+    fun clearSavedAuthProfile(dataDir: File): Boolean =
+        runCatching { savedAuthProfileDir(dataDir).deleteRecursively() }.getOrDefault(false)
+
     suspend fun loginYandexMusicAuto(
         dataDir: File,
         onStatus: (String) -> Unit = {}
@@ -93,11 +98,11 @@ object DesktopCdpAuthBridge {
         val browser = findChromiumBinary()
             ?: return@withContext Result.failure(IllegalStateException("Не найден браузер Edge/Chrome/Chromium для автовхода"))
         val port = allocateLoopbackPort()
-        val profileDir = File(dataDir, "auth_ym_${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
+        val profileDir = savedAuthProfileDir(dataDir).apply { mkdirs() }
         val proc = launchAppBrowser(browser, DesktopPlaylistImporter.YANDEX_OAUTH_URL, port, profileDir)
         var session: CdpPageSession? = null
         try {
-            onStatus("Открыто окно входа Яндекс Музыки — авторизуйтесь…")
+            onStatus("Открыто окно входа Яндекс Музыки (сессия сохраняется после первого входа)…")
             val wsUrl = waitForPageWsUrl(port, proc)
                 ?: error("Не удалось подключиться к окну браузера")
             session = CdpPageSession(wsUrl).also { it.connect() }
@@ -138,7 +143,7 @@ object DesktopCdpAuthBridge {
             Result.failure(t)
         } finally {
             runCatching { session?.close() }
-            terminateBrowserAndClean(proc, profileDir)
+            terminateBrowser(proc)
         }
     }
 
@@ -149,11 +154,11 @@ object DesktopCdpAuthBridge {
         val browser = findChromiumBinary()
             ?: return@withContext Result.failure(IllegalStateException("Не найден браузер Edge/Chrome/Chromium для автовхода"))
         val port = allocateLoopbackPort()
-        val profileDir = File(dataDir, "auth_vk_${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
+        val profileDir = savedAuthProfileDir(dataDir).apply { mkdirs() }
         val proc = launchAppBrowser(browser, VkPlaylistImporter.LOGIN_ENTRY_URL, port, profileDir)
         var session: CdpPageSession? = null
         try {
-            onStatus("Открыто окно входа ВКонтакте — войдите в аккаунт…")
+            onStatus("Открыто окно входа ВКонтакте (после первого входа сессия сохранится)…")
             val wsUrl = waitForPageWsUrl(port, proc)
                 ?: error("Не удалось подключиться к окну браузера")
             session = CdpPageSession(wsUrl).also { it.connect() }
@@ -228,7 +233,7 @@ object DesktopCdpAuthBridge {
             Result.failure(t)
         } finally {
             runCatching { session?.close() }
-            terminateBrowserAndClean(proc, profileDir)
+            terminateBrowser(proc)
         }
     }
 
@@ -242,8 +247,9 @@ object DesktopCdpAuthBridge {
             "--window-size=540,780",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=$port",
-            "--remote-allow-origins=*",
+            "--remote-allow-origins=http://127.0.0.1:$port",
             "--user-data-dir=${profileDir.absolutePath}",
+            "--profile-directory=Default",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-features=Translate"
@@ -306,7 +312,7 @@ object DesktopCdpAuthBridge {
         }.distinct().joinToString("; ")
     }
 
-    private fun terminateBrowserAndClean(proc: Process, profileDir: File) {
+    private fun terminateBrowser(proc: Process) {
         runCatching {
             proc.descendants().forEach { child -> runCatching { child.destroyForcibly() } }
             proc.destroy()
@@ -315,7 +321,6 @@ object DesktopCdpAuthBridge {
                 proc.waitFor(800L, TimeUnit.MILLISECONDS)
             }
         }
-        runCatching { profileDir.deleteRecursively() }
     }
 
     internal fun parseCdpPageWsUrl(rawJson: String): String? = runCatching {

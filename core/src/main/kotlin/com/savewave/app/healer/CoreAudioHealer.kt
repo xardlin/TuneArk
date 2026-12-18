@@ -36,6 +36,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.Proxy
@@ -59,6 +60,8 @@ data class HlsPlaylistData(
     val segmentUrls: List<String>,
     val encrypted: Boolean
 )
+
+class HttpForbiddenException(val code: Int, message: String) : IOException(message)
 
 open class CoreAudioHealer(private val client: OkHttpClient) {
 
@@ -409,30 +412,38 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                 "Отклонён небезопасный адрес источника"
             }
             destDir.mkdirs()
-            val info = withTimeoutOrNull(18_000L) {
-                runInterruptible { StreamInfo.getInfo(candidateUrl) }
-            } ?: error("Таймаут получения потока")
-            currentCoroutineContext().ensureActive()
-            val audioStreams = info.audioStreams.orEmpty()
-            require(audioStreams.isNotEmpty()) { "У источника нет доступных аудио-потоков" }
+            for (extractAttempt in 0..1) {
+                val info = withTimeoutOrNull(30_000L) {
+                    runInterruptible { StreamInfo.getInfo(candidateUrl) }
+                } ?: throw IOException("Таймаут получения потока")
+                currentCoroutineContext().ensureActive()
+                val audioStreams = info.audioStreams.orEmpty()
+                require(audioStreams.isNotEmpty()) { "У источника нет доступных аудио-потоков" }
 
-            val progressive = audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            val hls = audioStreams.filter { it.deliveryMethod == DeliveryMethod.HLS }
-            val pool = progressive.ifEmpty { hls.ifEmpty { audioStreams } }
-            val chosen = pickBestAudioStream(pool, qualityMode)
-                ?: error("Не найден совместимый аудио-поток")
-            val streamUrl = chosen.content.takeIf { !it.isNullOrBlank() }
-                ?: error("Пустой URL потока")
-            require(isSafePublicHttpsUrl(streamUrl, vkHostsOnly = false)) {
-                "Отклонён небезопасный URL потока"
-            }
+                val progressive = audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+                val hls = audioStreams.filter { it.deliveryMethod == DeliveryMethod.HLS }
+                val pool = progressive.ifEmpty { hls.ifEmpty { audioStreams } }
+                val chosen = pickBestAudioStream(pool, qualityMode)
+                    ?: error("Не найден совместимый аудио-поток")
+                val streamUrl = chosen.content.takeIf { !it.isNullOrBlank() }
+                    ?: error("Пустой URL потока")
+                require(isSafePublicHttpsUrl(streamUrl, vkHostsOnly = false)) {
+                    "Отклонён небезопасный URL потока"
+                }
 
-            if (chosen.deliveryMethod == DeliveryMethod.HLS || streamUrl.contains(".m3u8", ignoreCase = true)) {
-                Result.success(downloadHlsPlaylist(streamUrl, destDir, trackId, currentCoroutineContext(), onProgress))
-            } else {
-                val ext = detectExtension(chosen)
-                Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, ext, vkHostsOnly = false, minBytes = 4096L, ctx = currentCoroutineContext(), onProgress = onProgress))
+                try {
+                    return@withContext if (chosen.deliveryMethod == DeliveryMethod.HLS || streamUrl.contains(".m3u8", ignoreCase = true)) {
+                        Result.success(downloadHlsPlaylist(streamUrl, destDir, trackId, currentCoroutineContext(), onProgress))
+                    } else {
+                        val ext = detectExtension(chosen)
+                        Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, ext, vkHostsOnly = false, minBytes = 4096L, ctx = currentCoroutineContext(), onProgress = onProgress))
+                    }
+                } catch (forbidden: HttpForbiddenException) {
+                    if (extractAttempt == 0) continue
+                    throw forbidden
+                }
             }
+            error("Не удалось загрузить аудиопоток")
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -523,11 +534,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             }
             val req = Request.Builder()
                 .url(currentUrl)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
-                )
+                .header("User-Agent", userAgentForStreamUrl(currentUrl))
                 .apply {
+                    extraHeadersForStreamUrl(currentUrl).forEach { (k, v) -> header(k, v) }
                     if (resumeOffset > 0L) {
                         header("Range", "bytes=$resumeOffset-")
                     }
@@ -553,6 +562,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                             nextRedirect = resp.request.url.resolve(loc)?.toString()
                                 ?: error("Некорректный Location")
                             return@use
+                        }
+                        if (resp.code == 403 || resp.code == 410) {
+                            throw HttpForbiddenException(resp.code, "HTTP ${resp.code} (${resp.request.url.host})")
                         }
                         if (!resp.isSuccessful) error("HTTP ${resp.code} (${resp.request.url.host})")
                         val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
@@ -1057,5 +1069,52 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
 
         fun isPublicRoutableAddress(addr: InetAddress): Boolean =
             UrlSafety.isPublicRoutableAddress(addr)
+
+        private const val CHROME_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+        private const val YT_ANDROID_UA =
+            "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip"
+        private const val YT_IOS_UA =
+            "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+        private const val YT_TV_UA =
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+
+        fun isGoogleVideoUrl(rawUrl: String): Boolean {
+            val host = rawUrl.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+        }
+
+        fun userAgentForStreamUrl(rawUrl: String): String {
+            val httpUrl = rawUrl.toHttpUrlOrNull() ?: return CHROME_UA
+            val host = httpUrl.host.lowercase()
+            if (host != "googlevideo.com" && !host.endsWith(".googlevideo.com")) {
+                return CHROME_UA
+            }
+            val clientParam = httpUrl.queryParameter("c")?.uppercase().orEmpty()
+            return when {
+                clientParam.startsWith("ANDROID") -> YT_ANDROID_UA
+                clientParam.startsWith("IOS") -> YT_IOS_UA
+                clientParam.startsWith("TV") -> YT_TV_UA
+                clientParam.startsWith("WEB") || clientParam == "MWEB" -> CHROME_UA
+                else -> YT_ANDROID_UA
+            }
+        }
+
+        fun extraHeadersForStreamUrl(rawUrl: String): Map<String, String> {
+            val httpUrl = rawUrl.toHttpUrlOrNull() ?: return emptyMap()
+            val host = httpUrl.host.lowercase()
+            if (host != "googlevideo.com" && !host.endsWith(".googlevideo.com")) {
+                return emptyMap()
+            }
+            val clientParam = httpUrl.queryParameter("c")?.uppercase().orEmpty()
+            val headers = LinkedHashMap<String, String>()
+            headers["Accept"] = "*/*"
+            headers["Accept-Encoding"] = "identity"
+            if (clientParam.startsWith("WEB") || clientParam == "MWEB") {
+                headers["Origin"] = "https://www.youtube.com"
+                headers["Referer"] = "https://www.youtube.com/"
+            }
+            return headers
+        }
     }
 }

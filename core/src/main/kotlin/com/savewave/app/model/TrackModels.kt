@@ -244,6 +244,7 @@ data class AppDatabaseState(
     val scrobble: ScrobbleConfig = ScrobbleConfig(),
     val pendingScrobbles: List<PendingScrobbleEvent> = emptyList(),
     val autoBackup: AutoBackupConfig = AutoBackupConfig(),
+    val playlistAutoSync: PlaylistAutoSyncConfig = PlaylistAutoSyncConfig(),
     val defaultEq: EqProfileConfig = EqProfileConfig(),
     val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap(),
     val dynamicCoverFog: Boolean = true,
@@ -395,6 +396,14 @@ data class AutoBackupConfig(
     val intervalDays: Int = 7,
     val uploadToWebDav: Boolean = false,
     val lastAutoBackupMs: Long = 0L
+)
+
+@Serializable
+data class PlaylistAutoSyncConfig(
+    val enabled: Boolean = false,
+    val autoDownloadWifiOnly: Boolean = true,
+    val intervalHours: Int = 24,
+    val lastAutoSyncMs: Long = 0L
 )
 
 enum class LibraryGrouping(val label: String) {

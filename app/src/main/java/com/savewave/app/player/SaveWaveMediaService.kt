@@ -1032,6 +1032,31 @@ class SaveWaveMediaService : MediaLibraryService() {
             return consecutiveErrorsAfterIncrement < maxSkips
         }
 
+        fun toDirectStreamMediaItem(track: TrackItem, streamUrl: String): MediaItem? {
+            if (!com.savewave.app.healer.AudioHealer.isSafePublicHttpsUrl(streamUrl, vkHostsOnly = false)) return null
+            val extras = Bundle().apply {
+                putString("playlistId", track.playlistId)
+                putString("queueUid", java.util.UUID.randomUUID().toString())
+                putBoolean("isDirectStream", true)
+                track.coverUrl?.let { putString("coverUrl", it) }
+            }
+            return MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(Uri.parse(streamUrl))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setArtworkUri(track.coverUrl?.let { Uri.parse(it) })
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                        .setExtras(extras)
+                        .build()
+                )
+                .build()
+        }
+
         fun toPlayableMediaItem(track: TrackItem): MediaItem? {
             val path = track.localPath
             val mediaUri = if (!path.isNullOrBlank()) {

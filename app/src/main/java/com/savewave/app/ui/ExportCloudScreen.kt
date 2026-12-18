@@ -601,6 +601,48 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Автосинхронизация плейлистов (ЯМ / ВК / Spotify)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Раз в сутки проверяет новые добавленные треки в подключённых плейлистах и догружает их в медиатеку без дублей.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Проверять новые песни раз в сутки", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = db.playlistAutoSync.enabled,
+                        onCheckedChange = { en ->
+                            viewModel.updatePlaylistAutoSync(en, db.playlistAutoSync.autoDownloadWifiOnly, db.playlistAutoSync.intervalHours)
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Автоскачивать новинки по Wi-Fi", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = db.playlistAutoSync.autoDownloadWifiOnly,
+                        onCheckedChange = { wifi ->
+                            viewModel.updatePlaylistAutoSync(db.playlistAutoSync.enabled, wifi, db.playlistAutoSync.intervalHours)
+                        }
+                    )
+                }
+                OutlinedButton(
+                    onClick = { viewModel.runPlaylistAutoSyncNow() },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Проверить новые песни сейчас") }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Скробблинг (ListenBrainz / Last.fm)", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Оффлайн-очередь в ожидании: ${db.pendingScrobbles.size}. Токены хранятся только в зашифрованном хранилище устройства.",

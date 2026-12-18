@@ -120,6 +120,10 @@ class SaveWaveApp : Application() {
         if (abCfg.enabled) {
             com.savewave.app.export.AutoBackupWorker.schedule(this, true, abCfg.intervalDays, abCfg.uploadToWebDav)
         }
+        val syncCfg = trackStore.state.value.playlistAutoSync
+        if (syncCfg.enabled) {
+            com.savewave.app.sync.PlaylistAutoSyncWorker.schedule(this, true, syncCfg.intervalHours, syncCfg.autoDownloadWifiOnly)
+        }
         com.savewave.app.sync.CloudSyncWorker.schedule(
             context = this,
             config = trackStore.state.value.cloudAccount,

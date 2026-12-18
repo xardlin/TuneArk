@@ -12,7 +12,9 @@ import java.util.concurrent.TimeUnit
 
 class OkHttpDownloader(private val client: OkHttpClient) : Downloader() {
     private val timedClient = client.newBuilder()
-        .callTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
+        .callTimeout(24, TimeUnit.SECONDS)
         .build()
 
     @Throws(IOException::class, ReCaptchaException::class)

@@ -297,4 +297,67 @@ class DesktopModuleTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun desktopPersistentAuthProfileAndSelectiveCleanupProtectExternalFiles() {
+        val root = Files.createTempDirectory("tuneark_desk_v160").toFile()
+        try {
+            val profile1 = com.savewave.desktop.importer.DesktopCdpAuthBridge.savedAuthProfileDir(root)
+            val profile2 = com.savewave.desktop.importer.DesktopCdpAuthBridge.savedAuthProfileDir(root)
+            assertEquals(profile1.absolutePath, profile2.absolutePath)
+            assertEquals("auth_profile", profile1.name)
+
+            val store = DesktopTrackStore(root)
+            val appAudio = File(store.audioDir, "ym_track.mp3").apply { writeBytes(ByteArray(8192) { 5 }) }
+            val extAudio = File(root, "user_music_folder_song.mp3").apply { writeBytes(ByteArray(8192) { 9 }) }
+
+            val plYm = com.savewave.app.model.PlaylistEntry("pl_ym", "ЯМ", SourcePlatform.YANDEX_MUSIC)
+            val plLocal = com.savewave.app.model.PlaylistEntry("pl_loc", "Локальные", SourcePlatform.LOCAL_FILE)
+            store.upsertImportedPlaylist(
+                plYm,
+                listOf(
+                    TrackItem(
+                        id = "ym_1",
+                        playlistId = "pl_ym",
+                        artist = "YM",
+                        title = "Track",
+                        sourcePlatform = SourcePlatform.YANDEX_MUSIC,
+                        status = TrackStatus.READY_OFFLINE,
+                        localPath = appAudio.absolutePath,
+                        localExt = "mp3"
+                    )
+                )
+            )
+            store.upsertImportedPlaylist(
+                plLocal,
+                listOf(
+                    TrackItem(
+                        id = "loc_1",
+                        playlistId = "pl_loc",
+                        artist = "User",
+                        title = "Song",
+                        sourcePlatform = SourcePlatform.LOCAL_FILE,
+                        status = TrackStatus.READY_OFFLINE,
+                        localPath = extAudio.absolutePath,
+                        localExt = "mp3"
+                    )
+                )
+            )
+
+            assertTrue(store.isAppOwnedAudioPath(appAudio.absolutePath))
+            assertFalse(store.isAppOwnedAudioPath(extAudio.absolutePath))
+
+            val reset = store.resetDownloadedFiles(listOf("ym_1", "loc_1"), onlyAppOwned = true)
+            assertEquals(setOf("ym_1"), reset)
+            assertFalse(appAudio.exists())
+            assertTrue("External disk audio must never be deleted", extAudio.exists())
+
+            val removed = store.removeTracksByIds(listOf("ym_1"), deleteLocalFiles = true, pruneEmptyPlaylists = true)
+            assertEquals(setOf("ym_1"), removed)
+            assertTrue(store.state.value.playlists.none { it.id == "pl_ym" })
+            assertTrue(store.state.value.playlists.any { it.id == "pl_loc" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
