@@ -71,6 +71,72 @@ jobs:
           if ($dlls.Count -eq 0) { throw 'No DLLs extracted from mpv-dev archive' }
           if (-not ($dlls.Name -match '^(lib)?mpv-2\.dll$')) { throw 'Missing libmpv-2.dll / mpv-2.dll' }
 
+      - name: Bundle self-contained libmpv.dylib for macOS arm64
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          echo "macOS runner arch: $(uname -m)"
+          brew install mpv dylibbundler
+          BREW_PREFIX="$(brew --prefix)"
+          MPV_SRC="$(find "${BREW_PREFIX}/opt/mpv/lib" "${BREW_PREFIX}/lib" -maxdepth 1 -name 'libmpv.2.dylib' 2>/dev/null | head -n 1 || true)"
+          if [ -z "$MPV_SRC" ] || [ ! -e "$MPV_SRC" ]; then
+            echo "ERROR: libmpv.2.dylib not found under ${BREW_PREFIX}" >&2
+            exit 1
+          fi
+          DEST="desktop/appResources/macos/mpv"
+          mkdir -p "$DEST"
+          cp -L "$MPV_SRC" "$DEST/libmpv.2.dylib"
+          chmod u+w "$DEST/libmpv.2.dylib"
+          dylibbundler -of -cd -b \
+            -x "$DEST/libmpv.2.dylib" \
+            -d "$DEST" \
+            -p '@loader_path/' \
+            -s "${BREW_PREFIX}/lib" \
+            -s "${BREW_PREFIX}/opt/mpv/lib"
+          chmod -R u+w "$DEST"
+          # Ensure install_name id is @loader_path/ and strip any leftover Homebrew/local rpaths
+          for dylib in "$DEST"/*.dylib; do
+            base="$(basename "$dylib")"
+            install_name_tool -id "@loader_path/$base" "$dylib" || true
+            while IFS= read -r rp; do
+              [ -n "$rp" ] && install_name_tool -delete_rpath "$rp" "$dylib" || true
+            done < <(otool -l "$dylib" | awk '/cmd LC_RPATH/{flag=1;next}/cmd /{flag=0}flag && /path /{print $2}')
+            # Rewrite any remaining /opt/homebrew, /usr/local, or @rpath dependency pointing to a bundled dylib
+            while IFS= read -r dep; do
+              dep_base="$(basename "$dep")"
+              if [ ! -f "$DEST/$dep_base" ] && [ -e "${BREW_PREFIX}/lib/$dep_base" ]; then
+                cp -L "${BREW_PREFIX}/lib/$dep_base" "$DEST/$dep_base"
+                chmod u+w "$DEST/$dep_base"
+              fi
+              if [ -f "$DEST/$dep_base" ]; then
+                install_name_tool -change "$dep" "@loader_path/$dep_base" "$dylib" || true
+              fi
+            done < <(otool -L "$dylib" | tail -n +2 | awk '{print $1}' | grep -E '^(/opt/homebrew|/usr/local|@rpath)/' || true)
+          done
+          cp -f "$DEST/libmpv.2.dylib" "$DEST/libmpv.dylib"
+          install_name_tool -id "@loader_path/libmpv.dylib" "$DEST/libmpv.dylib" || true
+          # Ad-hoc sign every bundled dylib after install_name_tool modifications
+          for dylib in "$DEST"/*.dylib; do
+            codesign --force --sign - "$dylib"
+          done
+          # Verify zero external Homebrew / /usr/local / @rpath leaks
+          BAD_REFS=0
+          for dylib in "$DEST"/*.dylib; do
+            LEAKS="$(otool -L "$dylib" | tail -n +2 | awk '{print $1}' | grep -E '^(/opt/homebrew|/usr/local|@rpath)/' || true)"
+            if [ -n "$LEAKS" ]; then
+              echo "ERROR: Unresolved dylib reference in $dylib:" >&2
+              echo "$LEAKS" >&2
+              BAD_REFS=1
+            fi
+          done
+          if [ "$BAD_REFS" -ne 0 ]; then
+            exit 1
+          fi
+          # Smoke-test actual dlopen of the self-contained libmpv.2.dylib
+          python3 -c "import ctypes, os; lib = ctypes.CDLL(os.path.abspath('$DEST/libmpv.2.dylib')); print('dlopen OK, mpv_client_api_version =', hex(lib.mpv_client_api_version()))"
+          echo "Bundled macOS libmpv dylibs count: $(ls -1 "$DEST"/*.dylib | wc -l)"
+          ls -lh "$DEST/libmpv.2.dylib"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -79,6 +145,40 @@ jobs:
 
       - name: Build native installer (${{ matrix.task }})
         run: ./gradlew ${{ matrix.task }} --no-daemon
+
+      - name: Verify macOS .app bundles libmpv.2.dylib
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          BUNDLED="$(find desktop/build/compose/binaries -type f -name 'libmpv.2.dylib' | head -n 1 || true)"
+          if [ -z "$BUNDLED" ] || [ ! -s "$BUNDLED" ]; then
+            echo "ERROR: libmpv.2.dylib missing from packaged macOS .app!" >&2
+            exit 1
+          fi
+          echo "Verified bundled macOS libmpv: $BUNDLED"
+          otool -L "$BUNDLED" | head -n 15
+
+      - name: Ensure Linux .deb declares libmpv runtime dependency
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          DEB_FILE="$(find desktop/build/compose/binaries/main/deb -type f -name '*.deb' | head -n 1)"
+          test -s "$DEB_FILE"
+          WORK_DIR="$(mktemp -d)"
+          dpkg-deb -R "$DEB_FILE" "$WORK_DIR/pkg"
+          CTRL="$WORK_DIR/pkg/DEBIAN/control"
+          if grep -q '^Depends:' "$CTRL"; then
+            if ! grep -q 'libmpv' "$CTRL"; then
+              sed -i 's/^Depends: \(.*\)$/Depends: \1, libmpv2 | libmpv1/' "$CTRL"
+            fi
+          else
+            echo 'Depends: libmpv2 | libmpv1' >> "$CTRL"
+          fi
+          fakeroot dpkg-deb -b "$WORK_DIR/pkg" "$DEB_FILE"
+          rm -rf "$WORK_DIR"
+          DEPS="$(dpkg-deb -f "$DEB_FILE" Depends)"
+          echo "Verified Linux .deb Depends: $DEPS"
+          echo "$DEPS" | grep -q 'libmpv2 | libmpv1'
 
       - name: Build Windows Inno Setup installer (.exe)
         if: runner.os == 'Windows'
@@ -97,7 +197,7 @@ jobs:
             ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           if (-not $iscc) { throw 'Inno Setup ISCC.exe not found' }
-          $ver = if ($env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { '1.4.1' }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { '1.7.0' }
           New-Item -ItemType Directory -Force -Path 'desktop/build/installer' | Out-Null
           & $iscc "/DMyAppVersion=$ver" 'desktop/installer/TuneArk.iss'
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }

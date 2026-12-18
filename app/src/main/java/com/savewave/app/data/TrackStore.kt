@@ -849,6 +849,7 @@ class TrackStore private constructor(
     fun updateSettings(
         qualityMode: AudioQualityMode? = null,
         exportTemplate: ExportFolderTemplate? = null,
+        autoExportToPhoneMusic: Boolean? = null,
         amoledTheme: Boolean? = null,
         themeId: AppThemeId? = null
     ) {
@@ -859,6 +860,7 @@ class TrackStore private constructor(
                 cur.copy(
                     qualityMode = qualityMode ?: cur.qualityMode,
                     exportTemplate = exportTemplate ?: cur.exportTemplate,
+                    autoExportToPhoneMusic = autoExportToPhoneMusic ?: cur.autoExportToPhoneMusic,
                     amoledTheme = resolvedAmoled,
                     themeId = resolvedTheme
                 )

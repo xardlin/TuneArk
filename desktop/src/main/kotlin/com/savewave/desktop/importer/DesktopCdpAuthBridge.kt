@@ -1,6 +1,7 @@
 package com.savewave.desktop.importer
 
 import com.savewave.app.importer.VkPlaylistImporter
+import com.savewave.app.network.DiagnosticsLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -88,8 +89,30 @@ object DesktopCdpAuthBridge {
 
     fun savedAuthProfileDir(dataDir: File): File = File(dataDir, "auth_profile")
 
+    fun hasSavedAuthSession(dataDir: File): Boolean {
+        val dir = savedAuthProfileDir(dataDir)
+        val candidates = listOf(
+            File(dir, "Default/Network/Cookies"),
+            File(dir, "Default/Cookies")
+        )
+        return candidates.any { it.isFile && it.length() > 0L }
+    }
+
     fun clearSavedAuthProfile(dataDir: File): Boolean =
         runCatching { savedAuthProfileDir(dataDir).deleteRecursively() }.getOrDefault(false)
+
+    private fun prepareRestrictedProfileDir(dataDir: File): File {
+        val dir = savedAuthProfileDir(dataDir).apply { mkdirs() }
+        runCatching {
+            dir.setReadable(false, false)
+            dir.setWritable(false, false)
+            dir.setExecutable(false, false)
+            dir.setReadable(true, true)
+            dir.setWritable(true, true)
+            dir.setExecutable(true, true)
+        }
+        return dir
+    }
 
     suspend fun loginYandexMusicAuto(
         dataDir: File,
@@ -98,7 +121,8 @@ object DesktopCdpAuthBridge {
         val browser = findChromiumBinary()
             ?: return@withContext Result.failure(IllegalStateException("Не найден браузер Edge/Chrome/Chromium для автовхода"))
         val port = allocateLoopbackPort()
-        val profileDir = savedAuthProfileDir(dataDir).apply { mkdirs() }
+        val profileDir = prepareRestrictedProfileDir(dataDir)
+        DiagnosticsLog.record("AUTH_YM", "Launching TuneArk auth window (${browser.name})")
         val proc = launchAppBrowser(browser, DesktopPlaylistImporter.YANDEX_OAUTH_URL, port, profileDir)
         var session: CdpPageSession? = null
         try {
@@ -142,8 +166,7 @@ object DesktopCdpAuthBridge {
         } catch (t: Throwable) {
             Result.failure(t)
         } finally {
-            runCatching { session?.close() }
-            terminateBrowser(proc)
+            gracefulCloseBrowser(session, proc)
         }
     }
 
@@ -154,7 +177,8 @@ object DesktopCdpAuthBridge {
         val browser = findChromiumBinary()
             ?: return@withContext Result.failure(IllegalStateException("Не найден браузер Edge/Chrome/Chromium для автовхода"))
         val port = allocateLoopbackPort()
-        val profileDir = savedAuthProfileDir(dataDir).apply { mkdirs() }
+        val profileDir = prepareRestrictedProfileDir(dataDir)
+        DiagnosticsLog.record("AUTH_VK", "Launching TuneArk VK auth window (${browser.name}, savedSession=${hasSavedAuthSession(dataDir)})")
         val proc = launchAppBrowser(browser, VkPlaylistImporter.LOGIN_ENTRY_URL, port, profileDir)
         var session: CdpPageSession? = null
         try {
@@ -232,8 +256,7 @@ object DesktopCdpAuthBridge {
         } catch (t: Throwable) {
             Result.failure(t)
         } finally {
-            runCatching { session?.close() }
-            terminateBrowser(proc)
+            gracefulCloseBrowser(session, proc)
         }
     }
 
@@ -312,14 +335,31 @@ object DesktopCdpAuthBridge {
         }.distinct().joinToString("; ")
     }
 
+    private suspend fun gracefulCloseBrowser(session: CdpPageSession?, proc: Process) {
+        // Ask Chromium to shut down cleanly via CDP so NetworkService flushes SQLite cookies to auth_profile
+        runCatching {
+            if (session != null && proc.isAlive) {
+                session.call("Browser.close")
+            }
+        }
+        runCatching { session?.close() }
+        terminateBrowser(proc)
+    }
+
     private fun terminateBrowser(proc: Process) {
         runCatching {
-            proc.descendants().forEach { child -> runCatching { child.destroyForcibly() } }
-            proc.destroy()
-            if (!proc.waitFor(1200L, TimeUnit.MILLISECONDS)) {
-                proc.destroyForcibly()
-                proc.waitFor(800L, TimeUnit.MILLISECONDS)
+            if (proc.isAlive && proc.waitFor(3500L, TimeUnit.MILLISECONDS)) {
+                return
             }
+            if (proc.isAlive) {
+                proc.destroy()
+                if (proc.waitFor(1200L, TimeUnit.MILLISECONDS)) {
+                    return
+                }
+            }
+            proc.descendants().forEach { child -> runCatching { child.destroyForcibly() } }
+            proc.destroyForcibly()
+            proc.waitFor(800L, TimeUnit.MILLISECONDS)
         }
     }
 

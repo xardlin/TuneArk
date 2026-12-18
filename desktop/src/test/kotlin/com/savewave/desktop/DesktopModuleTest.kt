@@ -360,4 +360,133 @@ class DesktopModuleTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun desktopCustomAudioDirMigrationPersistsAndProtectsNesting() = kotlinx.coroutines.runBlocking {
+        val root = Files.createTempDirectory("tuneark_audio_dir_mig").toFile()
+        val customDir = File(root, "custom_music")
+        try {
+            val dataDir = File(root, "data")
+            val store = DesktopTrackStore(dataDir)
+            val payload = ByteArray(8192) { (it * 31 % 251).toByte() }
+            val origFile = File(store.audioDir, "song_1.mp3").apply { writeBytes(payload) }
+            store.upsertImportedPlaylist(
+                com.savewave.app.model.PlaylistEntry("pl1", "Mix", SourcePlatform.MANUAL),
+                listOf(
+                    TrackItem(
+                        id = "t_mig_1",
+                        playlistId = "pl1",
+                        artist = "Queen",
+                        title = "Show Must Go On",
+                        sourcePlatform = SourcePlatform.YOUTUBE,
+                        status = TrackStatus.READY_OFFLINE,
+                        localPath = origFile.absolutePath,
+                        localExt = "mp3"
+                    )
+                )
+            )
+            assertEquals(1, store.countMigrableTracks(customDir))
+
+            // Reject migrating into a nested subdirectory of current audioDir
+            val nestedRes = store.changeAudioDir(File(store.audioDir, "sub"), migrateExisting = true)
+            assertTrue(nestedRes.isFailure)
+
+            // Pre-create a different colliding file in customDir to verify migration never overwrites it
+            customDir.mkdirs()
+            val existingOtherBytes = ByteArray(1024) { 77 }
+            val collidingFile = File(customDir, "song_1.mp3").apply { writeBytes(existingOtherBytes) }
+
+            // Migrate cleanly to customDir
+            val migRes = store.changeAudioDir(customDir, migrateExisting = true).getOrThrow()
+            assertEquals(1, migRes.movedCount)
+            assertEquals(0, migRes.failedCount)
+            assertFalse("Original file should be removed after verified copy & commit", origFile.exists())
+            assertTrue("Pre-existing colliding file must remain untouched", collidingFile.readBytes().contentEquals(existingOtherBytes))
+            val movedTrack = store.state.value.tracks.first { it.id == "t_mig_1" }
+            val movedFile = File(movedTrack.localPath!!)
+            assertTrue(movedFile.isFile)
+            assertEquals("song_1_2.mp3", movedFile.name)
+            assertTrue(movedFile.canonicalPath.startsWith(customDir.canonicalPath))
+            assertTrue(movedFile.readBytes().contentEquals(payload))
+            assertTrue(store.isAppOwnedAudioPath(movedTrack.localPath))
+
+            // Reload store from disk -> customAudioDir must persist in desktop_settings.json
+            val reloaded = DesktopTrackStore(dataDir)
+            assertEquals(customDir.canonicalPath, reloaded.audioDir.canonicalPath)
+            assertTrue(reloaded.isCustomAudioDir)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun libMpvLocatorMacOsPrioritizesBundledAndAvoidsRelativeDlopen() {
+        val fakeRes = File("/Applications/TuneArk.app/Contents/app/resources")
+        val brewPath = "/opt/homebrew/lib/libmpv.2.dylib"
+        val existing = setOf(
+            File(fakeRes, "mpv/libmpv.2.dylib").absolutePath,
+            File(brewPath).absolutePath
+        )
+        val paths = com.savewave.desktop.audio.LibMpvLocator.buildCandidatePaths(
+            osName = "Mac OS X",
+            explicitProp = null,
+            explicitEnv = null,
+            resourceDirPath = fakeRes.absolutePath,
+            appDir = File("/Applications/TuneArk.app/Contents/app"),
+            userDir = "/tmp",
+            fileExists = { it.absolutePath in existing }
+        )
+        assertTrue(paths.isNotEmpty())
+        assertEquals(File(fakeRes, "mpv/libmpv.2.dylib").absolutePath, paths.first())
+        assertTrue(paths.contains(brewPath))
+        assertFalse("Must never pass relative dylib name on hardened macOS", paths.contains("libmpv.dylib"))
+        assertFalse("Must never pass bare 'mpv' on hardened macOS", paths.contains("mpv"))
+
+        // Unavailable engine notifies UI callback when Play is pressed
+        val engine = LibMpvPlaybackEngine(loader = { null to "Встроенный libmpv не найден" })
+        var callbackMsg: String? = null
+        engine.onUnavailableAction = { callbackMsg = it }
+        engine.togglePlayPause()
+        assertTrue(callbackMsg?.contains("libmpv") == true)
+        engine.release()
+    }
+
+    @Test
+    fun desktopHealFallbackPrioritizesHealthySourcesOverFailedSource() {
+        val cands = listOf(
+            com.savewave.app.model.MatchCandidate("SoundCloud", "Queen - Song", "Queen", "https://soundcloud.com/failed", 200L, 0.95, "match"),
+            com.savewave.app.model.MatchCandidate("SoundCloud", "Queen - Song 2", "Queen", "https://soundcloud.com/other", 200L, 0.92, "match"),
+            com.savewave.app.model.MatchCandidate("YouTube", "Queen - Song", "Queen", "https://youtube.com/watch?v=ok", 200L, 0.89, "match"),
+            com.savewave.app.model.MatchCandidate("Яндекс", "Song", "Queen", "https://music.yandex.ru/track/1", 200L, 0.90, "match")
+        )
+        val ordered = com.savewave.desktop.healer.DesktopHealManager.prioritizeFallbackCandidates(
+            candidates = cands,
+            failedUrls = setOf("https://soundcloud.com/failed"),
+            failedSources = setOf("soundcloud")
+        )
+        assertFalse(ordered.any { it.url == "https://soundcloud.com/failed" })
+        assertEquals("YouTube", ordered[0].source)
+        assertEquals("Яндекс", ordered[1].source)
+        assertEquals("SoundCloud", ordered[2].source)
+    }
+
+    @Test
+    fun desktopBrandIconMatchesAndroidNavyAndCyanPalette() {
+        val img = com.savewave.desktop.ui.DesktopWindowChrome.createBrandIconBufferedImage(128)
+        assertEquals(128, img.width)
+        assertEquals(128, img.height)
+        // Corner inside rounded bg should be dark navy (#0F172A)
+        val bgRgb = img.getRGB(24, 24) and 0x00FFFFFF
+        assertEquals(0x0F172A, bgRgb)
+        // Center wave area should contain cyan (#38BDF8) pixels
+        var cyanPixels = 0
+        for (y in 20 until 108) {
+            for (x in 20 until 108) {
+                val rgb = img.getRGB(x, y) and 0x00FFFFFF
+                if (rgb == 0x38BDF8) cyanPixels++
+            }
+        }
+        assertTrue("Expected cyan TuneArk wave pixels in brand icon, got $cyanPixels", cyanPixels > 200)
+        img.flush()
+    }
 }

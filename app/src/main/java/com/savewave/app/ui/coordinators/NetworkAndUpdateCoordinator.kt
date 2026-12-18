@@ -8,6 +8,8 @@ import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
 import com.savewave.app.network.ApkDownloadProgress
 import com.savewave.app.network.AppUpdater
+import com.savewave.app.network.DiagnosticsBundleBuilder
+import com.savewave.app.network.DiagnosticsEnvironment
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.NetworkDiagnostics
 import com.savewave.app.network.NetworkDiagnosticsReport
@@ -133,6 +135,59 @@ internal class NetworkAndUpdateCoordinator(
     }
 
     fun clearDiagnosticsLogs() = DiagnosticsLog.clear()
+
+    fun buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
+        val db = store.state.value
+        val offline = db.tracks.count { it.isPlayableOffline }
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" }
+        val vpnStatus = app.vpnManager.state.value
+        return DiagnosticsEnvironment(
+            appVersion = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            platform = "Android",
+            osInfo = "Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})",
+            arch = abi,
+            audioEngineStatus = "Media3 ExoPlayer (Android)",
+            trackCount = db.tracks.size,
+            offlineTrackCount = offline,
+            extraLines = listOf(
+                "ProxyMode: ${db.proxy.mode.name} | VPN running: ${vpnStatus.activePort > 0} | OfflineOnly: ${db.offlineOnly}",
+                "AutoExportMusic: ${db.autoExportToPhoneMusic}"
+            )
+        )
+    }
+
+    fun buildDiagnosticsSummary(): String {
+        val sink = DiagnosticsLog.fileSink
+        val recent = sink?.readRecentLines(40).orEmpty().ifEmpty { DiagnosticsLog.recentChronological(40) }
+        return DiagnosticsBundleBuilder.buildSummaryText(buildDiagnosticsEnvironment(), recent, sink?.readLastCrash())
+    }
+
+    fun buildGitHubIssueUrl(): String {
+        val sink = DiagnosticsLog.fileSink
+        val recent = sink?.readRecentLines(20).orEmpty().ifEmpty { DiagnosticsLog.recentChronological(20) }
+        return DiagnosticsBundleBuilder.buildGitHubIssueUrl(buildDiagnosticsEnvironment(), recent, sink?.readLastCrash())
+    }
+
+    fun exportDiagnosticsZip(onReady: (File) -> Unit) {
+        scope.launch {
+            onBusy("Собираем пакет диагностики…")
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(app.cacheDir, "diagnostics").apply { mkdirs() }
+                    DiagnosticsBundleBuilder.pruneOldBundles(dir, maxKeep = 4)
+                    val target = File(dir, DiagnosticsBundleBuilder.defaultBundleFileName())
+                    DiagnosticsBundleBuilder.exportZipBundle(
+                        targetZipFile = target,
+                        env = buildDiagnosticsEnvironment(),
+                        sink = DiagnosticsLog.fileSink
+                    )
+                }
+            }
+            onBusy(null)
+            res.onSuccess(onReady)
+                .onFailure { err -> onBanner("Не удалось собрать логи: ${err.message}") }
+        }
+    }
 
     fun dismissUpdateBanner(version: String) {
         _dismissedUpdateVersion.value = version

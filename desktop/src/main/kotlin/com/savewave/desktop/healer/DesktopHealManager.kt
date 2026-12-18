@@ -2,12 +2,14 @@ package com.savewave.desktop.healer
 
 import com.savewave.app.healer.CoreAudioHealer
 import com.savewave.app.healer.CrossSearchResult
+import com.savewave.app.healer.DownloadErrorClassifier
 import com.savewave.app.healer.HealResolution
 import com.savewave.app.importer.YandexMusicImporter
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.MatchCandidate
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.media.DesktopArtworkAndLyrics
@@ -24,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -270,7 +273,18 @@ class DesktopHealManager(
             val qualityMode = store.state.value.qualityMode
             val destDir = store.audioDir.apply { mkdirs() }
             var downloaded: Triple<File, String, String>? = null
-            var lastErr: Throwable? = null
+            var lastErrMsg: String? = null
+            val failedUrls = HashSet<String>()
+            val failedSources = HashSet<String>()
+
+            fun recordSourceFail(source: String, url: String?, err: Throwable?) {
+                if (!url.isNullOrBlank()) failedUrls += url
+                failedSources += source.lowercase()
+                val classified = if (err != null) DownloadErrorClassifier.classify(err, source) else null
+                val msg = classified?.userMessage ?: "$source: ошибка загрузки"
+                lastErrMsg = msg
+                DiagnosticsLog.record("DESKTOP_HEAL", "${track.artist} - ${track.title} | $msg (${err?.javaClass?.simpleName ?: "null"})")
+            }
 
             // 1. Direct Yandex Music stream when OAuth token + ymTrackId available
             if (ymToken.isNotBlank() && !track.ymTrackId.isNullOrBlank()) {
@@ -278,14 +292,21 @@ class DesktopHealManager(
                 val direct = ymImporter.resolveDirectStream(track.ymTrackId!!, ymToken, "", qualityMode)
                 if (direct != null) {
                     currentCoroutineContext().ensureActive()
-                    healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext, onProgress = onDlProgress)
-                        .onSuccess { (file, ext) ->
-                            if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
-                                downloaded = Triple(file, ext, "Яндекс (${direct.bitrateKbps}k)")
-                            } else {
-                                runCatching { file.delete() }
-                            }
-                        }.onFailure { lastErr = it }
+                    var ymRes = healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext, onProgress = onDlProgress)
+                    if (ymRes.isFailure && ymRes.exceptionOrNull()?.let { DownloadErrorClassifier.classify(it, "Яндекс").isTransient } == true) {
+                        delay(700L)
+                        ymRes = healer.downloadGenericDirectAudio(direct.url, destDir, track.id, direct.ext, onProgress = onDlProgress)
+                    }
+                    ymRes.onSuccess { (file, ext) ->
+                        if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
+                            downloaded = Triple(file, ext, "Яндекс (${direct.bitrateKbps}k)")
+                        } else {
+                            runCatching { file.delete() }
+                            recordSourceFail("Яндекс", track.healedUrl, IllegalStateException("Повреждённый аудиофайл"))
+                        }
+                    }.onFailure { recordSourceFail("Яндекс", track.healedUrl, it) }
+                } else {
+                    recordSourceFail("Яндекс", track.healedUrl, IllegalStateException("ЯМ поток недоступен (проверьте подписку/вход)"))
                 }
             }
 
@@ -300,8 +321,9 @@ class DesktopHealManager(
                             downloaded = Triple(file, ext, "ВК")
                         } else {
                             runCatching { file.delete() }
+                            recordSourceFail("ВК", track.directStreamUrl, IllegalStateException("Повреждённый аудиофайл"))
                         }
-                    }.onFailure { lastErr = it }
+                    }.onFailure { recordSourceFail("ВК", track.directStreamUrl, it) }
             }
 
             // 2.5 Direct stream URL from online search result (YouTube / SoundCloud)
@@ -310,40 +332,51 @@ class DesktopHealManager(
                 CoreAudioHealer.isSafePublicHttpsUrl(directCandUrl, vkHostsOnly = false) &&
                 (directCandUrl.contains("youtube.com", true) || directCandUrl.contains("youtu.be", true) || directCandUrl.contains("soundcloud.com", true))
             ) {
+                val directSrc = when {
+                    directCandUrl.contains("soundcloud.com", true) -> "SoundCloud"
+                    directCandUrl.contains("youtube.com", true) || directCandUrl.contains("youtu.be", true) -> "YouTube"
+                    else -> track.healedSource ?: "Онлайн"
+                }
                 currentCoroutineContext().ensureActive()
-                healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
-                    .onSuccess { (file, ext) ->
-                        if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
-                            downloaded = Triple(file, ext, track.healedSource ?: "Онлайн")
-                        } else {
-                            runCatching { file.delete() }
-                        }
-                    }.onFailure { lastErr = it }
+                var directRes = healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
+                if (directRes.isFailure && directRes.exceptionOrNull()?.let { DownloadErrorClassifier.classify(it, directSrc).isTransient } == true) {
+                    delay(700L)
+                    directRes = healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
+                }
+                directRes.onSuccess { (file, ext) ->
+                    if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
+                        downloaded = Triple(file, ext, directSrc)
+                    } else {
+                        runCatching { file.delete() }
+                        recordSourceFail(directSrc, directCandUrl, IllegalStateException("Повреждённый аудиофайл"))
+                    }
+                }.onFailure { recordSourceFail(directSrc, directCandUrl, it) }
             }
 
-            // 3. Cross-platform studio match (Yandex / SoundCloud / YouTube)
+            // 3. Cross-platform studio match (Yandex / SoundCloud / YouTube) with source-aware fallback
             if (downloaded == null) {
                 currentCoroutineContext().ensureActive()
                 _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Поиск")) }
                 val res = healer.findReplacements(
                     track = track,
                     preferSoundCloud = false,
-                    ymHasAuth = ymToken.isNotBlank()
+                    ymHasAuth = ymToken.isNotBlank() && "яндекс" !in failedSources
                 )
                 currentCoroutineContext().ensureActive()
-                val candidates: List<MatchCandidate> = when (res) {
+                val rawCandidates: List<MatchCandidate> = when (res) {
                     is HealResolution.AutoMatched -> res.alternatives.ifEmpty { listOf(res.candidate) }
                     is HealResolution.NeedsConfirmation -> res.candidates
                     is HealResolution.Unresolved -> {
-                        val msg = res.reason
+                        val msg = lastErrMsg ?: res.reason
                         store.markTrackHealError(track.id, msg)
                         return Result.failure(IllegalStateException(msg))
                     }
                 }
+                val orderedCandidates = prioritizeFallbackCandidates(rawCandidates, failedUrls, failedSources)
 
-                for (cand in candidates.take(4)) {
+                for (cand in orderedCandidates.take(5)) {
                     currentCoroutineContext().ensureActive()
-                    _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Подключение")) }
+                    _trackProgress.update { it + (track.id to DesktopTrackDownloadProgress("Подключение (${cand.source})")) }
                     val dlRes = if (cand.source == "Яндекс" && ymToken.isNotBlank() && !cand.ymTrackId.isNullOrBlank()) {
                         val direct = ymImporter.resolveDirectStream(cand.ymTrackId!!, ymToken, "", qualityMode)
                         if (direct != null) {
@@ -364,17 +397,17 @@ class DesktopHealManager(
                             break
                         } else {
                             runCatching { file.delete() }
-                            lastErr = verify.exceptionOrNull()
+                            recordSourceFail(cand.source, cand.url, verify.exceptionOrNull())
                         }
                     } else {
-                        lastErr = dlRes.exceptionOrNull()
+                        recordSourceFail(cand.source, cand.url, dlRes.exceptionOrNull())
                     }
                 }
             }
 
             currentCoroutineContext().ensureActive()
             val result = downloaded ?: run {
-                val msg = lastErr?.message ?: "Не удалось скачать аудио"
+                val msg = lastErrMsg ?: "Не удалось скачать аудио"
                 store.markTrackHealError(track.id, msg)
                 return Result.failure(IllegalStateException(msg))
             }
@@ -410,8 +443,19 @@ class DesktopHealManager(
         @Volatile
         private var newPipeInitialized = false
 
+        internal fun prioritizeFallbackCandidates(
+            candidates: List<MatchCandidate>,
+            failedUrls: Set<String>,
+            failedSources: Set<String>
+        ): List<MatchCandidate> {
+            val filtered = candidates.filter { it.url.isBlank() || it.url !in failedUrls }
+            val freshSources = filtered.filter { it.source.lowercase() !in failedSources }
+            val retrySources = filtered.filter { it.source.lowercase() in failedSources }.distinctBy { it.source.lowercase() }
+            return freshSources + retrySources
+        }
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }

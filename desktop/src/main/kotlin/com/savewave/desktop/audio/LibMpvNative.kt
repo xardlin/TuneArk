@@ -1,5 +1,6 @@
 package com.savewave.desktop.audio
 
+import com.savewave.app.network.DiagnosticsLog
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -28,56 +29,125 @@ data class LoadedMpv(
 )
 
 object LibMpvLocator {
-    fun tryLoad(): Pair<LoadedMpv?, String> {
-        val os = System.getProperty("os.name").lowercase(Locale.US)
+
+    internal fun buildCandidatePaths(
+        osName: String = System.getProperty("os.name").orEmpty(),
+        explicitProp: String? = System.getProperty("tuneark.mpv.path"),
+        explicitEnv: String? = System.getenv("TUNEARK_MPV_PATH"),
+        resourceDirPath: String? = System.getProperty("compose.application.resources.dir"),
+        appDir: File? = runCatching {
+            File(LibMpvLocator::class.java.protectionDomain.codeSource.location.toURI()).parentFile
+        }.getOrNull(),
+        userDir: String = System.getProperty("user.dir").orEmpty(),
+        fileExists: (File) -> Boolean = { it.isFile }
+    ): List<String> {
+        val os = osName.lowercase(Locale.US)
+        val isWin = os.contains("win")
+        val isMac = os.contains("mac")
         val candidates = LinkedHashSet<String>()
 
-        System.getProperty("tuneark.mpv.path")?.trim()?.takeIf { it.isNotBlank() }?.let { candidates += it }
-        System.getenv("TUNEARK_MPV_PATH")?.trim()?.takeIf { it.isNotBlank() }?.let { candidates += it }
+        explicitProp?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            candidates += if (isMac) File(raw).absolutePath else raw
+        }
+        explicitEnv?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            candidates += if (isMac) File(raw).absolutePath else raw
+        }
 
-        val appDir = runCatching {
-            File(LibMpvLocator::class.java.protectionDomain.codeSource.location.toURI()).parentFile
-        }.getOrNull()
-
-        val resourceDir = System.getProperty("compose.application.resources.dir")
-            ?.trim()?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isDirectory }
-        val devResourcesWin = File(System.getProperty("user.dir"), "desktop/appResources/windows")
-            .takeIf { os.contains("win") && it.isDirectory }
-            ?: File(System.getProperty("user.dir"), "appResources/windows").takeIf { os.contains("win") && it.isDirectory }
+        val resourceDir = resourceDirPath?.trim()?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val devSubDir = when {
+            isWin -> "windows"
+            isMac -> "macos"
+            else -> "linux"
+        }
+        // Only probe dev CWD appResources when running unpackaged (resourceDir == null) to prevent CWD library hijacking.
+        val devDirs = if (resourceDir == null && userDir.isNotBlank()) {
+            listOf(
+                File(userDir, "desktop/appResources/$devSubDir"),
+                File(userDir, "appResources/$devSubDir")
+            )
+        } else emptyList()
+        val macBundleDirs = if (isMac && appDir != null) {
+            listOf(
+                File(appDir, "resources"),
+                File(appDir.parentFile, "Resources"),
+                File(appDir.parentFile, "app/resources")
+            )
+        } else emptyList()
 
         val libNames = when {
-            os.contains("win") -> listOf("mpv-2.dll", "libmpv-2.dll", "mpv-1.dll", "mpv-2", "mpv")
-            os.contains("mac") -> listOf("libmpv.2.dylib", "libmpv.dylib", "mpv")
-            else -> listOf("libmpv.so.2", "libmpv.so", "mpv")
+            isWin -> listOf("mpv-2.dll", "libmpv-2.dll", "mpv-1.dll")
+            isMac -> listOf("libmpv.2.dylib", "libmpv.dylib")
+            else -> listOf("libmpv.so.2", "libmpv.so.1", "libmpv.so")
         }
 
-        val probeDirs = listOfNotNull(resourceDir, devResourcesWin, appDir).distinct()
-        for (dir in probeDirs) {
+        val trustedProbeDirs = (listOfNotNull(resourceDir) + macBundleDirs + listOfNotNull(appDir)).distinct()
+        for (dir in trustedProbeDirs) {
             for (name in libNames) {
-                File(dir, name).takeIf { it.isFile }?.let { candidates += it.absolutePath }
-                File(dir, "mpv/$name").takeIf { it.isFile }?.let { candidates += it.absolutePath }
+                File(dir, "mpv/$name").takeIf(fileExists)?.let { candidates += it.absolutePath }
+                File(dir, name).takeIf(fileExists)?.let { candidates += it.absolutePath }
             }
         }
-        if (os.contains("mac")) {
-            listOf("/opt/homebrew/lib/libmpv.dylib", "/usr/local/lib/libmpv.dylib").forEach { p ->
-                if (File(p).isFile) candidates += p
+
+        if (isMac) {
+            listOf(
+                "/opt/homebrew/lib/libmpv.2.dylib",
+                "/opt/homebrew/lib/libmpv.dylib",
+                "/usr/local/lib/libmpv.2.dylib",
+                "/usr/local/lib/libmpv.dylib"
+            ).forEach { p ->
+                if (fileExists(File(p))) candidates += p
             }
-        } else if (!os.contains("win")) {
+            for (dir in devDirs) {
+                for (name in libNames) {
+                    File(dir, "mpv/$name").takeIf(fileExists)?.let { candidates += it.absolutePath }
+                    File(dir, name).takeIf(fileExists)?.let { candidates += it.absolutePath }
+                }
+            }
+            // Note: do NOT append relative bare dylib names on macOS — hardened runtime rejects relative dlopen
+            // and JNA produces a 40-line classpath dump.
+        } else if (!isWin) {
             listOf(
                 "/usr/lib/x86_64-linux-gnu/libmpv.so.2",
                 "/usr/lib/aarch64-linux-gnu/libmpv.so.2",
+                "/usr/lib/x86_64-linux-gnu/libmpv.so.1",
+                "/usr/lib/aarch64-linux-gnu/libmpv.so.1",
+                "/usr/lib64/libmpv.so.2",
+                "/usr/lib64/libmpv.so.1",
                 "/usr/lib/libmpv.so.2",
+                "/usr/lib/libmpv.so.1",
                 "/usr/lib/libmpv.so"
             ).forEach { p ->
-                if (File(p).isFile) candidates += p
+                if (fileExists(File(p))) candidates += p
             }
+            for (dir in devDirs) {
+                for (name in libNames) {
+                    File(dir, "mpv/$name").takeIf(fileExists)?.let { candidates += it.absolutePath }
+                    File(dir, name).takeIf(fileExists)?.let { candidates += it.absolutePath }
+                }
+            }
+            candidates += listOf("libmpv.so.2", "libmpv.so.1", "mpv")
+        } else {
+            for (dir in devDirs) {
+                for (name in libNames) {
+                    File(dir, "mpv/$name").takeIf(fileExists)?.let { candidates += it.absolutePath }
+                    File(dir, name).takeIf(fileExists)?.let { candidates += it.absolutePath }
+                }
+            }
+            candidates += listOf("mpv-2", "mpv")
         }
-        candidates += libNames
 
-        var lastErr = "libmpv не найден"
+        return candidates.toList()
+    }
+
+    fun tryLoad(): Pair<LoadedMpv?, String> {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        val candidates = buildCandidatePaths(osName = os)
+        val errors = mutableListOf<String>()
+
         val kernel32 = if (os.contains("win")) {
             runCatching { Native.load("kernel32", Kernel32DllDir::class.java) }.getOrNull()
         } else null
+
         for (c in candidates) {
             val f = File(c)
             val setDir = if (kernel32 != null && f.isAbsolute && f.parentFile?.isDirectory == true) {
@@ -87,20 +157,30 @@ object LibMpvLocator {
                 runCatching {
                     val lib = Native.load(c, MpvLibrary::class.java)
                     LoadedMpv(lib, c)
-                }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
+                }.onFailure { err ->
+                    val firstLine = err.message?.lineSequence()?.firstOrNull()?.take(160) ?: err.javaClass.simpleName
+                    errors += "$c -> $firstLine"
+                }.getOrNull()
             } finally {
                 if (setDir) runCatching { kernel32?.SetDllDirectoryW(null) }
             }
             if (loaded != null) {
-                return loaded to "libmpv подключён ($c)"
+                val shortSrc = File(c).name.ifBlank { c }
+                DiagnosticsLog.record("MPV", "Loaded libmpv from $c")
+                return loaded to "подключён ($shortSrc)"
             }
         }
-        val hint = when {
-            os.contains("win") -> "Положите mpv-2.dll рядом с приложением или задайте TUNEARK_MPV_PATH"
-            os.contains("mac") -> "Установите: brew install mpv"
-            else -> "Установите пакет libmpv2 / mpv"
+
+        DiagnosticsLog.record(
+            "MPV",
+            "libmpv unavailable (tried ${candidates.size}): ${errors.take(4).joinToString(" ; ").ifBlank { "no library files found" }}"
+        )
+        val shortHint = when {
+            os.contains("win") -> "Переустановите TuneArk или положите mpv-2.dll рядом с приложением."
+            os.contains("mac") -> "Встроенный libmpv не найден. Обновите TuneArk или выполните: brew install mpv"
+            else -> "Установите системный пакет libmpv: sudo apt install libmpv2 (или mpv)"
         }
-        return null to "$hint ($lastErr)"
+        return null to shortHint
     }
 }
 

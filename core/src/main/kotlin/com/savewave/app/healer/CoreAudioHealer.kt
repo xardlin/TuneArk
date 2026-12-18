@@ -3,6 +3,7 @@ package com.savewave.app.healer
 import com.savewave.app.model.AudioQualityMode
 import com.savewave.app.model.MatchCandidate
 import com.savewave.app.model.TrackItem
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.SafeHttpTransfer
 import com.savewave.app.network.UrlSafety
 import kotlinx.serialization.json.Json
@@ -68,9 +69,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
     private val searchJson = Json { ignoreUnknownKeys = true }
     private val searchHttpClient by lazy {
         client.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -413,9 +414,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             }
             destDir.mkdirs()
             for (extractAttempt in 0..1) {
-                val info = withTimeoutOrNull(30_000L) {
+                val info = withTimeoutOrNull(38_000L) {
                     runInterruptible { StreamInfo.getInfo(candidateUrl) }
-                } ?: throw IOException("Таймаут получения потока")
+                } ?: throw IOException("Таймаут извлечения аудиопотока")
                 currentCoroutineContext().ensureActive()
                 val audioStreams = info.audioStreams.orEmpty()
                 require(audioStreams.isNotEmpty()) { "У источника нет доступных аудио-потоков" }
@@ -513,9 +514,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
     ): Pair<File, String> {
         val safeClient = buildSafeTransferClient(
             initialUrl = initialUrl,
-            connectTimeoutSec = if (vkHostsOnly) 12L else 8L,
-            readTimeoutSec = if (vkHostsOnly) 25L else 12L,
-            callTimeoutSec = if (vkHostsOnly) 90L else 35L
+            connectTimeoutSec = 15L,
+            readTimeoutSec = 25L,
+            callTimeoutSec = 0L
         )
         pruneStaleParts(destDir)
         val safeId = safeTrackFileId(trackId)
@@ -631,9 +632,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
     ): Pair<File, String> {
         val safeClient = buildSafeTransferClient(
             initialUrl = initialM3u8Url,
-            connectTimeoutSec = 10L,
-            readTimeoutSec = 15L,
-            callTimeoutSec = 60L
+            connectTimeoutSec = 15L,
+            readTimeoutSec = 25L,
+            callTimeoutSec = 0L
         )
 
         var playlistUrl = initialM3u8Url
@@ -672,10 +673,12 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             val totalSegs = urlsToFetch.size.coerceAtLeast(1)
             var lastEmitMs = 0L
             onProgress?.invoke(0L, -1L, 0f)
+            val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
             FileOutputStream(partFile).use { out ->
                 val buf = ByteArray(16 * 1024)
                 urlsToFetch.forEachIndexed { segIdx, segUrl ->
                     if (!ctx.isActive) throw CancellationException("HLS download cancelled")
+                    if (System.currentTimeMillis() > deadlineMs) throw IOException("Превышено общее время загрузки HLS")
                     require(isSafePublicHttpsUrl(segUrl, vkHostsOnly = false)) { "Небезопасный URL сегмента HLS" }
                     val req = Request.Builder().url(segUrl).header("User-Agent", "TuneArk/1.0").build()
                     safeClient.newCall(req).execute().use { resp ->
@@ -755,10 +758,12 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             var written = 0L
             var lastEmitMs = 0L
             onProgress?.invoke(0L, expectedLen, if (expectedLen > 0L) 0f else null)
+            val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
             FileOutputStream(partFile).use { output ->
                 val buf = ByteArray(16 * 1024)
                 while (true) {
                     if (!ctx.isActive) throw CancellationException("Download cancelled")
+                    if (System.currentTimeMillis() > deadlineMs) throw IOException("Превышено общее время загрузки файла")
                     val read = input.read(buf)
                     if (read < 0) break
                     if (read > 0) {
@@ -893,11 +898,13 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         var finalWritten = if (append) resumeFile.length() else 0L
         var lastEmitMs = 0L
         onProgress?.invoke(finalWritten, expectedTotal, if (expectedTotal > 0L) (finalWritten.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 1f) else null)
+        val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
         FileOutputStream(resumeFile, append).use { output ->
             val buf = ByteArray(16 * 1024)
             var total = finalWritten
             while (true) {
                 if (!ctx.isActive) throw CancellationException("Download cancelled")
+                if (System.currentTimeMillis() > deadlineMs) throw IOException("Превышено общее время загрузки файла")
                 val read = input.read(buf)
                 if (read < 0) break
                 if (read > 0) {
@@ -1039,6 +1046,7 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             }
         }
         private const val MAX_AUDIO_BYTES = 80L * 1024L * 1024L
+        private const val MAX_STREAM_WALL_MS = 10L * 60L * 1000L
         private val BLOCKED_CONTENT_TYPES = listOf("mpegurl", "dash", "text/", "html", "json", "xml")
         private val NUMERIC_ID_RE = Regex("""\d+""")
 

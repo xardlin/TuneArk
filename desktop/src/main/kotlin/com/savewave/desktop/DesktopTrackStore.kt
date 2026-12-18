@@ -11,6 +11,7 @@ import com.savewave.app.model.SyncResult
 import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.sync.LanSyncManifestMeta
 import com.savewave.app.sync.LibraryMergeEngine
 import com.savewave.app.sync.LocalAudioFileMatch
@@ -27,8 +28,13 @@ import org.jaudiotagger.tag.TagTextField
 import org.jaudiotagger.tag.id3.AbstractID3v2Frame
 import org.jaudiotagger.tag.id3.framebody.FrameBodyTXXX
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -46,8 +52,21 @@ class DesktopTrackStore(
 
     val stateFile = File(dataDir, "savewave_state.json")
     val secretsFile = File(dataDir, "savewave_secrets.json")
-    val audioDir = File(dataDir, "audio").apply { mkdirs() }
+    val localSettingsFile = File(dataDir, "desktop_settings.json")
+    val defaultAudioDir = File(dataDir, "audio").apply { mkdirs() }
     private val lock = Any()
+
+    @kotlinx.serialization.Serializable
+    data class DesktopLocalSettings(
+        val customAudioDir: String? = null,
+        val managedAudioDirs: List<String> = emptyList()
+    )
+
+    data class AudioDirChangeResult(
+        val newDir: File,
+        val movedCount: Int,
+        val failedCount: Int
+    )
 
     @kotlinx.serialization.Serializable
     data class DesktopSecrets(
@@ -63,6 +82,14 @@ class DesktopTrackStore(
         val cachedUpdateAssetUrl: String = ""
     )
 
+    private var localSettings: DesktopLocalSettings = loadLocalSettings()
+    private val _audioDirFlow = MutableStateFlow(resolveInitialAudioDir(localSettings))
+    val audioDirState: StateFlow<File> = _audioDirFlow.asStateFlow()
+    val audioDir: File
+        get() = _audioDirFlow.value
+    val isCustomAudioDir: Boolean
+        get() = !localSettings.customAudioDir.isNullOrBlank()
+
     private val _state = MutableStateFlow(loadInitial())
     val state: StateFlow<AppDatabaseState> = _state.asStateFlow()
 
@@ -70,6 +97,250 @@ class DesktopTrackStore(
         // Silence noisy jaudiotagger JUL info logs on desktop
         runCatching { Logger.getLogger("org.jaudiotagger").level = Level.OFF }
         dataDir.mkdirs()
+        if (!isCustomAudioDir) {
+            defaultAudioDir.mkdirs()
+        }
+    }
+
+    private fun loadLocalSettings(): DesktopLocalSettings {
+        if (!localSettingsFile.isFile) return DesktopLocalSettings()
+        return runCatching {
+            json.decodeFromString<DesktopLocalSettings>(localSettingsFile.readText(Charsets.UTF_8))
+        }.getOrDefault(DesktopLocalSettings())
+    }
+
+    private fun persistLocalSettingsLocked(next: DesktopLocalSettings) {
+        dataDir.mkdirs()
+        localSettings = next
+        AtomicFiles.writeTextAtomic(localSettingsFile, json.encodeToString(next))
+        _audioDirFlow.value = resolveInitialAudioDir(next)
+    }
+
+    private fun resolveInitialAudioDir(cfg: DesktopLocalSettings): File {
+        val custom = cfg.customAudioDir?.trim()?.takeIf { it.isNotBlank() }
+        return if (custom != null) File(custom) else defaultAudioDir
+    }
+
+    fun isAudioDirAccessible(): Boolean {
+        val dir = audioDir
+        return dir.isDirectory && dir.canRead() && dir.canWrite()
+    }
+
+    fun validateWritableAudioDir(targetDir: File): Result<File> = runCatching {
+        if (targetDir.exists() && !targetDir.isDirectory) {
+            error("Выбранный путь является файлом, а не папкой")
+        }
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            error("Не удалось создать папку: ${targetDir.absolutePath}")
+        }
+        val canonical = targetDir.canonicalFile
+        val probe = File(canonical, ".tuneark_write_probe_${UUID.randomUUID().toString().take(8)}.tmp")
+        try {
+            probe.writeText("ok", Charsets.UTF_8)
+            require(probe.isFile && probe.length() >= 2L) { "Нет прав на запись в выбранную папку" }
+        } finally {
+            runCatching { if (probe.exists()) probe.delete() }
+        }
+        canonical
+    }
+
+    fun countMigrableTracks(targetDir: File): Int {
+        val targetCanon = runCatching { targetDir.canonicalPath }.getOrNull() ?: return 0
+        val prefix = targetCanon + File.separator
+        return _state.value.tracks.count { t ->
+            val lp = t.localPath ?: return@count false
+            if (!isAppOwnedAudioPath(lp)) return@count false
+            val f = File(lp)
+            if (!f.isFile) return@count false
+            val canon = runCatching { f.canonicalPath }.getOrNull() ?: return@count false
+            !canon.startsWith(prefix)
+        }
+    }
+
+    suspend fun resetAudioDirToDefault(migrateExisting: Boolean): Result<AudioDirChangeResult> =
+        changeAudioDirInternal(defaultAudioDir, migrateExisting = migrateExisting, storeAsCustom = false)
+
+    suspend fun changeAudioDir(targetDir: File, migrateExisting: Boolean): Result<AudioDirChangeResult> =
+        changeAudioDirInternal(targetDir, migrateExisting = migrateExisting, storeAsCustom = true)
+
+    private suspend fun changeAudioDirInternal(
+        targetDir: File,
+        migrateExisting: Boolean,
+        storeAsCustom: Boolean
+    ): Result<AudioDirChangeResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val destCanon = validateWritableAudioDir(targetDir).getOrThrow()
+            val curCanon = runCatching { audioDir.canonicalFile }.getOrElse { audioDir.absoluteFile }
+            val sameDir = runCatching { Files.isSameFile(destCanon.toPath(), curCanon.toPath()) }
+                .getOrElse { destCanon.path.equals(curCanon.path, ignoreCase = isCaseInsensitiveOs()) }
+            if (sameDir && storeAsCustom == isCustomAudioDir) {
+                return@runCatching AudioDirChangeResult(destCanon, movedCount = 0, failedCount = 0)
+            }
+            if (migrateExisting && (isSubdirectoryOf(destCanon, curCanon) || isSubdirectoryOf(curCanon, destCanon))) {
+                error("Нельзя переносить файлы во вложенную или родительскую папку текущей директории")
+            }
+
+            if (!migrateExisting) {
+                synchronized(lock) {
+                    val mergedManaged = (localSettings.managedAudioDirs + listOf(defaultAudioDir.canonicalPath, curCanon.canonicalPath, destCanon.canonicalPath))
+                        .distinct()
+                    persistLocalSettingsLocked(
+                        localSettings.copy(
+                            customAudioDir = if (storeAsCustom) destCanon.canonicalPath else null,
+                            managedAudioDirs = mergedManaged
+                        )
+                    )
+                }
+                DiagnosticsLog.record("STORAGE", "Audio dir changed (new tracks only)")
+                return@runCatching AudioDirChangeResult(destCanon, movedCount = 0, failedCount = 0)
+            }
+
+            // Migrate existing app-owned files safely: copy to .part -> verify size & SHA-256 -> rename -> commit DB -> delete source
+            val snapshotTracks = synchronized(lock) { _state.value.tracks }
+            val candidates = snapshotTracks.filter { t ->
+                val lp = t.localPath ?: return@filter false
+                isAppOwnedAudioPath(lp) && File(lp).isFile
+            }
+
+            val pathMapping = LinkedHashMap<String, String>() // oldCanonical -> newCanonical
+            val sourcesToDelete = ArrayList<File>()
+            var moved = 0
+            var failed = 0
+            val uniqueSources = candidates.mapNotNull { t ->
+                val lp = t.localPath ?: return@mapNotNull null
+                runCatching { File(lp).canonicalFile }.getOrNull()
+            }.distinctBy { it.path }
+
+            for (src in uniqueSources) {
+                val alreadyInDest = isSubdirectoryOf(src, destCanon)
+                if (alreadyInDest) continue
+                val copyRes = copyAndVerifyFileAtomic(src, destCanon)
+                val finalDest = copyRes.getOrNull()
+                if (finalDest != null) {
+                    pathMapping[src.path] = finalDest.canonicalPath
+                    if (!runCatching { Files.isSameFile(src.toPath(), finalDest.toPath()) }.getOrDefault(false)) {
+                        sourcesToDelete += src
+                    }
+                    moved++
+                } else {
+                    failed++
+                    DiagnosticsLog.record("STORAGE", "Failed migrating ${src.name}: ${copyRes.exceptionOrNull()?.message}")
+                }
+            }
+
+            synchronized(lock) {
+                val cur = _state.value
+                val nextTracks = cur.tracks.map { t ->
+                    val lp = t.localPath ?: return@map t
+                    val oldCanon = runCatching { File(lp).canonicalPath }.getOrNull() ?: return@map t
+                    val mapped = pathMapping[oldCanon] ?: return@map t
+                    t.copy(localPath = mapped, updatedAtMs = System.currentTimeMillis())
+                }
+                val mergedManaged = (localSettings.managedAudioDirs + listOf(defaultAudioDir.canonicalPath, curCanon.canonicalPath, destCanon.canonicalPath))
+                    .distinct()
+                persistLocked(cur.copy(tracks = nextTracks))
+                persistLocalSettingsLocked(
+                    localSettings.copy(
+                        customAudioDir = if (storeAsCustom) destCanon.canonicalPath else null,
+                        managedAudioDirs = mergedManaged
+                    )
+                )
+            }
+
+            // Delete originals ONLY AFTER durable state commit
+            for (src in sourcesToDelete) {
+                runCatching { src.delete() }
+            }
+            DiagnosticsLog.record("STORAGE", "Audio dir migrated: moved=$moved failed=$failed")
+            AudioDirChangeResult(destCanon, movedCount = moved, failedCount = failed)
+        }
+    }
+
+    private fun copyAndVerifyFileAtomic(src: File, destDir: File): Result<File> = runCatching {
+        val expectedLen = src.length()
+        val expectedHash = sha256File(src)
+        val initialTarget = File(destDir, src.name)
+        if (initialTarget.isFile && initialTarget.length() == expectedLen && sha256File(initialTarget) == expectedHash) {
+            return@runCatching initialTarget
+        }
+        val part = File(destDir, ".mig_${UUID.randomUUID().toString().take(8)}_${src.name}.part")
+        try {
+            FileInputStream(src).use { inp ->
+                FileOutputStream(part).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val r = inp.read(buf)
+                        if (r < 0) break
+                        if (r > 0) out.write(buf, 0, r)
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            require(part.length() == expectedLen) { "Размер копии не совпал (${part.length()} != $expectedLen)" }
+            require(sha256File(part) == expectedHash) { "Контрольная сумма SHA-256 не совпала" }
+            val stem = src.nameWithoutExtension
+            val ext = src.extension
+            var attempt = 0
+            while (attempt < 50) {
+                val dest = if (attempt == 0) File(destDir, src.name)
+                else File(destDir, if (ext.isNotBlank()) "${stem}_${attempt + 1}.$ext" else "${stem}_${attempt + 1}")
+                if (dest.exists()) {
+                    attempt++
+                    continue
+                }
+                try {
+                    // Kernel-atomic hard link fails with FileAlreadyExistsException on POSIX & NTFS without ever clobbering dest
+                    Files.createLink(dest.toPath(), part.toPath())
+                    runCatching { Files.deleteIfExists(part.toPath()) }
+                    return@runCatching dest
+                } catch (_: java.nio.file.FileAlreadyExistsException) {
+                    attempt++
+                } catch (_: UnsupportedOperationException) {
+                    try {
+                        Files.move(part.toPath(), dest.toPath())
+                        return@runCatching dest
+                    } catch (_: java.nio.file.FileAlreadyExistsException) {
+                        attempt++
+                    }
+                } catch (_: java.io.IOException) {
+                    // Fallback for filesystems without hard links (e.g. exFAT/FAT32): move WITHOUT ATOMIC_MOVE / REPLACE_EXISTING
+                    try {
+                        Files.move(part.toPath(), dest.toPath())
+                        return@runCatching dest
+                    } catch (_: java.nio.file.FileAlreadyExistsException) {
+                        attempt++
+                    }
+                }
+            }
+            error("Не удалось подобрать свободное имя файла для ${src.name}")
+        } finally {
+            if (part.exists()) runCatching { part.delete() }
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { inp ->
+            val buf = ByteArray(32 * 1024)
+            while (true) {
+                val r = inp.read(buf)
+                if (r < 0) break
+                if (r > 0) md.update(buf, 0, r)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isSubdirectoryOf(child: File, parent: File): Boolean {
+        val c = child.canonicalPath
+        val p = parent.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        return if (isCaseInsensitiveOs()) c.startsWith(p, ignoreCase = true) else c.startsWith(p)
+    }
+
+    private fun isCaseInsensitiveOs(): Boolean {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        return os.contains("win") || os.contains("mac")
     }
 
     private fun loadInitial(): AppDatabaseState {
@@ -274,7 +545,18 @@ class DesktopTrackStore(
     fun isAppOwnedAudioPath(path: String?): Boolean {
         if (path.isNullOrBlank()) return false
         return runCatching {
-            File(path).canonicalPath.startsWith(audioDir.canonicalPath + File.separator)
+            val target = File(path).canonicalPath
+            val roots = LinkedHashSet<String>()
+            runCatching { roots += defaultAudioDir.canonicalPath }
+            runCatching { roots += audioDir.canonicalPath }
+            localSettings.managedAudioDirs.forEach { raw ->
+                runCatching { roots += File(raw).canonicalPath }
+            }
+            val ci = isCaseInsensitiveOs()
+            roots.any { root ->
+                val prefix = root.trimEnd(File.separatorChar) + File.separator
+                if (ci) target.startsWith(prefix, ignoreCase = true) else target.startsWith(prefix)
+            }
         }.getOrDefault(false)
     }
 

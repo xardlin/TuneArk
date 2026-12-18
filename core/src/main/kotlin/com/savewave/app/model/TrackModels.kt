@@ -215,6 +215,7 @@ data class AppDatabaseState(
     val playback: PlaybackSnapshot = PlaybackSnapshot(),
     val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
+    val autoExportToPhoneMusic: Boolean = false,
     val amoledTheme: Boolean = false,
     val themeId: AppThemeId? = null,
     val customTheme: CustomThemeConfig = CustomThemeConfig(),

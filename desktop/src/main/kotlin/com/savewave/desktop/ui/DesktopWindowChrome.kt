@@ -15,13 +15,13 @@ import com.sun.jna.win32.StdCallLibrary
 import kotlinx.coroutines.delay
 import java.awt.BasicStroke
 import java.awt.Color as AwtColor
-import java.awt.GradientPaint
 import java.awt.RenderingHints
 import java.awt.Window
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.util.Locale
@@ -82,24 +82,32 @@ internal object DesktopWindowChrome {
         val g = img.createGraphics()
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             val s = size.toFloat()
-            val arc = s * 0.28f
-            val bg = RoundRectangle2D.Float(s * 0.04f, s * 0.04f, s * 0.92f, s * 0.92f, arc, arc)
-            g.paint = GradientPaint(0f, 0f, AwtColor(0x7C, 0x3A, 0xED), s, s, AwtColor(0x06, 0xB6, 0xD4))
+            val pad = s * 0.04f
+            val box = s - 2f * pad
+            val arc = box * 0.24f
+            val bg = RoundRectangle2D.Float(pad, pad, box, box, arc, arc)
+            // Exact Android ic_launcher.xml palette (#0F172A navy + #38BDF8 wave)
+            g.color = AwtColor(0x0F, 0x17, 0x2A)
             g.fill(bg)
-            g.color = AwtColor(255, 255, 255, 55)
-            g.stroke = BasicStroke(s * 0.03f)
+            g.color = AwtColor(0x38, 0xBD, 0xF8, 46)
+            g.stroke = BasicStroke(maxOf(1f, box * 0.02f))
             g.draw(bg)
 
-            g.color = AwtColor(255, 255, 255, 245)
-            g.stroke = BasicStroke(s * 0.075f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-            val stemX = s * 0.48f
-            val headX = s * 0.36f
-            val headY = s * 0.64f
-            g.fillOval((headX - s * 0.11f).toInt(), (headY - s * 0.08f).toInt(), (s * 0.23f).toInt(), (s * 0.18f).toInt())
-            g.drawLine(stemX.toInt(), headY.toInt(), stemX.toInt(), (s * 0.26f).toInt())
-            g.drawLine(stemX.toInt(), (s * 0.26f).toInt(), (s * 0.67f).toInt(), (s * 0.33f).toInt())
+            val sc = box / 108f
+            val wave = Path2D.Float().apply {
+                moveTo(pad + 24f * sc, pad + 62f * sc)
+                curveTo(pad + 32f * sc, pad + 46f * sc, pad + 38f * sc, pad + 38f * sc, pad + 42f * sc, pad + 38f * sc)
+                curveTo(pad + 47f * sc, pad + 38f * sc, pad + 50f * sc, pad + 66f * sc, pad + 55f * sc, pad + 66f * sc)
+                curveTo(pad + 60f * sc, pad + 66f * sc, pad + 64f * sc, pad + 30f * sc, pad + 69f * sc, pad + 30f * sc)
+                curveTo(pad + 74f * sc, pad + 30f * sc, pad + 78f * sc, pad + 50f * sc, pad + 84f * sc, pad + 62f * sc)
+            }
+            g.color = AwtColor(0x38, 0xBD, 0xF8)
+            g.fill(wave)
+            g.stroke = BasicStroke(6f * sc, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g.draw(wave)
         } finally {
             g.dispose()
         }

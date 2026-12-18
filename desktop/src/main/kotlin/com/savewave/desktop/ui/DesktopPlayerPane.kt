@@ -353,9 +353,9 @@ fun DesktopInspectorPane(
 
             if (!mpvAvailable) {
                 Text(
-                    "Режим без libmpv: установите libmpv или используйте Windows-установщик.",
+                    "Аудиодвижок libmpv не подключён — подробности в Настройках.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 

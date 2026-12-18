@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,25 +32,51 @@ data class NetworkDiagnosticsReport(
 )
 
 object DiagnosticsLog {
-    private const val MAX_ENTRIES = 80
+    private const val MAX_ENTRIES = 120
     private val lock = Any()
     private val entries = ArrayDeque<String>(MAX_ENTRIES)
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
-    private val SECRET_QUERY_RE = Regex(
-        """(?i)(access_token|oauth_token|token|cookie|password|secret|auth|key)=[^&\s]+"""
-    )
+    private val shortFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val fullFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+
+    @Volatile
+    var fileSink: RollingFileLogSink? = null
+        private set
+
+    fun attachFileSink(logDir: File, maxFileBytes: Long = 2L * 1024L * 1024L): RollingFileLogSink {
+        val sink = RollingFileLogSink(logDir, maxFileBytes)
+        fileSink = sink
+        return sink
+    }
 
     fun record(tag: String, message: String) {
-        val scrubbed = SECRET_QUERY_RE.replace(message.trim(), "$1=***")
-            .take(220)
+        val scrubbed = LogSanitizer.sanitize(message.trim()).take(320)
+        val now = Date()
+        val shortLine: String
+        val fullLine: String
         synchronized(lock) {
-            val line = "${fmt.format(Date())} [$tag] $scrubbed"
+            shortLine = "${shortFmt.format(now)} [$tag] $scrubbed"
+            fullLine = "${fullFmt.format(now)} [$tag] $scrubbed"
             if (entries.size >= MAX_ENTRIES) entries.removeFirst()
-            entries.addLast(line)
+            entries.addLast(shortLine)
             _logs.value = entries.toList().asReversed()
         }
+        val flush = tag.equals("ERROR", true) || tag.equals("CRASH", true) || tag.equals("MPV", true)
+        fileSink?.appendLine(fullLine, immediateFlush = flush)
+    }
+
+    fun recordError(tag: String, message: String, throwable: Throwable? = null) {
+        val errDetail = throwable?.let { " | ${it.javaClass.simpleName}: ${it.message.orEmpty()}" }.orEmpty()
+        record(tag, "$message$errDetail")
+        if (throwable != null) {
+            val trace = LogSanitizer.sanitizeThrowable(throwable, maxLines = 18)
+            fileSink?.appendLine(trace, immediateFlush = true)
+        }
+    }
+
+    fun recentChronological(maxLines: Int = 50): List<String> = synchronized(lock) {
+        entries.toList().takeLast(maxLines)
     }
 
     fun clear() {
@@ -57,6 +84,7 @@ object DiagnosticsLog {
             entries.clear()
             _logs.value = emptyList()
         }
+        fileSink?.clearFiles()
     }
 }
 

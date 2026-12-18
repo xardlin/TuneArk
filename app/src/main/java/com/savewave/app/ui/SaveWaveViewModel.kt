@@ -1771,6 +1771,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun updateExportTemplate(template: ExportFolderTemplate) = store.updateSettings(exportTemplate = template)
 
+    fun updateAutoExportToPhoneMusic(enabled: Boolean) {
+        store.updateSettings(autoExportToPhoneMusic = enabled)
+        _bannerMessage.value = if (enabled) {
+            "Новые скачанные треки будут автоматически сохраняться в Music/TuneArk"
+        } else {
+            "Автосохранение в Music/TuneArk отключено (треки остаются внутри TuneArk)"
+        }
+    }
+
     fun updateAmoledTheme(amoled: Boolean) = store.updateSettings(amoledTheme = amoled)
 
     fun updateTheme(themeId: AppThemeId) = store.updateSettings(themeId = themeId)
@@ -2290,6 +2299,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun runNetworkDiagnostics() = networkUpdate.runNetworkDiagnostics()
 
     fun clearDiagnosticsLogs() = networkUpdate.clearDiagnosticsLogs()
+
+    fun buildDiagnosticsSummary(): String = networkUpdate.buildDiagnosticsSummary()
+
+    fun buildGitHubIssueUrl(): String = networkUpdate.buildGitHubIssueUrl()
+
+    fun exportDiagnosticsZip(onReady: (File) -> Unit) = networkUpdate.exportDiagnosticsZip(onReady)
 
     fun dismissUpdateBanner(version: String) = networkUpdate.dismissUpdateBanner(version)
 

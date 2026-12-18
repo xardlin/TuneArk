@@ -451,12 +451,27 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Экспорт на телефон", style = MaterialTheme.typography.titleMedium)
+                Text("Папка с музыкой и экспорт", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Копирует треки в Music/TuneArk/ для внешних плееров (AIMP, Poweramp, Samsung Music) и автомагнитол.",
+                    "Офлайн-библиотека хранится во внутреннем хранилище TuneArk (для стабильного воспроизведения и тегов). Публичная папка для других плееров: Music/TuneArk/.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Автосохранять скачанные треки в Music/TuneArk",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = db.autoExportToPhoneMusic,
+                        onCheckedChange = { viewModel.updateAutoExportToPhoneMusic(it) }
+                    )
+                }
                 ExportFolderTemplate.entries.forEach { tpl ->
                     FilterChip(
                         selected = db.exportTemplate == tpl,
@@ -464,11 +479,18 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         label = { Text(tpl.label) }
                     )
                 }
-                OutlinedButton(
-                    onClick = { viewModel.exportToPhone(selectedId) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Сохранить в Music/TuneArk") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.exportToPhone(selectedId) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Экспорт в Music/TuneArk") }
+                    OutlinedButton(
+                        onClick = { openPhoneMusicFolder(ctx, viewModel) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Открыть папку") }
+                }
                 OutlinedButton(
                     onClick = { viewModel.exportM3u8(selectedId) },
                     shape = RoundedCornerShape(14.dp),
@@ -751,6 +773,59 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         ) { Text("Очистить лог") }
                     }
                 }
+                Text(
+                    "Отчёт об ошибке (токены, куки, пароли и VPN-ссылки вырезаются автоматически):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            viewModel.exportDiagnosticsZip { zipFile ->
+                                runCatching {
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        ctx,
+                                        "${ctx.packageName}.fileprovider",
+                                        zipFile
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/zip"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "TuneArk diagnostics v${BuildConfig.VERSION_NAME}")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    ctx.startActivity(Intent.createChooser(shareIntent, "Отправить логи TuneArk"))
+                                }.onFailure { err ->
+                                    viewModel.showBanner("Не удалось поделиться архивом: ${err.message}")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Отправить логи (.zip)") }
+                    OutlinedButton(
+                        onClick = {
+                            val summary = viewModel.buildDiagnosticsSummary()
+                            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("TuneArk Diagnostics", summary))
+                            viewModel.showBanner("Краткий отчёт скопирован в буфер обмена")
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Скопировать отчёт") }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val url = viewModel.buildGitHubIssueUrl()
+                        runCatching {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }.onFailure {
+                            viewModel.showBanner("Не удалось открыть браузер для GitHub Issue")
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Создать отчёт на GitHub") }
                 diagReport?.let { rep ->
                     Text(
                         "Внешний IP: ${rep.exitIp ?: "не определён"} • VPN порт: ${vpn.activePort}",
@@ -1257,4 +1332,36 @@ internal fun installOrRequestAppUpdate(ctx: android.content.Context, viewModel: 
     viewModel.downloadAndInstallUpdate { apkFile ->
         appCtx.startActivity(AppUpdater.buildInstallIntent(appCtx, apkFile))
     }
+}
+
+private fun openPhoneMusicFolder(ctx: android.content.Context, viewModel: SaveWaveViewModel) {
+    val candidates = listOf(
+        Intent(Intent.ACTION_VIEW).apply {
+            val uri = android.provider.DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:Music/TuneArk"
+            )
+            setDataAndType(uri, "vnd.android.document/directory")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        },
+        Intent(Intent.ACTION_VIEW).apply {
+            val uri = android.provider.DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:Music"
+            )
+            setDataAndType(uri, "vnd.android.document/directory")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        },
+        Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    )
+    for (intent in candidates) {
+        val launched = runCatching {
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (launched) return
+    }
+    viewModel.showBanner("Папка с экспортированной музыкой: Внутренняя память → Music/TuneArk")
 }

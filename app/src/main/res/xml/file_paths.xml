@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
     <files-path name="backups" path="backups/" />
     <external-path name="movies_tuneark" path="Movies/TuneArk/" />
 </paths>

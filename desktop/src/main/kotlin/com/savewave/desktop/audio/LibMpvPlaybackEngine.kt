@@ -1,6 +1,7 @@
 package com.savewave.desktop.audio
 
 import com.savewave.app.model.TrackItem
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.player.PlaybackEngine
 import com.savewave.app.player.PlaybackEngineState
 import com.sun.jna.Pointer
@@ -64,6 +65,7 @@ class LibMpvPlaybackEngine(
 
     val available: Boolean
     val statusMessage: String
+    @Volatile var onUnavailableAction: ((String) -> Unit)? = null
 
     init {
         val (loaded, msg) = loader()
@@ -111,6 +113,10 @@ class LibMpvPlaybackEngine(
 
     override fun playQueue(tracks: List<TrackItem>, startIndex: Int, startPositionMs: Long) {
         if (released || tracks.isEmpty()) return
+        if (!available) {
+            onUnavailableAction?.invoke("Воспроизведение недоступно: $statusMessage")
+            return
+        }
         actor.execute {
             queue = tracks
             val idx = startIndex.coerceIn(0, tracks.lastIndex)
@@ -120,6 +126,10 @@ class LibMpvPlaybackEngine(
 
     override fun togglePlayPause() {
         if (released) return
+        if (!available) {
+            onUnavailableAction?.invoke("Воспроизведение недоступно: $statusMessage")
+            return
+        }
         actor.execute {
             val l = lib ?: return@execute
             val h = handle ?: return@execute
@@ -279,6 +289,9 @@ class LibMpvPlaybackEngine(
                 positionMs = startPositionMs,
                 durationMs = tr.durationSec * 1000L
             )
+        } else {
+            DiagnosticsLog.record("MPV", "loadfile failed rc=$rc ext=${tr.localExt.orEmpty()}")
+            onUnavailableAction?.invoke("Не удалось воспроизвести файл (код mpv $rc)")
         }
     }
 

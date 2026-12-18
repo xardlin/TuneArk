@@ -5,6 +5,7 @@ import com.savewave.app.data.TrackStore
 import com.savewave.app.media.ArtworkAndLyricsRepository
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
+import com.savewave.app.network.CrashHandlerInstaller
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.OkHttpDownloader
 import com.savewave.app.network.ScrobbleManager
@@ -52,6 +53,11 @@ class SaveWaveApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val logSink = DiagnosticsLog.attachFileSink(java.io.File(filesDir, "logs"))
+        CrashHandlerInstaller.install(logSink) {
+            "App: TuneArk Android v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) | ABI: ${android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}"
+        }
+        DiagnosticsLog.record("APP", "Startup TuneArk Android v${BuildConfig.VERSION_NAME} (SDK ${android.os.Build.VERSION.SDK_INT})")
         ProxyConfig.defaultSubscriptionUrl = BuildConfig.VPN_SUBSCRIPTION_URL
         ProxyConfig.fallbackSubscriptionUrl = BuildConfig.VPN_FALLBACK_URL
         trackStore = TrackStore(this)

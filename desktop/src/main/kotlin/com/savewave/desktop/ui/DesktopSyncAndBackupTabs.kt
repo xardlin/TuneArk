@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -18,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -271,6 +273,11 @@ fun DesktopBackupAndSettingsTab(
     mpvAvailable: Boolean,
     mpvStatus: String,
     dataDir: File,
+    audioDir: File,
+    isCustomAudioDir: Boolean,
+    audioDirAccessible: Boolean,
+    migratingAudioDir: Boolean,
+    diagnosticsLogs: List<String>,
     currentAppVersion: String,
     updateInfo: DesktopReleaseCheckResult?,
     updateDownloadState: DesktopUpdateDownloadState,
@@ -278,6 +285,14 @@ fun DesktopBackupAndSettingsTab(
     onCheckUpdates: () -> Unit,
     onInstallUpdateInApp: () -> Unit,
     onOpenUpdateUrl: (String) -> Unit,
+    onOpenAudioDir: () -> Unit,
+    onCountMigrableTracks: (File) -> Int,
+    onChangeAudioDir: (File, Boolean) -> Unit,
+    onResetAudioDir: (Boolean) -> Unit,
+    onExportDiagnosticsZip: () -> Unit,
+    onCopyDiagnosticsSummary: () -> Unit,
+    onOpenGitHubBugReport: () -> Unit,
+    onClearDiagnosticsLogs: () -> Unit,
     onToggleReplayGain: (Boolean) -> Unit,
     onChangeCrossfadeSec: (Int) -> Unit = {},
     onUpdateTheme: (AppThemeId?, Float?, Float?, Boolean?) -> Unit,
@@ -285,16 +300,69 @@ fun DesktopBackupAndSettingsTab(
     onImportBackup: (File, String?) -> Unit
 ) {
     var passphrase by remember { mutableStateOf("") }
+    var pendingNewAudioDir by remember { mutableStateOf<File?>(null) }
+    var pendingResetToDefault by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Папка сохранения музыки", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    audioDir.absolutePath,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (audioDirAccessible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+                if (!audioDirAccessible) {
+                    Text(
+                        "Папка временно недоступна (диск отключён или нет прав на запись). Скачанные треки не удалены.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (migratingAudioDir) {
+                    Text("Переносим скачанные треки…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !migratingAudioDir,
+                        onClick = onOpenAudioDir,
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Открыть папку с музыкой") }
+                    OutlinedButton(
+                        enabled = !migratingAudioDir,
+                        onClick = {
+                            val chooser = JFileChooser(audioDir.takeIf { it.isDirectory } ?: dataDir).apply {
+                                dialogTitle = "Выберите папку для сохранения скачиваемой музыки"
+                                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                                isAcceptAllFileFilterUsed = false
+                            }
+                            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                chooser.selectedFile?.let { picked -> pendingNewAudioDir = picked }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Изменить папку сохранения…") }
+                    if (isCustomAudioDir) {
+                        TextButton(
+                            enabled = !migratingAudioDir,
+                            onClick = { pendingResetToDefault = true }
+                        ) { Text("Сбросить") }
+                    }
+                }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Аудиодвижок и система", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "libmpv: ${if (mpvAvailable) "активен" else "не найден"} — $mpvStatus",
-                    color = if (mpvAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (mpvAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
@@ -456,5 +524,119 @@ fun DesktopBackupAndSettingsTab(
                 }
             }
         }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Диагностика и отчёт об ошибке", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Сохраняет системный журнал, статус аудиодвижка и сетевые ошибки. Токены, куки, пароли и личные пути вырезаются автоматически.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onExportDiagnosticsZip, shape = RoundedCornerShape(14.dp)) {
+                        Text("Сохранить логи (.zip)")
+                    }
+                    OutlinedButton(onClick = onCopyDiagnosticsSummary, shape = RoundedCornerShape(14.dp)) {
+                        Text("Скопировать краткий отчёт")
+                    }
+                    OutlinedButton(onClick = onOpenGitHubBugReport, shape = RoundedCornerShape(14.dp)) {
+                        Text("Создать отчёт на GitHub")
+                    }
+                }
+                if (diagnosticsLogs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Последние события:", style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = onClearDiagnosticsLogs) { Text("Очистить лог") }
+                    }
+                    diagnosticsLogs.take(6).forEach { line ->
+                        Text(
+                            line,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    pendingNewAudioDir?.let { targetDir ->
+        val migCount = remember(targetDir) { onCountMigrableTracks(targetDir) }
+        AlertDialog(
+            onDismissRequest = { pendingNewAudioDir = null },
+            title = { Text("Изменить папку сохранения музыки") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Новая папка: ${targetDir.absolutePath}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        if (migCount > 0) "Сейчас скачано треков в текущей папке: $migCount. Перенести их в новую папку или использовать её только для новых загрузок?"
+                        else "Новые скачиваемые треки будут сохраняться в эту папку.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (migCount > 0) {
+                        Button(onClick = {
+                            val d = targetDir
+                            pendingNewAudioDir = null
+                            onChangeAudioDir(d, true)
+                        }) { Text("Перенести ($migCount)") }
+                    }
+                    OutlinedButton(onClick = {
+                        val d = targetDir
+                        pendingNewAudioDir = null
+                        onChangeAudioDir(d, false)
+                    }) { Text(if (migCount > 0) "Только новые" else "Сохранить") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingNewAudioDir = null }) { Text("Отмена") }
+            }
+        )
+    }
+
+    if (pendingResetToDefault) {
+        val defaultDir = File(dataDir, "audio")
+        val migCount = remember { onCountMigrableTracks(defaultDir) }
+        AlertDialog(
+            onDismissRequest = { pendingResetToDefault = false },
+            title = { Text("Вернуть стандартную папку?") },
+            text = {
+                Text(
+                    "Стандартная папка: ${defaultDir.absolutePath}" +
+                        if (migCount > 0) "\nПеренести $migCount скачанных треков обратно или оставить на месте?" else "",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (migCount > 0) {
+                        Button(onClick = {
+                            pendingResetToDefault = false
+                            onResetAudioDir(true)
+                        }) { Text("Перенести ($migCount)") }
+                    }
+                    OutlinedButton(onClick = {
+                        pendingResetToDefault = false
+                        onResetAudioDir(false)
+                    }) { Text("Только новые") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingResetToDefault = false }) { Text("Отмена") }
+            }
+        )
     }
 }

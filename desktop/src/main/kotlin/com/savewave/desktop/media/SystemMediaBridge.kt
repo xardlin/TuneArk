@@ -96,6 +96,57 @@ object SystemMediaBridge {
         } else null
     }.getOrNull()
 
+    fun copyToClipboard(text: String): Boolean = runCatching {
+        val cb = java.awt.Toolkit.getDefaultToolkit().systemClipboard
+        cb.setContents(java.awt.datatransfer.StringSelection(text), null)
+        true
+    }.getOrDefault(false)
+
+    fun openDirectory(dir: java.io.File): Boolean {
+        val target = dir.apply { mkdirs() }
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        return runCatching {
+            when {
+                os.contains("win") -> {
+                    ProcessBuilder(listOf("explorer.exe", target.absolutePath)).start()
+                    true
+                }
+                os.contains("mac") -> {
+                    ProcessBuilder(listOf("open", target.absolutePath)).start()
+                    true
+                }
+                Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN) -> {
+                    Desktop.getDesktop().open(target)
+                    true
+                }
+                else -> {
+                    ProcessBuilder(listOf("xdg-open", target.absolutePath)).start()
+                    true
+                }
+            }
+        }.getOrDefault(false)
+    }
+
+    fun revealFileInFileManager(file: java.io.File): Boolean {
+        if (!file.exists()) return false
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        return runCatching {
+            when {
+                os.contains("win") -> {
+                    ProcessBuilder(listOf("explorer.exe", "/select,${file.absolutePath}")).start()
+                    true
+                }
+                os.contains("mac") -> {
+                    ProcessBuilder(listOf("open", "-R", file.absolutePath)).start()
+                    true
+                }
+                else -> {
+                    openDirectory(file.parentFile ?: file)
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     private fun browseUriInternal(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val os = System.getProperty("os.name").lowercase(Locale.US)

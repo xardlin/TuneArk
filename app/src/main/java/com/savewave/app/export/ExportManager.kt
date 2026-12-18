@@ -53,6 +53,10 @@ class ExportManager(
                 val mime = mimeForExt(ext)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (mediaStoreEntryExists(fileName, relSubPath)) {
+                        exported++
+                        continue
+                    }
                     val values = ContentValues().apply {
                         put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
                         put(MediaStore.Audio.Media.TITLE, track.title)
@@ -109,6 +113,22 @@ class ExportManager(
             }
             exported
         }
+    }
+
+    private fun mediaStoreEntryExists(displayName: String, relativePath: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val normalizedRel = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
+        val sel = "${MediaStore.Audio.Media.DISPLAY_NAME}=? AND (${MediaStore.Audio.Media.RELATIVE_PATH}=? OR ${MediaStore.Audio.Media.RELATIVE_PATH}=?)"
+        val args = arrayOf(displayName, normalizedRel, normalizedRel.removeSuffix("/"))
+        return runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID),
+                sel,
+                args,
+                null
+            )?.use { c -> c.moveToFirst() } ?: false
+        }.getOrDefault(false)
     }
 
     suspend fun exportM3u8Playlist(

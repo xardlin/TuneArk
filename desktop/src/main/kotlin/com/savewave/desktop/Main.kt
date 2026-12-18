@@ -14,6 +14,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.savewave.app.cast.LanMediaStreamServer
+import com.savewave.app.network.CrashHandlerInstaller
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.remote.LanWebRemoteServer
 import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.remote.RemoteTrackDto
@@ -56,7 +58,17 @@ fun main() {
     if (System.getProperty("apple.awt.application.appearance").isNullOrBlank()) {
         System.setProperty("apple.awt.application.appearance", "system")
     }
-    val instanceGuard = acquireInstanceLock(DesktopTrackStore.defaultDataDir()) ?: return
+    val dataDir = DesktopTrackStore.defaultDataDir()
+    val logSink = DiagnosticsLog.attachFileSink(File(dataDir, "logs"))
+    val appVer = System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } ?: "1.7.0"
+    CrashHandlerInstaller.install(logSink) {
+        "App: TuneArk Desktop v$appVer | OS: ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}) | JVM: ${System.getProperty("java.version")}"
+    }
+    DiagnosticsLog.record(
+        "APP",
+        "Startup TuneArk Desktop v$appVer on ${System.getProperty("os.name")} (${System.getProperty("os.arch")})"
+    )
+    val instanceGuard = acquireInstanceLock(dataDir) ?: return
     val lockReleased = AtomicBoolean(false)
     val releaseLock: () -> Unit = {
         if (lockReleased.compareAndSet(false, true)) {

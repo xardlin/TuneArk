@@ -4,7 +4,7 @@
 ; and Launch TuneArk checkbox on Finish page.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.1"
+  #define MyAppVersion "1.7.0"
 #endif
 
 #ifndef SourceDir
@@ -39,6 +39,7 @@ CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 RestartIfNeededByRun=no
+SetupIconFile=..\src\main\resources\icons\tuneark.ico
 UninstallDisplayIcon={app}\TuneArk.exe
 
 [Languages]

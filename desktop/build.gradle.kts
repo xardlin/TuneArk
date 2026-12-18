@@ -43,7 +43,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("appResources"))
             packageName = "TuneArk"
-            packageVersion = "1.6.1"
+            packageVersion = "1.7.0"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 
@@ -64,12 +64,15 @@ compose.desktop {
                 menuGroup = "TuneArk"
                 shortcut = true
                 upgradeUuid = "8d3e4f1a-6a12-49d0-94c3-5f20b7c21090"
+                iconFile.set(project.file("src/main/resources/icons/tuneark.ico"))
             }
             macOS {
                 bundleID = "com.savewave.desktop"
+                iconFile.set(project.file("src/main/resources/icons/tuneark.icns"))
             }
             linux {
                 packageName = "tuneark"
+                iconFile.set(project.file("src/main/resources/icons/tuneark.png"))
             }
         }
     }

@@ -311,6 +311,17 @@ class HealWorker(
         }
         if (!kept) {
             runCatching { file.delete() }
+        } else if (store.state.value.autoExportToPhoneMusic) {
+            val committedTrack = store.state.value.tracks.firstOrNull { it.id == track.id }
+            if (committedTrack != null) {
+                runCatching {
+                    val folder = albumFallback?.takeIf { it.isNotBlank() } ?: "TuneArk"
+                    com.savewave.app.export.ExportManager(applicationContext, app.httpClient)
+                        .exportToPhoneMusic(listOf(committedTrack), folder, store.state.value.exportTemplate)
+                }.onFailure { err ->
+                    DiagnosticsLog.record("AUTO_EXPORT", "${track.artist} - ${track.title}: ${err.message ?: err.javaClass.simpleName}")
+                }
+            }
         }
         return kept
     }

@@ -71,6 +71,9 @@ import com.savewave.app.model.CloudAccountConfig
 import com.savewave.app.network.DesktopReleaseAsset
 import com.savewave.app.network.DesktopReleaseCheckResult
 import com.savewave.app.network.DesktopUpdateChecker
+import com.savewave.app.network.DiagnosticsBundleBuilder
+import com.savewave.app.network.DiagnosticsEnvironment
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.remote.LanWebRemoteServer
 import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.sync.CloudSyncClient
@@ -135,6 +138,7 @@ fun TuneArkDesktopApp(
     var inspectorTab by remember { mutableIntStateOf(0) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var pendingImportAuthHint by remember { mutableStateOf<String?>(null) }
     var playlistToRename by remember { mutableStateOf<com.savewave.app.model.PlaylistEntry?>(null) }
     var isDraggingFiles by remember { mutableStateOf(false) }
     var searchFieldFocused by remember { mutableStateOf(false) }
@@ -170,9 +174,21 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.6.1"
+    val currentAppVersion = "1.7.0"
+    val audioDir by store.audioDirState.collectAsState()
+    val diagnosticsLogs by DiagnosticsLog.logs.collectAsState()
+    var migratingAudioDir by remember { mutableStateOf(false) }
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
+
+    DisposableEffect(engine) {
+        engine.onUnavailableAction = { msg ->
+            scope.launch { snackbar.showSnackbar(msg) }
+        }
+        onDispose {
+            engine.onUnavailableAction = null
+        }
+    }
 
     LaunchedEffect(searchFocusRequestSignal) {
         if (searchFocusRequestSignal > 0) {
@@ -422,6 +438,16 @@ fun TuneArkDesktopApp(
         }
     }
 
+    val runLoginYandexInUserBrowser: () -> Unit = {
+        val opened = SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
+        pendingImportAuthHint = if (opened) {
+            "Открыто в вашем обычном браузере (с вашими куками): 1) Нажмите «Разрешить» • 2) Скопируйте адресную строку (#access_token=…) • 3) Нажмите «Вставить токен ЯМ и войти» ниже."
+        } else {
+            "Не удалось открыть системный браузер — используйте «Окно ЯМ (авто)» ниже."
+        }
+        showImportDialog = true
+    }
+
     val runAutoLoginYandex: () -> Unit = {
         if (!authBusy) {
             if (DesktopCdpAuthBridge.findChromiumBinary() == null) {
@@ -654,7 +680,7 @@ fun TuneArkDesktopApp(
                                 searchFocusSignal = internalSearchFocusSignal,
                                 onSearchFocusChanged = { searchFieldFocused = it },
                                 onSearchOnline = runOnlineSearch,
-                                onAutoLoginYandex = runAutoLoginYandex,
+                                onAutoLoginYandex = runLoginYandexInUserBrowser,
                                 onAutoLoginVk = runAutoLoginVk,
                                 onClearPlaylistFilter = { selectedPlaylistId = null },
                                 onPickFolder = { if (!isImporting) runPickFolder() },
@@ -719,7 +745,7 @@ fun TuneArkDesktopApp(
                                 onSearchFocusChanged = { searchFieldFocused = it },
                                 onRunSearch = runOnlineSearch,
                                 onDownloadOrPlayResult = runDownloadOrPlaySearchResult,
-                                onAutoLoginYandex = runAutoLoginYandex,
+                                onAutoLoginYandex = runLoginYandexInUserBrowser,
                                 onAutoLoginVk = runAutoLoginVk,
                                 onOpenImportDialog = { if (!isImporting) showImportDialog = true }
                             )
@@ -908,6 +934,11 @@ fun TuneArkDesktopApp(
                                 mpvAvailable = engine.available,
                                 mpvStatus = engine.statusMessage,
                                 dataDir = store.dataDir,
+                                audioDir = audioDir,
+                                isCustomAudioDir = store.isCustomAudioDir,
+                                audioDirAccessible = store.isAudioDirAccessible(),
+                                migratingAudioDir = migratingAudioDir,
+                                diagnosticsLogs = diagnosticsLogs,
                                 currentAppVersion = currentAppVersion,
                                 updateInfo = updateInfo,
                                 updateDownloadState = updateDownloadState,
@@ -944,6 +975,131 @@ fun TuneArkDesktopApp(
                                 },
                                 onInstallUpdateInApp = runInstallUpdateInApp,
                                 onOpenUpdateUrl = { url -> SystemMediaBridge.openExternalUrl(url) },
+                                onOpenAudioDir = {
+                                    val opened = SystemMediaBridge.openDirectory(audioDir)
+                                    if (!opened) {
+                                        scope.launch { snackbar.showSnackbar("Не удалось открыть папку: ${audioDir.absolutePath}") }
+                                    }
+                                },
+                                onCountMigrableTracks = { target -> store.countMigrableTracks(target) },
+                                onChangeAudioDir = { target, migrate ->
+                                    if (migratingAudioDir) return@DesktopBackupAndSettingsTab
+                                    migratingAudioDir = true
+                                    scope.launch {
+                                        try {
+                                            if (migrate) {
+                                                engine.pause()
+                                                healManager.cancelAll()
+                                            }
+                                            store.changeAudioDir(target, migrateExisting = migrate)
+                                                .onSuccess { res ->
+                                                    val msg = if (migrate) {
+                                                        "Папка изменена: перенесено ${res.movedCount} треков" +
+                                                            if (res.failedCount > 0) " (ошибок: ${res.failedCount})" else ""
+                                                    } else {
+                                                        "Новая папка сохранена (для новых загрузок)"
+                                                    }
+                                                    snackbar.showSnackbar(msg)
+                                                }
+                                                .onFailure { err ->
+                                                    snackbar.showSnackbar("Ошибка смены папки: ${err.message}")
+                                                }
+                                        } finally {
+                                            migratingAudioDir = false
+                                        }
+                                    }
+                                },
+                                onResetAudioDir = { migrate ->
+                                    if (migratingAudioDir) return@DesktopBackupAndSettingsTab
+                                    migratingAudioDir = true
+                                    scope.launch {
+                                        try {
+                                            if (migrate) {
+                                                engine.pause()
+                                                healManager.cancelAll()
+                                            }
+                                            store.resetAudioDirToDefault(migrateExisting = migrate)
+                                                .onSuccess { res ->
+                                                    snackbar.showSnackbar(
+                                                        if (migrate) "Возвращена стандартная папка (перенесено ${res.movedCount})"
+                                                        else "Возвращена стандартная папка (для новых загрузок)"
+                                                    )
+                                                }
+                                                .onFailure { err -> snackbar.showSnackbar("Сброс папки: ${err.message}") }
+                                        } finally {
+                                            migratingAudioDir = false
+                                        }
+                                    }
+                                },
+                                onExportDiagnosticsZip = {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                val diagDir = File(store.dataDir, "diagnostics").apply { mkdirs() }
+                                                DiagnosticsBundleBuilder.pruneOldBundles(diagDir, maxKeep = 5)
+                                                val outZip = File(diagDir, DiagnosticsBundleBuilder.defaultBundleFileName())
+                                                val env = DiagnosticsEnvironment(
+                                                    appVersion = "v$currentAppVersion",
+                                                    platform = "Desktop",
+                                                    osInfo = "${System.getProperty("os.name")} ${System.getProperty("os.version")}",
+                                                    arch = System.getProperty("os.arch").orEmpty(),
+                                                    audioEngineStatus = "libmpv available=${engine.available} (${engine.statusMessage})",
+                                                    trackCount = db.tracks.size,
+                                                    offlineTrackCount = db.tracks.count { it.isPlayableOffline },
+                                                    extraLines = listOf("CustomAudioDir: ${store.isCustomAudioDir} | Accessible: ${store.isAudioDirAccessible()}")
+                                                )
+                                                DiagnosticsBundleBuilder.exportZipBundle(outZip, env, DiagnosticsLog.fileSink)
+                                            }
+                                        }
+                                        res.onSuccess { zip ->
+                                            SystemMediaBridge.revealFileInFileManager(zip)
+                                            snackbar.showSnackbar("Пакет диагностики сохранён: ${zip.name}")
+                                        }.onFailure { err ->
+                                            snackbar.showSnackbar("Ошибка сохранения логов: ${err.message}")
+                                        }
+                                    }
+                                },
+                                onCopyDiagnosticsSummary = {
+                                    val env = DiagnosticsEnvironment(
+                                        appVersion = "v$currentAppVersion",
+                                        platform = "Desktop",
+                                        osInfo = "${System.getProperty("os.name")} ${System.getProperty("os.version")}",
+                                        arch = System.getProperty("os.arch").orEmpty(),
+                                        audioEngineStatus = "libmpv available=${engine.available} (${engine.statusMessage})",
+                                        trackCount = db.tracks.size,
+                                        offlineTrackCount = db.tracks.count { it.isPlayableOffline }
+                                    )
+                                    val sink = DiagnosticsLog.fileSink
+                                    val recent = sink?.readRecentLines(40).orEmpty().ifEmpty { DiagnosticsLog.recentChronological(40) }
+                                    val summary = DiagnosticsBundleBuilder.buildSummaryText(env, recent, sink?.readLastCrash())
+                                    val ok = SystemMediaBridge.copyToClipboard(summary)
+                                    scope.launch {
+                                        snackbar.showSnackbar(if (ok) "Краткий отчёт скопирован в буфер обмена" else "Не удалось скопировать в буфер")
+                                    }
+                                },
+                                onOpenGitHubBugReport = {
+                                    val env = DiagnosticsEnvironment(
+                                        appVersion = "v$currentAppVersion",
+                                        platform = "Desktop",
+                                        osInfo = "${System.getProperty("os.name")} ${System.getProperty("os.version")}",
+                                        arch = System.getProperty("os.arch").orEmpty(),
+                                        audioEngineStatus = "libmpv available=${engine.available} (${engine.statusMessage})",
+                                        trackCount = db.tracks.size,
+                                        offlineTrackCount = db.tracks.count { it.isPlayableOffline }
+                                    )
+                                    val sink = DiagnosticsLog.fileSink
+                                    val recent = sink?.readRecentLines(20).orEmpty().ifEmpty { DiagnosticsLog.recentChronological(20) }
+                                    val url = DiagnosticsBundleBuilder.buildGitHubIssueUrl(env, recent, sink?.readLastCrash())
+                                    val ok = SystemMediaBridge.openExternalUrl(url)
+                                    scope.launch {
+                                        if (ok) snackbar.showSnackbar("Открыта форма отчёта на GitHub")
+                                        else snackbar.showSnackbar("Не удалось открыть браузер")
+                                    }
+                                },
+                                onClearDiagnosticsLogs = {
+                                    DiagnosticsLog.clear()
+                                    scope.launch { snackbar.showSnackbar("Журнал диагностики очищен") }
+                                },
                                 onToggleReplayGain = { en -> store.updateDspSettings(replayGainEnabled = en) },
                                 onChangeCrossfadeSec = { sec -> store.updateDspSettings(crossfadeSec = sec) },
                                 onUpdateTheme = { tid, spd, inten, dyn ->
@@ -1144,7 +1300,7 @@ fun TuneArkDesktopApp(
             var textPlName by remember { mutableStateOf("Мои треки") }
             var rawTrackList by remember { mutableStateOf("") }
             var importError by remember { mutableStateOf<String?>(null) }
-            var authGuideHint by remember { mutableStateOf<String?>(null) }
+            var authGuideHint by remember(pendingImportAuthHint) { mutableStateOf(pendingImportAuthHint) }
 
             val applyLinkInput: (String) -> Unit = { incoming ->
                 importError = null
@@ -1169,7 +1325,7 @@ fun TuneArkDesktopApp(
             }
 
             AlertDialog(
-                onDismissRequest = { showImportDialog = false },
+                onDismissRequest = { showImportDialog = false; pendingImportAuthHint = null },
                 title = { Text("Перенос музыки и импорт") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1180,33 +1336,54 @@ fun TuneArkDesktopApp(
                         }
                         when (importTab) {
                             0 -> {
+                                val hasSavedCdpSession = remember(showImportDialog, authGuideHint) {
+                                    DesktopCdpAuthBridge.hasSavedAuthSession(store.dataDir)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
-                                        enabled = !authBusy,
-                                        onClick = runAutoLoginYandex,
+                                        onClick = {
+                                            val opened = SystemMediaBridge.openMusicServiceUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
+                                            authGuideHint = if (opened) {
+                                                "Открыто в вашем обычном браузере (с вашими куками): 1) Нажмите «Разрешить» • 2) Скопируйте адресную строку (#access_token=…) • 3) Нажмите «Вставить и войти» ниже."
+                                            } else {
+                                                "Не удалось открыть системный браузер — попробуйте «Окно ЯМ (авто)»."
+                                            }
+                                        },
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("Войти в ЯМ") }
+                                    ) { Text("ЯМ (ваш браузер)", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     Button(
                                         enabled = !authBusy,
                                         onClick = runAutoLoginVk,
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("Войти в ВК") }
+                                    ) { Text(if (hasSavedCdpSession) "Войти в ВК ✓" else "Войти в ВК", maxLines = 1) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
                                         onClick = {
-                                            SystemMediaBridge.openExternalUrl(DesktopPlaylistImporter.YANDEX_OAUTH_URL)
-                                            authGuideHint = "Открыто в вашем браузере по умолчанию: нажмите «Разрешить», затем скопируйте адресную строку (#access_token=...) и вставьте ниже."
+                                            val clip = SystemMediaBridge.readClipboardText()
+                                            val extracted = clip?.let { DesktopPlaylistImporter.extractYandexOAuthToken(it) }
+                                            if (extracted != null) {
+                                                ymToken = extracted
+                                                showImportDialog = false
+                                                runImportUrl("likes", extracted)
+                                            } else {
+                                                importError = "В буфере обмена не найдена ссылка ЯМ с #access_token=. Скопируйте адресную строку после нажатия «Разрешить»."
+                                            }
                                         },
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("ЯМ в обычном браузере", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        modifier = Modifier.weight(1.2f)
+                                    ) { Text("Вставить токен ЯМ и войти", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    OutlinedButton(
+                                        enabled = !authBusy,
+                                        onClick = runAutoLoginYandex,
+                                        modifier = Modifier.weight(0.9f)
+                                    ) { Text("Окно ЯМ (авто)", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     TextButton(
                                         enabled = !authBusy,
                                         onClick = {
                                             val cleared = DesktopCdpAuthBridge.clearSavedAuthProfile(store.dataDir)
-                                            authGuideHint = if (cleared) "Сохранённая сессия окна входа очищена." else "Сохранённой сессии нет."
+                                            authGuideHint = if (cleared) "Сохранённая сессия окна TuneArk очищена." else "Сохранённой сессии нет."
                                         }
-                                    ) { Text("Сбросить вход", maxLines = 1) }
+                                    ) { Text("Сброс", maxLines = 1) }
                                 }
                                 if (authGuideHint != null) {
                                     Text(
@@ -1216,7 +1393,7 @@ fun TuneArkDesktopApp(
                                     )
                                 } else {
                                     Text(
-                                        "Нажмите «Войти в ЯМ» или «Войти в ВК» для автоматического переноса (как на телефоне), либо вставьте ссылку на плейлист (Spotify, YouTube, SoundCloud, ЯМ, ВК).",
+                                        "Яндекс Музыка открывается в вашем основном браузере (с вашими куками). Для ВК открывается изолированное окно TuneArk (системный браузер защищает куки) — после первого входа сессия сохраняется.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1373,7 +1550,7 @@ fun TuneArkDesktopApp(
                         else -> Unit
                     }
                 },
-                dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Закрыть") } }
+                dismissButton = { TextButton(onClick = { showImportDialog = false; pendingImportAuthHint = null }) { Text("Закрыть") } }
             )
         }
     }

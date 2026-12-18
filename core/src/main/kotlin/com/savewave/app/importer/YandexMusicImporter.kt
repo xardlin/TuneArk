@@ -1,6 +1,7 @@
 package com.savewave.app.importer
 
 import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.UrlSafety
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
@@ -38,9 +39,9 @@ class YandexMusicImporter(private val client: OkHttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val apiClient = client.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
     private val userKindRe = Regex("""music\.yandex\.(?:ru|com|by|kz)/users/([^/?#]+)/playlists/(\d+)""")
     private val uuidRe = Regex("""music\.yandex\.(?:ru|com|by|kz)/playlists/([A-Za-z0-9.\-_]+)""")
@@ -225,7 +226,15 @@ class YandexMusicImporter(private val client: OkHttpClient) {
             .header("X-Yandex-Music-Client", "YandexMusicDesktopAppWindows/5.13.2")
             .build()
         val body = runCatching {
-            apiClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            apiClient.newCall(req).execute().use { r ->
+                if (r.isSuccessful) r.body?.string()
+                else {
+                    DiagnosticsLog.record("YM_STREAM", "get-file-info track=$trackId HTTP ${r.code}")
+                    null
+                }
+            }
+        }.onFailure { err ->
+            DiagnosticsLog.record("YM_STREAM", "get-file-info track=$trackId fail: ${err.javaClass.simpleName}: ${err.message}")
         }.getOrNull() ?: return null
         val info = runCatching {
             json.parseToJsonElement(body).jsonObject["result"]?.asObjOrNull()?.get("downloadInfo")?.asObjOrNull()
@@ -251,7 +260,15 @@ class YandexMusicImporter(private val client: OkHttpClient) {
             .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023621")
             .build()
         val body = runCatching {
-            apiClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            apiClient.newCall(req).execute().use { r ->
+                if (r.isSuccessful) r.body?.string()
+                else {
+                    DiagnosticsLog.record("YM_STREAM", "download-info track=$trackId HTTP ${r.code}")
+                    null
+                }
+            }
+        }.onFailure { err ->
+            DiagnosticsLog.record("YM_STREAM", "download-info track=$trackId fail: ${err.javaClass.simpleName}: ${err.message}")
         }.getOrNull() ?: return null
         val arr = runCatching { json.parseToJsonElement(body).jsonObject["result"]?.asArrOrNull() }.getOrNull()
             ?: return null
@@ -287,7 +304,15 @@ class YandexMusicImporter(private val client: OkHttpClient) {
             .header("Referer", "https://music.yandex.ru/")
             .build()
         val body = runCatching {
-            apiClient.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            apiClient.newCall(req).execute().use { r ->
+                if (r.isSuccessful) r.body?.string()
+                else {
+                    DiagnosticsLog.record("YM_STREAM", "web-download track=$trackId HTTP ${r.code}")
+                    null
+                }
+            }
+        }.onFailure { err ->
+            DiagnosticsLog.record("YM_STREAM", "web-download track=$trackId fail: ${err.javaClass.simpleName}: ${err.message}")
         }.getOrNull() ?: return null
         val src = runCatching { json.parseToJsonElement(body).jsonObject["src"]?.asStrOrNull() }.getOrNull() ?: return null
         val fullSrc = if (src.startsWith("//")) "https:$src" else src
