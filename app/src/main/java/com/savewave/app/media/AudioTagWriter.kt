@@ -2,6 +2,7 @@ package com.savewave.app.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.savewave.app.data.AtomicFiles
 import com.savewave.app.model.TrackItem
 import kotlinx.coroutines.CancellationException
 import org.jaudiotagger.audio.AudioFileIO
@@ -85,6 +86,32 @@ object AudioTagWriter {
             af.commit()
             true
         }.getOrDefault(false)
+    }
+
+    fun writeCoverBytesIfSupported(audioFile: File, ext: String, coverBytes: ByteArray): Boolean {
+        val cleanExt = ext.lowercase()
+        if (!audioFile.isFile || cleanExt !in SUPPORTED_EXTS || coverBytes.isEmpty()) return false
+        val parent = audioFile.parentFile ?: return false
+        val tmp = File(parent, ".tmp_art_${System.currentTimeMillis()}.$cleanExt")
+        return try {
+            audioFile.copyTo(tmp, overwrite = true)
+            val af = AudioFileIO.read(tmp)
+            val tag = af.tagOrCreateAndSetDefault
+            val artwork = AndroidArtwork().apply {
+                binaryData = coverBytes
+                mimeType = "image/jpeg"
+                pictureType = PictureTypes.DEFAULT_ID
+            }
+            tag.deleteArtworkField()
+            tag.setField(artwork)
+            af.commit()
+            AtomicFiles.moveReplacing(tmp, audioFile)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { if (tmp.exists()) tmp.delete() }
+        }
     }
 
     fun readReplayGainDb(audioFile: File): Float? {

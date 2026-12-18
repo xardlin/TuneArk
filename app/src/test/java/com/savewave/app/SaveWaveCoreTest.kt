@@ -1349,4 +1349,73 @@ class SaveWaveCoreTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `v070 similar wave lrc step stamp single playlist backup and dynamicCoverFog`() {
+        val root = Files.createTempDirectory("tuneark_v070_test").toFile()
+        try {
+            val fSeed = File(root, "seed.mp3").apply { writeBytes(ByteArray(2048)) }
+            val fSame = File(root, "same.mp3").apply { writeBytes(ByteArray(2048)) }
+            val fDupSeed = File(root, "dup.mp3").apply { writeBytes(ByteArray(2048)) }
+            val fPlaylist = File(root, "pl.mp3").apply { writeBytes(ByteArray(2048)) }
+            val fOther = File(root, "other.mp3").apply { writeBytes(ByteArray(2048)) }
+            val fBad = File(root, "bad.mp3").apply { writeBytes(ByteArray(2048)) }
+
+            val seed = TrackItem("w_seed", "p_wave", "M83", "Midnight City", albumName = "Hurry Up", durationSec = 244L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fSeed.absolutePath)
+            val dupSeed = TrackItem("w_dup", "p_other", "M83", "Midnight City", albumName = "Hurry Up", durationSec = 244L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fDupSeed.absolutePath)
+            val sameArtist = TrackItem("w_same", "p_other", "M83", "Wait", albumName = "Hurry Up", durationSec = 250L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fSame.absolutePath)
+            val samePlaylist = TrackItem("w_pl", "p_wave", "Kavinsky", "Nightcall", durationSec = 258L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fPlaylist.absolutePath)
+            val otherTrack = TrackItem("w_other", "p_other", "Daft Punk", "Veridis Quo", durationSec = 345L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fOther.absolutePath)
+            val dislikedTrack = TrackItem("w_bad", "p_wave", "Noisy Band", "Skip Me", durationSec = 240L, sourcePlatform = SourcePlatform.LOCAL_FILE, status = TrackStatus.READY_OFFLINE, localPath = fBad.absolutePath)
+
+            val now = System.currentTimeMillis()
+            val dbState = AppDatabaseState(
+                tracks = listOf(seed, dupSeed, sameArtist, samePlaylist, otherTrack, dislikedTrack),
+                feedbackEvents = listOf(TrackFeedbackEvent("w_bad", "Noisy Band", "Skip Me", TrackFeedbackEventType.DISLIKE, now))
+            )
+            val wave1 = kotlinx.coroutines.runBlocking {
+                DailyMixEngine.buildSimilarTrackQueue(seed, dbState, OkHttpClient(), allowNetwork = false, targetSize = 10, nowMs = now)
+            }
+            val wave2 = kotlinx.coroutines.runBlocking {
+                DailyMixEngine.buildSimilarTrackQueue(seed, dbState, OkHttpClient(), allowNetwork = false, targetSize = 10, nowMs = now)
+            }
+            assertEquals(wave1.map { it.id }, wave2.map { it.id })
+            assertEquals("w_seed", wave1.first().id)
+            assertFalse("Seed duplicate must not appear", wave1.any { it.id == "w_dup" })
+            assertFalse("Disliked artist must be excluded", wave1.any { it.id == "w_bad" })
+            val ids = wave1.map { it.id }
+            assertTrue(ids.indexOf("w_same") in 1 until ids.indexOf("w_pl"))
+            assertTrue(ids.indexOf("w_pl") < ids.indexOf("w_other"))
+
+            val (stamped1, cursor1) = com.savewave.app.ui.stampCurrentLrcLine("First line\n\n[00:05.00] Second line", 2, "[00:01.20]")
+            assertEquals("[00:01.20] First line\n\n[00:05.00] Second line", stamped1)
+            val nextIdx = stamped1.indexOf("[00:05.00]")
+            assertEquals(nextIdx, cursor1)
+            val (stamped2, cursor2) = com.savewave.app.ui.stampCurrentLrcLine(stamped1, cursor1, "[00:06.40]")
+            assertEquals("[00:01.20] First line\n\n[00:06.40] Second line", stamped2)
+            assertEquals(stamped2.length, cursor2)
+
+            val store = TrackStore(File(root, "f1").apply { mkdirs() }, File(root, "c1").apply { mkdirs() })
+            store.upsertPlaylistAndTracks(PlaylistEntry("p_keep", "Keep", SourcePlatform.MANUAL), listOf(seed.copy(id = "k1", playlistId = "p_keep")))
+            store.upsertPlaylistAndTracks(PlaylistEntry("p_drop", "Drop", SourcePlatform.MANUAL), listOf(otherTrack.copy(id = "d1", playlistId = "p_drop")))
+            store.updateAtmosphere(dynamicCoverFog = false)
+            assertFalse(store.state.value.dynamicCoverFog)
+
+            val scopedJson = store.exportPlaylistBackupJson("p_keep")
+            val storeScoped = TrackStore(File(root, "f2").apply { mkdirs() }, File(root, "c2").apply { mkdirs() })
+            val res = storeScoped.importBackupJson(scopedJson, mergeOnly = true).getOrThrow()
+            assertEquals(1, res.added)
+            assertTrue(storeScoped.state.value.playlists.any { it.id == "p_keep" })
+            assertFalse(storeScoped.state.value.playlists.any { it.id == "p_drop" })
+            assertTrue(storeScoped.state.value.tracks.any { it.id == "k1" })
+            assertFalse(storeScoped.state.value.tracks.any { it.id == "d1" })
+
+            val fullJson = store.exportBackupJson()
+            val storeFull = TrackStore(File(root, "f3").apply { mkdirs() }, File(root, "c3").apply { mkdirs() })
+            storeFull.importBackupJson(fullJson, mergeOnly = false).getOrThrow()
+            assertFalse(storeFull.state.value.dynamicCoverFog)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

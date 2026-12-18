@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -673,19 +674,28 @@ private fun Modifier.livingFogShader(
     pal: LiquidPalette,
     effectiveScale: Float,
     phaseState: State<Float>?,
-    overlayOnly: Boolean = false
+    overlayOnly: Boolean = false,
+    dynamicGlowTint: Pair<Color, Color>? = null
 ): Modifier {
     val shader = remember { RuntimeShader(LIVING_FOG_AGSL) }
     val brush = remember(shader) { ShaderBrush(shader) }
     val top = pal.backdrop.first()
     val mid = pal.backdrop.getOrNull(pal.backdrop.size / 2) ?: top
     val bot = pal.backdrop.last()
+    val blendFactor = when {
+        dynamicGlowTint == null || pal.id == AppThemeId.AMOLED -> 0f
+        pal.isLight -> 0.16f
+        else -> 0.40f
+    }
+    val targetGlow1 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow1, dynamicGlowTint.first, blendFactor) else pal.glow1
+    val targetGlow2 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow2, dynamicGlowTint.second, blendFactor) else pal.glow2
+    val targetGlow3 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow3, dynamicGlowTint.first, blendFactor * 0.55f) else pal.glow3
     val animTopState = animateColorAsState(top, tween(650), label = "fogBgTop")
     val animMidState = animateColorAsState(mid, tween(650), label = "fogBgMid")
     val animBotState = animateColorAsState(bot, tween(650), label = "fogBgBot")
-    val animGlow1State = animateColorAsState(pal.glow1, tween(650), label = "fogGlow1")
-    val animGlow2State = animateColorAsState(pal.glow2, tween(650), label = "fogGlow2")
-    val animGlow3State = animateColorAsState(pal.glow3, tween(650), label = "fogGlow3")
+    val animGlow1State = animateColorAsState(targetGlow1, tween(650), label = "fogGlow1")
+    val animGlow2State = animateColorAsState(targetGlow2, tween(650), label = "fogGlow2")
+    val animGlow3State = animateColorAsState(targetGlow3, tween(650), label = "fogGlow3")
     val animAlphaScaleState = animateFloatAsState(effectiveScale, tween(550), label = "fogAlpha")
     val animIsLightState = animateFloatAsState(if (pal.isLight) 1f else 0f, tween(550), label = "fogLight")
     val animAmoledState = animateFloatAsState(if (pal.id == AppThemeId.AMOLED) 1f else 0f, tween(550), label = "fogAmoled")
@@ -727,14 +737,23 @@ private fun gaussianStops(color: Color, peak: Float): List<Color> = listOf(
 private fun Modifier.livingFogFallback(
     pal: LiquidPalette,
     effectiveScale: Float,
-    phaseState: State<Float>?
+    phaseState: State<Float>?,
+    dynamicGlowTint: Pair<Color, Color>? = null
 ): Modifier = drawWithCache {
+    val blendFactor = when {
+        dynamicGlowTint == null || pal.id == AppThemeId.AMOLED -> 0f
+        pal.isLight -> 0.16f
+        else -> 0.40f
+    }
+    val g1 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow1, dynamicGlowTint.first, blendFactor) else pal.glow1
+    val g2 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow2, dynamicGlowTint.second, blendFactor) else pal.glow2
+    val g3 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow3, dynamicGlowTint.first, blendFactor * 0.55f) else pal.glow3
     val a1 = (0.16f * effectiveScale).coerceAtMost(0.26f)
     val a2 = (0.13f * effectiveScale).coerceAtMost(0.22f)
     val a3 = (0.10f * effectiveScale).coerceAtMost(0.16f)
-    val c1 = gaussianStops(pal.glow1, a1)
-    val c2 = gaussianStops(pal.glow2, a2)
-    val c3 = gaussianStops(pal.glow3, a3)
+    val c1 = gaussianStops(g1, a1)
+    val c2 = gaussianStops(g2, a2)
+    val c3 = gaussianStops(g3, a3)
     onDrawBehind {
         val t = (phaseState?.value ?: 0f) * TWO_PI_F
         val p1 = Offset(size.width * (0.20f + 0.04f * cos(t)), size.height * (0.22f + 0.04f * sin(t)))
@@ -798,6 +817,7 @@ fun LiquidGlassBackdrop(
     customBgDim: Float = 0.45f,
     customBgBlurDp: Float = 0f,
     customBgFogOverlay: Boolean = true,
+    dynamicGlowTint: Pair<Color, Color>? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val rawPal = LocalLiquidPalette.current
@@ -839,9 +859,9 @@ fun LiquidGlassBackdrop(
             )
             if (customBgFogOverlay) {
                 val overlayFogMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Modifier.fillMaxSize().livingFogShader(pal, (effectiveScale * 0.65f).coerceAtMost(0.85f), phaseState, overlayOnly = true)
+                    Modifier.fillMaxSize().livingFogShader(pal, (effectiveScale * 0.65f).coerceAtMost(0.85f), phaseState, overlayOnly = true, dynamicGlowTint = dynamicGlowTint)
                 } else {
-                    Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale * 0.55f, phaseState)
+                    Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale * 0.55f, phaseState, dynamicGlowTint = dynamicGlowTint)
                 }
                 Box(modifier = overlayFogMod)
             }
@@ -856,9 +876,9 @@ fun LiquidGlassBackdrop(
             }
         } else {
             val fogModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Modifier.fillMaxSize().livingFogShader(pal, effectiveScale, phaseState, overlayOnly = false)
+                Modifier.fillMaxSize().livingFogShader(pal, effectiveScale, phaseState, overlayOnly = false, dynamicGlowTint = dynamicGlowTint)
             } else {
-                Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale, phaseState)
+                Modifier.fillMaxSize().livingFogFallback(pal, effectiveScale, phaseState, dynamicGlowTint = dynamicGlowTint)
             }
             Box(modifier = fogModifier)
         }

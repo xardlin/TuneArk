@@ -204,6 +204,7 @@ data class AppDatabaseState(
     val autoBackup: AutoBackupConfig = AutoBackupConfig(),
     val defaultEq: EqProfileConfig = EqProfileConfig(),
     val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap(),
+    val dynamicCoverFog: Boolean = true,
     @kotlinx.serialization.Transient
     val eqOrderSeq: Long = 0L
 ) {
@@ -442,5 +443,6 @@ data class TuneArkBackupDto(
     val customBgBlurDp: Float = 0f,
     val customBgFogOverlay: Boolean = true,
     val defaultEq: EqProfileConfig? = null,
-    val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap()
+    val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap(),
+    val dynamicCoverFog: Boolean = true
 )

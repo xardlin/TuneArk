@@ -179,11 +179,13 @@ class MainActivity : ComponentActivity() {
                         incomingShareAction = null
                     }
                 }
+                val dynamicGlow by vm.coverGlowTint.collectAsState()
                 LiquidGlassBackdrop(
                     customBgPath = db.customBgPath,
                     customBgDim = db.effectiveCustomBgDim,
                     customBgBlurDp = db.effectiveCustomBgBlurDp,
-                    customBgFogOverlay = db.customBgFogOverlay
+                    customBgFogOverlay = db.customBgFogOverlay,
+                    dynamicGlowTint = if (db.dynamicCoverFog) dynamicGlow else null
                 ) {
                     SaveWaveRoot(
                         vm = vm,

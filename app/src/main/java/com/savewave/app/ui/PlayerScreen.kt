@@ -3,10 +3,13 @@ package com.savewave.app.ui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.audiofx.AudioEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,9 +41,13 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -81,6 +88,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,7 +264,12 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                     player = effectivePlayer,
                     coverBitmap = coverBitmap,
                     isLiked = isLiked,
-                    onToggleLike = { viewModel.toggleLikeCurrentTrack() }
+                    canPrev = player.currentIndex > 0 || effectivePlayer !== player,
+                    canNext = (player.currentIndex >= 0 && player.currentIndex < player.queue.lastIndex) || effectivePlayer !== player,
+                    onPrev = { viewModel.skipPrev() },
+                    onNext = { viewModel.skipNext() },
+                    onToggleLike = { viewModel.toggleLikeCurrentTrack() },
+                    onStartSimilarWave = { viewModel.startSimilarWaveById(player.currentTrackId) }
                 )
                 PlayerViewMode.LYRICS -> LyricsPane(
                     lyricsState = lyricsState,
@@ -267,7 +286,9 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 )
                 PlayerViewMode.QUEUE -> QueuePane(
                     player = player,
-                    onSelectIndex = { viewModel.seekToQueueIndex(it) }
+                    onSelectIndex = { viewModel.seekToQueueIndex(it) },
+                    onMoveItem = { from, to -> viewModel.moveQueueItem(from, to) },
+                    onRemoveItem = { idx -> viewModel.removeQueueItem(idx) }
                 )
             }
         }
@@ -513,6 +534,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
 
     if (showLyricsEditor) {
         LyricsEditorDialog(
+            trackKeyId = player.currentTrackId,
             initialText = lyricsState.rawText ?: lyricsState.plainText.orEmpty(),
             currentPositionMs = displayPosMs,
             onSave = { raw ->
@@ -529,8 +551,21 @@ private fun CoverArtworkPane(
     player: PlayerUiState,
     coverBitmap: Bitmap?,
     isLiked: Boolean = false,
-    onToggleLike: () -> Unit = {}
+    canPrev: Boolean = false,
+    canNext: Boolean = false,
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onToggleLike: () -> Unit = {},
+    onStartSimilarWave: () -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val dragOffsetPx = remember { Animatable(0f) }
+    val swipeThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
+    LaunchedEffect(player.currentTrackId) {
+        dragOffsetPx.snapTo(0f)
+    }
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -541,6 +576,49 @@ private fun CoverArtworkPane(
                 .fillMaxWidth(0.62f)
                 .widthIn(max = 220.dp)
                 .aspectRatio(1f)
+                .pointerInput(player.currentTrackId, canPrev, canNext) {
+                    detectHorizontalDragGestures(
+                        onDragCancel = {
+                            scope.launch { dragOffsetPx.animateTo(0f, spring()) }
+                        },
+                        onDragEnd = {
+                            val offset = dragOffsetPx.value
+                            scope.launch {
+                                when {
+                                    offset <= -swipeThresholdPx && canNext -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNext()
+                                        dragOffsetPx.animateTo(0f, spring())
+                                    }
+                                    offset >= swipeThresholdPx && canPrev -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPrev()
+                                        dragOffsetPx.animateTo(0f, spring())
+                                    }
+                                    else -> dragOffsetPx.animateTo(0f, spring())
+                                }
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                val nextVal = dragOffsetPx.value + dragAmount
+                                val damped = when {
+                                    nextVal < 0f && !canNext -> nextVal * 0.25f
+                                    nextVal > 0f && !canPrev -> nextVal * 0.25f
+                                    else -> nextVal
+                                }
+                                dragOffsetPx.snapTo(damped.coerceIn(-swipeThresholdPx * 2f, swipeThresholdPx * 2f))
+                            }
+                        }
+                    )
+                }
+                .graphicsLayer {
+                    val off = dragOffsetPx.value
+                    translationX = off
+                    rotationZ = (off / 48f).coerceIn(-6f, 6f)
+                    alpha = (1f - (abs(off) / (swipeThresholdPx * 3.5f))).coerceIn(0.65f, 1f)
+                }
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.linearGradient(
@@ -614,6 +692,12 @@ private fun CoverArtworkPane(
                     selected = isLiked,
                     leadingIcon = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     onClick = onToggleLike
+                )
+                CompactGlassChip(
+                    label = "Волна",
+                    selected = false,
+                    leadingIcon = Icons.Default.AutoAwesome,
+                    onClick = onStartSimilarWave
                 )
             }
         }
@@ -734,7 +818,12 @@ private fun LyricsPane(
 }
 
 @Composable
-private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
+private fun QueuePane(
+    player: PlayerUiState,
+    onSelectIndex: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: (Int) -> Unit
+) {
     if (player.queue.isEmpty()) {
         Text(
             "Очередь воспроизведения пуста. Запустите любой плейлист.",
@@ -745,9 +834,9 @@ private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
         return
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(player.currentIndex) {
-        if (player.currentIndex >= 0) {
-            listState.scrollToItem((player.currentIndex - 2).coerceAtLeast(0))
+    LaunchedEffect(player.currentIndex, player.queue.size) {
+        if (player.queue.isNotEmpty() && player.currentIndex in player.queue.indices) {
+            listState.scrollToItem((player.currentIndex - 2).coerceIn(0, player.queue.lastIndex))
         }
     }
     LazyColumn(
@@ -755,7 +844,7 @@ private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(player.queue, key = { "${it.index}_${it.trackId}" }) { item ->
+        items(player.queue, key = { it.queueKey }) { item ->
             val current = item.index == player.currentIndex
             GlassCard(
                 cornerRadius = 16.dp,
@@ -766,7 +855,7 @@ private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         "${item.index + 1}",
@@ -790,7 +879,20 @@ private fun QueuePane(player: PlayerUiState, onSelectIndex: (Int) -> Unit) {
                         )
                     }
                     if (current) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                    if (item.index > 0) {
+                        IconButton(onClick = { onMoveItem(item.index, item.index - 1) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Выше", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (item.index < player.queue.lastIndex) {
+                        IconButton(onClick = { onMoveItem(item.index, item.index + 1) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "Ниже", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    IconButton(onClick = { onRemoveItem(item.index) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Убрать", modifier = Modifier.size(16.dp))
                     }
                 }
             }

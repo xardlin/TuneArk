@@ -1038,6 +1038,7 @@ class SaveWaveMediaService : MediaLibraryService() {
             }
             val extras = Bundle().apply {
                 putString("playlistId", track.playlistId)
+                putString("queueUid", java.util.UUID.randomUUID().toString())
                 track.coverUrl?.let { putString("coverUrl", it) }
                 if (track.isVirtualClip) putBoolean("isVirtualClip", true)
             }

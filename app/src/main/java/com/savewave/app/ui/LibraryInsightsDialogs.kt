@@ -345,15 +345,37 @@ fun AudioDuplicatesReviewDialog(
     )
 }
 
+internal fun stampCurrentLrcLine(text: String, cursor: Int, tag: String): Pair<String, Int> {
+    val safeCursor = cursor.coerceIn(0, text.length)
+    val lineStart = text.lastIndexOf('\n', (safeCursor - 1).coerceAtLeast(0)).let { idx ->
+        if (safeCursor == 0 || idx < 0) 0 else idx + 1
+    }
+    val rawLineEnd = text.indexOf('\n', safeCursor)
+    val lineEnd = if (rawLineEnd < 0) text.length else rawLineEnd
+    val currentLine = text.substring(lineStart, lineEnd)
+    val stripped = currentLine.replace(Regex("""^\s*(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?]\s*)*"""), "")
+    val stampedLine = "$tag $stripped"
+    val updated = text.substring(0, lineStart) + stampedLine + text.substring(lineEnd)
+    val delta = stampedLine.length - currentLine.length
+    val shiftedEnd = (lineEnd + delta).coerceIn(0, updated.length)
+    var nextPos = shiftedEnd + 1
+    while (nextPos < updated.length && updated[nextPos] == '\n') {
+        nextPos++
+    }
+    val targetCursor = if (nextPos <= updated.length && shiftedEnd < updated.length) nextPos else updated.length
+    return updated to targetCursor
+}
+
 @Composable
 fun LyricsEditorDialog(
+    trackKeyId: String?,
     initialText: String,
     currentPositionMs: Long,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var field by remember(initialText) {
-        mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length)))
+    var field by remember(trackKeyId) {
+        mutableStateOf(TextFieldValue(initialText, TextRange(0)))
     }
     fun formatLrcTag(ms: Long): String {
         val safe = ms.coerceAtLeast(0L)
@@ -369,22 +391,20 @@ fun LyricsEditorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Обычный текст или формат [mm:ss.xx] Строка. Сохраняется в кэш (и в файл, если трек на паузе).",
+                    "Обычный текст или [mm:ss.xx] Строка. «Таймкод строки» проставит метку на текущую строку и перейдёт к следующей.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedButton(
-                    onClick = {
-                        val stamp = formatLrcTag(currentPositionMs) + " "
-                        val txt = field.text
-                        val start = field.selection.start.coerceIn(0, txt.length)
-                        val end = field.selection.end.coerceIn(start, txt.length)
-                        val next = txt.substring(0, start) + stamp + txt.substring(end)
-                        val cursor = start + stamp.length
-                        field = TextFieldValue(next, TextRange(cursor))
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("+ Вставить таймкод ${formatLrcTag(currentPositionMs)}") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val tag = formatLrcTag(currentPositionMs)
+                            val (nextText, nextCursor) = stampCurrentLrcLine(field.text, field.selection.start, tag)
+                            field = TextFieldValue(nextText, TextRange(nextCursor))
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("${formatLrcTag(currentPositionMs)} → след.") }
+                }
                 OutlinedTextField(
                     value = field,
                     onValueChange = { field = it },

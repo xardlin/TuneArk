@@ -314,4 +314,27 @@ internal class DailyMixLibraryCoordinator(
     fun close() {
         mixJob?.cancel()
     }
+
+    fun startSimilarWave(seed: TrackItem) {
+        scope.launch {
+            if (!seed.isPlayableOffline) {
+                onBanner("Скачайте трек «${seed.title}» для запуска волны")
+                return@launch
+            }
+            onBanner("Собираем волну под «${seed.artist} — ${seed.title}»…")
+            val queue = DailyMixEngine.buildSimilarTrackQueue(
+                seed = seed,
+                state = store.state.value,
+                client = app.httpClient,
+                allowNetwork = app.isNetworkAllowed(),
+                targetSize = 30
+            )
+            if (queue.isEmpty()) {
+                onBanner("Недостаточно оффлайн-треков для волны")
+                return@launch
+            }
+            onPlayTracks(queue, seed.id)
+            onBanner("Волна под «${seed.title}»: ${queue.size} треков")
+        }
+    }
 }

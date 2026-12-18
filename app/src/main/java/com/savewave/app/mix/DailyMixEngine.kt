@@ -361,6 +361,69 @@ object DailyMixEngine {
         }
     }
 
+    suspend fun buildSimilarTrackQueue(
+        seed: TrackItem,
+        state: AppDatabaseState,
+        client: OkHttpClient,
+        allowNetwork: Boolean = true,
+        targetSize: Int = 30,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<TrackItem> = withContext(Dispatchers.IO) {
+        val analysis = rankSeedArtists(state, nowMs)
+        val seedPrimary = TrackMatcher.normalize(primaryArtist(seed.artist))
+        val seedKey = trackKey(seed.artist, seed.title)
+        val relatedArtistNorms = if (allowNetwork && seedPrimary.isNotBlank() && seedPrimary !in IGNORED_ARTISTS) {
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(3_800L) {
+                    val netClient = client.newBuilder()
+                        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .build()
+                    val artistId = fetchDeezerArtistId(netClient, primaryArtist(seed.artist))
+                    if (artistId != null) {
+                        fetchDeezerRelatedArtists(netClient, artistId)
+                            .map { (_, name) -> TrackMatcher.normalize(primaryArtist(name)) }
+                            .filter { it.isNotBlank() && it !in analysis.dislikedArtists }
+                            .toSet()
+                    } else emptySet()
+                } ?: emptySet()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptySet()
+            }
+        } else emptySet()
+
+        val rng = Random("${seed.id}|${todayDateKey(nowMs)}".hashCode())
+        val seenKeys = HashSet<String>()
+        if (seedKey.isNotBlank()) seenKeys += seedKey
+        val scored = mutableListOf<Triple<TrackItem, Double, Double>>()
+        for (t in state.tracks) {
+            if (!t.isPlayableOffline || t.id == seed.id) continue
+            val k = trackKey(t.artist, t.title)
+            if (k.isBlank() || !seenKeys.add(k)) continue
+            val tPrimary = TrackMatcher.normalize(primaryArtist(t.artist))
+            if (tPrimary in analysis.dislikedArtists && tPrimary != seedPrimary) continue
+            var score = 0.0
+            if (tPrimary.isNotBlank() && tPrimary == seedPrimary) score += 8.0
+            if (tPrimary.isNotBlank() && tPrimary in relatedArtistNorms) score += 5.5
+            if (!seed.albumName.isNullOrBlank() && t.albumName.equals(seed.albumName, ignoreCase = true)) score += 3.0
+            if (t.playlistId == seed.playlistId) score += 1.8
+            if (k in state.likedTrackKeys) score += 2.0
+            score += (analysis.artistScores[tPrimary] ?: 0.0).coerceIn(-2.0, 4.0)
+            if (seed.durationSec > 0L && t.durationSec > 0L && kotlin.math.abs(seed.durationSec - t.durationSec) <= 60L) {
+                score += 0.6
+            }
+            scored += Triple(t, score, rng.nextDouble())
+        }
+        val ranked = scored
+            .sortedWith(compareByDescending<Triple<TrackItem, Double, Double>> { it.second }.thenBy { it.third })
+            .map { it.first }
+            .take((targetSize - 1).coerceAtLeast(0))
+        if (seed.isPlayableOffline) listOf(seed) + ranked else ranked
+    }
+
     private fun sha12(raw: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return bytes.take(6).joinToString("") { "%02x".format(it) }

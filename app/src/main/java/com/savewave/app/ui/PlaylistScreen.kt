@@ -74,6 +74,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -113,6 +116,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
     val batchStatus by viewModel.batchStatus.collectAsState()
     val activeCoverBitmap by viewModel.coverBitmap.collectAsState()
+    val artworkRevision by viewModel.artworkRevision.collectAsState()
     val isGeneratingMix by viewModel.isGeneratingMix.collectAsState()
     val duplicateGroups by viewModel.duplicateGroups.collectAsState()
 
@@ -158,8 +162,13 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val errorCount = statusCounts[4]
     val notDownloadedCount = statusCounts[5]
 
+    val normalizedSearchIndex = remember(playlistTracks) {
+        playlistTracks.associate { t ->
+            t.id to "${t.artist.lowercase()} ${t.title.lowercase()} ${t.albumName?.lowercase().orEmpty()} ${TrackMatcher.normalize("${t.artist} ${t.title}")}"
+        }
+    }
     val normQuery = remember(searchQuery) { TrackMatcher.normalize(searchQuery) }
-    val filteredTracks = remember(playlistTracks, statusFilter, normQuery, searchQuery, db.offlineOnly, db.librarySort, db.librarySortAscending) {
+    val filteredTracks = remember(playlistTracks, normalizedSearchIndex, statusFilter, normQuery, searchQuery, db.offlineOnly, db.librarySort, db.librarySortAscending) {
         val rawLower = searchQuery.trim().lowercase()
         val matched = playlistTracks.filter { t ->
             if (db.offlineOnly && !t.isPlayableOffline) return@filter false
@@ -173,10 +182,8 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             }
             if (!okFilter) return@filter false
             if (rawLower.isBlank()) return@filter true
-            t.artist.lowercase().contains(rawLower) ||
-                t.title.lowercase().contains(rawLower) ||
-                (t.albumName?.lowercase()?.contains(rawLower) == true) ||
-                (normQuery.isNotBlank() && TrackMatcher.normalize("${t.artist} ${t.title}").contains(normQuery))
+            val hay = normalizedSearchIndex[t.id].orEmpty()
+            hay.contains(rawLower) || (normQuery.isNotBlank() && hay.contains(normQuery))
         }
         TrackStore.sortTracks(matched, db.librarySort, db.librarySortAscending)
     }
@@ -806,11 +813,13 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         isSelected = track.id in selectedTrackIds,
                         selectionMode = selectionMode,
                         isLiked = isLiked,
+                        artworkRevision = artworkRevision,
                         viewModel = viewModel,
                         onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
                         onToggleLike = { viewModel.toggleLikeTrack(track) },
                         onPlay = { viewModel.playTracks(filteredTracks, track.id) },
                         onPlayNext = { viewModel.playNextTrack(track) },
+                        onStartSimilarWave = { viewModel.startSimilarWave(track) },
                         onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
                         onEdit = { editingTrack = track },
                         onCancelDownload = { viewModel.cancelSingleDownload(track.id) },
@@ -840,12 +849,13 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
             fogSpeed = db.effectiveFogSpeed,
             fogIntensity = db.effectiveFogIntensity,
             subtleAnimations = db.subtleAnimations,
+            dynamicCoverFog = db.dynamicCoverFog,
             hasCustomBackground = !db.customBgPath.isNullOrBlank(),
             customBgDim = db.effectiveCustomBgDim,
             customBgBlurDp = db.effectiveCustomBgBlurDp,
             customBgFogOverlay = db.customBgFogOverlay,
             onSelect = { viewModel.updateTheme(it) },
-            onUpdateAtmosphere = { spd, intens, anim -> viewModel.updateAtmosphere(spd, intens, anim) },
+            onUpdateAtmosphere = { spd, intens, anim, dyn -> viewModel.updateAtmosphere(spd, intens, anim, dyn) },
             onPickCustomBackground = {
                 customBgPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
@@ -898,6 +908,10 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         EditTrackDialog(
             track = tr,
             onDismiss = { editingTrack = null },
+            onPickGalleryCover = { uri ->
+                editingTrack = null
+                viewModel.embedTrackCoverFromUri(tr.id, uri)
+            },
             onSave = { artist, title, album, cover, url, redownload ->
                 editingTrack = null
                 viewModel.editTrackMetadataAndRetag(tr.id, artist, title, album, cover, url, redownload)
@@ -942,11 +956,13 @@ private fun TrackRowCard(
     isSelected: Boolean,
     selectionMode: Boolean,
     isLiked: Boolean,
+    artworkRevision: Int,
     viewModel: SaveWaveViewModel,
     onToggleSelect: () -> Unit,
     onToggleLike: () -> Unit,
     onPlay: () -> Unit,
     onPlayNext: () -> Unit,
+    onStartSimilarWave: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEdit: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -956,18 +972,34 @@ private fun TrackRowCard(
     var showRowMenu by remember { mutableStateOf(false) }
     val pal = LocalLiquidPalette.current
     val artSeed = remember(track.artist, track.title) { "${track.artist}|${track.title}" }
-    var coverBmp by remember(track.localPath, track.coverUrl) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(track.localPath, track.coverUrl) {
+    val tintCacheKey = remember(track.id, track.localPath, track.coverUrl, artworkRevision) {
+        "${track.id}|${track.localPath.orEmpty()}|${track.coverUrl.orEmpty()}|$artworkRevision"
+    }
+    var coverBmp by remember(track.localPath, track.coverUrl, artworkRevision) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(track.localPath, track.coverUrl, artworkRevision) {
         coverBmp = if (!track.localPath.isNullOrBlank() || !track.coverUrl.isNullOrBlank()) {
             viewModel.loadArtworkBitmapForUi(track.localPath, track.coverUrl, maxPx = 160)
         } else null
     }
-    val dominantTint = remember(coverBmp, artSeed) {
+    val fallbackTint = remember(artSeed) { deterministicArtworkPair(artSeed).first }
+    var dominantTint by remember(tintCacheKey, fallbackTint) {
+        mutableStateOf(cachedTrackTintArgb(tintCacheKey)?.let { Color(it) } ?: fallbackTint)
+    }
+    LaunchedEffect(coverBmp, tintCacheKey) {
+        val cached = cachedTrackTintArgb(tintCacheKey)
+        if (cached != null) {
+            dominantTint = Color(cached)
+            return@LaunchedEffect
+        }
         val loaded = coverBmp
         if (loaded != null && !loaded.isRecycled) {
-            extractBitmapTintColor(loaded) ?: deterministicArtworkPair(artSeed).first
-        } else {
-            deterministicArtworkPair(artSeed).first
+            val extracted = withContext(Dispatchers.Default) {
+                if (!loaded.isRecycled) extractBitmapTintColor(loaded) else null
+            }
+            if (extracted != null) {
+                cacheTrackTintArgb(tintCacheKey, extracted.toArgb())
+                dominantTint = extracted
+            }
         }
     }
     val hasCover = coverBmp != null && !coverBmp!!.isRecycled
@@ -1134,6 +1166,10 @@ private fun TrackRowCard(
                                 text = { Text("Играть следующим") },
                                 onClick = { showRowMenu = false; onPlayNext() }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Похожая волна") },
+                                onClick = { showRowMenu = false; onStartSimilarWave() }
+                            )
                         }
                         DropdownMenuItem(
                             text = { Text("В плейлист…") },
@@ -1171,6 +1207,7 @@ private fun TrackRowCard(
 private fun EditTrackDialog(
     track: TrackItem,
     onDismiss: () -> Unit,
+    onPickGalleryCover: (android.net.Uri) -> Unit,
     onSave: (String, String, String?, String?, String?, Boolean) -> Unit
 ) {
     var artist by remember(track.id) { mutableStateOf(track.artist) }
@@ -1178,6 +1215,14 @@ private fun EditTrackDialog(
     var album by remember(track.id) { mutableStateOf(track.albumName.orEmpty()) }
     var coverUrl by remember(track.id) { mutableStateOf(track.coverUrl.orEmpty()) }
     var customUrl by remember(track.id) { mutableStateOf(track.healedUrl.orEmpty()) }
+    val galleryCoverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onPickGalleryCover(uri)
+    }
+    val canEmbedLocalCover = remember(track.localPath) {
+        !track.localPath.isNullOrBlank() && !track.localPath.startsWith("content://")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1188,6 +1233,18 @@ private fun EditTrackDialog(
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Альбом") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = coverUrl, onValueChange = { coverUrl = it }, label = { Text("HTTPS URL обложки") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (canEmbedLocalCover) {
+                    OutlinedButton(
+                        onClick = {
+                            galleryCoverPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Выбрать обложку с телефона")
+                    }
+                }
                 OutlinedTextField(value = customUrl, onValueChange = { customUrl = it }, label = { Text("Своя HTTPS ссылка (YT / SC)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },

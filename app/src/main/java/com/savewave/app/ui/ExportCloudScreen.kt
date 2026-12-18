@@ -74,18 +74,20 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.updateBehavior(autoResumeBluetooth = true)
     }
+    var pendingBackupPlaylistId by remember { mutableStateOf<String?>(null) }
     val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
+            val targetPid = pendingBackupPlaylistId
             ioScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
-                        val payload = viewModel.buildBackupJson().toByteArray(Charsets.UTF_8)
+                        val payload = viewModel.buildBackupJson(targetPid).toByteArray(Charsets.UTF_8)
                         ctx.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(payload)
                         } ?: error("Не удалось открыть файл для записи")
                     }
                 }
-                res.onSuccess { viewModel.showBanner("Резервная копия сохранена") }
+                res.onSuccess { viewModel.showBanner(if (targetPid == null) "Резервная копия сохранена" else "Плейлист сохранён в JSON") }
                     .onFailure { viewModel.showBanner("Ошибка сохранения бэкапа: ${it.message}") }
             }
         }
@@ -502,7 +504,10 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = { createBackupLauncher.launch("tuneark_backup.json") },
+                        onClick = {
+                            pendingBackupPlaylistId = null
+                            createBackupLauncher.launch("tuneark_backup.json")
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     ) { Text("Бэкап в файл") }
@@ -511,6 +516,16 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f)
                     ) { Text("Из файла") }
+                }
+                if (selectedId != null) {
+                    OutlinedButton(
+                        onClick = {
+                            pendingBackupPlaylistId = selectedId
+                            createBackupLauncher.launch("tuneark_playlist.json")
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Экспорт выбранного плейлиста (.json)") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(

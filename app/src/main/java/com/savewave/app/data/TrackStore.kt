@@ -719,7 +719,8 @@ class TrackStore private constructor(
     fun updateAtmosphere(
         fogSpeed: Float? = null,
         fogIntensity: Float? = null,
-        subtleAnimations: Boolean? = null
+        subtleAnimations: Boolean? = null,
+        dynamicCoverFog: Boolean? = null
     ) {
         synchronized(lock) {
             val cur = _state.value
@@ -730,7 +731,8 @@ class TrackStore private constructor(
             val next = cur.copy(
                 fogSpeed = cleanSpeed,
                 fogIntensity = cleanIntensity,
-                subtleAnimations = subtleAnimations ?: cur.subtleAnimations
+                subtleAnimations = subtleAnimations ?: cur.subtleAnimations,
+                dynamicCoverFog = dynamicCoverFog ?: cur.dynamicCoverFog
             )
             if (next == cur) return
             _state.value = next
@@ -1340,57 +1342,73 @@ class TrackStore private constructor(
 
     fun exportBackupJson(): String {
         val cur = _state.value
-        val dto = TuneArkBackupDto(
-            qualityMode = cur.qualityMode,
-            exportTemplate = cur.exportTemplate,
-            amoledTheme = cur.amoledTheme,
-            themeId = cur.effectiveTheme,
-            customTheme = cur.customTheme,
-            skipSilence = cur.skipSilence,
-            crossfadeSec = cur.crossfadeSec,
-            replayGainEnabled = cur.replayGainEnabled,
-            autoResumeBluetooth = cur.autoResumeBluetooth,
-            wifiOnlyDownloads = cur.wifiOnlyDownloads,
-            likedTrackKeys = cur.likedTrackKeys,
-            fogSpeed = cur.effectiveFogSpeed,
-            fogIntensity = cur.effectiveFogIntensity,
-            subtleAnimations = cur.subtleAnimations,
-            customBgDim = cur.effectiveCustomBgDim,
-            customBgBlurDp = cur.effectiveCustomBgBlurDp,
-            customBgFogOverlay = cur.customBgFogOverlay,
-            defaultEq = cur.defaultEq,
-            bluetoothEqProfiles = cur.bluetoothEqProfiles,
-            playlists = cur.playlists,
-            tracks = cur.tracks.map { t ->
-                BackupTrackDto(
-                    id = t.id,
-                    playlistId = t.playlistId,
-                    artist = t.artist,
-                    title = t.title,
-                    albumName = t.albumName,
-                    ymTrackId = t.ymTrackId,
-                    durationSec = t.durationSec,
-                    sourcePlatform = t.sourcePlatform,
-                    originalAvailable = t.originalAvailable,
-                    coverUrl = t.coverUrl,
-                    healedSource = t.healedSource,
-                    healedUrl = t.healedUrl,
-                    matchConfidence = t.matchConfidence,
-                    lyricsOffsetMs = t.lyricsOffsetMs,
-                    replayGainDb = t.replayGainDb,
-                    userEdited = t.userEdited,
-                    folderName = t.folderName,
-                    addedAtEpochMs = t.addedAtEpochMs,
-                    clipStartMs = t.clipStartMs,
-                    clipEndMs = t.clipEndMs,
-                    playCount = t.playCount,
-                    totalListenedMs = t.totalListenedMs,
-                    lastPlayedAtMs = t.lastPlayedAtMs
-                )
-            }
-        )
+        val dto = buildBackupDto(cur, cur.playlists, cur.tracks, includeSettings = true)
         return json.encodeToString(dto)
     }
+
+    fun exportPlaylistBackupJson(playlistId: String): String {
+        val cur = _state.value
+        val targetPlaylists = cur.playlists.filter { it.id == playlistId }
+        val targetTracks = cur.tracks.filter { it.playlistId == playlistId }
+        val dto = buildBackupDto(cur, targetPlaylists, targetTracks, includeSettings = false)
+        return json.encodeToString(dto)
+    }
+
+    private fun buildBackupDto(
+        cur: AppDatabaseState,
+        playlists: List<PlaylistEntry>,
+        tracks: List<TrackItem>,
+        includeSettings: Boolean
+    ): TuneArkBackupDto = TuneArkBackupDto(
+        qualityMode = cur.qualityMode,
+        exportTemplate = cur.exportTemplate,
+        amoledTheme = cur.amoledTheme,
+        themeId = cur.effectiveTheme,
+        customTheme = cur.customTheme,
+        skipSilence = cur.skipSilence,
+        crossfadeSec = cur.crossfadeSec,
+        replayGainEnabled = cur.replayGainEnabled,
+        autoResumeBluetooth = cur.autoResumeBluetooth,
+        wifiOnlyDownloads = cur.wifiOnlyDownloads,
+        likedTrackKeys = if (includeSettings) cur.likedTrackKeys else emptySet(),
+        fogSpeed = cur.effectiveFogSpeed,
+        fogIntensity = cur.effectiveFogIntensity,
+        subtleAnimations = cur.subtleAnimations,
+        customBgDim = cur.effectiveCustomBgDim,
+        customBgBlurDp = cur.effectiveCustomBgBlurDp,
+        customBgFogOverlay = cur.customBgFogOverlay,
+        defaultEq = if (includeSettings) cur.defaultEq else null,
+        bluetoothEqProfiles = if (includeSettings) cur.bluetoothEqProfiles else emptyMap(),
+        dynamicCoverFog = cur.dynamicCoverFog,
+        playlists = playlists,
+        tracks = tracks.map { t ->
+            BackupTrackDto(
+                id = t.id,
+                playlistId = t.playlistId,
+                artist = t.artist,
+                title = t.title,
+                albumName = t.albumName,
+                ymTrackId = t.ymTrackId,
+                durationSec = t.durationSec,
+                sourcePlatform = t.sourcePlatform,
+                originalAvailable = t.originalAvailable,
+                coverUrl = t.coverUrl,
+                healedSource = t.healedSource,
+                healedUrl = t.healedUrl,
+                matchConfidence = t.matchConfidence,
+                lyricsOffsetMs = t.lyricsOffsetMs,
+                replayGainDb = t.replayGainDb,
+                userEdited = t.userEdited,
+                folderName = t.folderName,
+                addedAtEpochMs = t.addedAtEpochMs,
+                clipStartMs = t.clipStartMs,
+                clipEndMs = t.clipEndMs,
+                playCount = t.playCount,
+                totalListenedMs = t.totalListenedMs,
+                lastPlayedAtMs = t.lastPlayedAtMs
+            )
+        }
+    )
 
     fun importBackupJson(rawJson: String, mergeOnly: Boolean = false): Result<SyncResult> = runCatching {
         val dto = json.decodeFromString<TuneArkBackupDto>(rawJson)
@@ -1492,7 +1510,8 @@ class TrackStore private constructor(
                     customBgBlurDp = if (dto.customBgBlurDp.isFinite()) dto.customBgBlurDp.coerceIn(0f, 28f) else cur.effectiveCustomBgBlurDp,
                     customBgFogOverlay = dto.customBgFogOverlay,
                     defaultEq = dto.defaultEq ?: cur.defaultEq,
-                    bluetoothEqProfiles = if (dto.bluetoothEqProfiles.isNotEmpty()) dto.bluetoothEqProfiles.entries.toList().takeLast(30).associate { it.key to it.value } else cur.bluetoothEqProfiles
+                    bluetoothEqProfiles = if (dto.bluetoothEqProfiles.isNotEmpty()) dto.bluetoothEqProfiles.entries.toList().takeLast(30).associate { it.key to it.value } else cur.bluetoothEqProfiles,
+                    dynamicCoverFog = dto.dynamicCoverFog
                 )
             }
             val nextState = sanitizeMissingFiles(baseNext)

@@ -69,6 +69,35 @@ internal fun deterministicArtworkPair(seed: String): Pair<Color, Color> {
     return FALLBACK_ART_GRADIENTS[idx]
 }
 
+internal fun extractBitmapGlowPair(bitmap: Bitmap): Pair<Color, Color>? {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+    val primary = extractBitmapTintColor(bitmap) ?: return null
+    return runCatching {
+        val w = bitmap.width
+        val h = bitmap.height
+        val px = bitmap.getPixel((w * 0.72f).toInt().coerceIn(0, w - 1), (h * 0.68f).toInt().coerceIn(0, h - 1))
+        val sec = Color(
+            red = ((px shr 16) and 0xFF),
+            green = ((px shr 8) and 0xFF),
+            blue = (px and 0xFF)
+        )
+        primary to sec
+    }.getOrElse { primary to primary }
+}
+
+private val TRACK_TINT_CACHE = android.util.LruCache<String, Int>(256)
+
+internal fun cachedTrackTintArgb(cacheKey: String): Int? =
+    TRACK_TINT_CACHE.get(cacheKey)?.takeIf { it != Int.MIN_VALUE }
+
+internal fun cacheTrackTintArgb(cacheKey: String, argb: Int) {
+    if (argb != Int.MIN_VALUE) TRACK_TINT_CACHE.put(cacheKey, argb)
+}
+
+internal fun clearTrackTintCache() {
+    TRACK_TINT_CACHE.evictAll()
+}
+
 internal fun extractBitmapTintColor(bitmap: Bitmap): Color? {
     if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
     return runCatching {

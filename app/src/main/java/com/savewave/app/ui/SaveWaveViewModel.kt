@@ -3,9 +3,15 @@ package com.savewave.app.ui
 import android.app.Application
 import android.content.ComponentName
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -39,6 +45,7 @@ import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.station.DiscoveredStation
 import com.savewave.app.station.StationCastUiState
 import com.savewave.app.station.StationConnStatus
+import java.io.ByteArrayOutputStream
 import java.io.File
 import com.savewave.app.recognize.ShazamMatchResult
 import com.savewave.app.recognize.ShazamRecognizer
@@ -69,7 +76,8 @@ data class QueueTrackUi(
     val trackId: String,
     val title: String,
     val artist: String,
-    val coverUrl: String?
+    val coverUrl: String?,
+    val queueKey: String = "${index}_$trackId"
 )
 
 data class LyricsUiState(
@@ -294,6 +302,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val _coverBitmap = MutableStateFlow<Bitmap?>(null)
     val coverBitmap: StateFlow<Bitmap?> = _coverBitmap.asStateFlow()
 
+    private val _coverGlowTint = MutableStateFlow<Pair<Color, Color>?>(null)
+    val coverGlowTint: StateFlow<Pair<Color, Color>?> = _coverGlowTint.asStateFlow()
+
+    private val _artworkRevision = MutableStateFlow(0)
+    val artworkRevision: StateFlow<Int> = _artworkRevision.asStateFlow()
+
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
@@ -416,7 +430,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                     trackId = mi.mediaId,
                     title = m.title?.toString()?.takeIf { it.isNotBlank() } ?: "Трек ${idx + 1}",
                     artist = m.artist?.toString()?.takeIf { it.isNotBlank() } ?: "TuneArk",
-                    coverUrl = m.extras?.getString("coverUrl")
+                    coverUrl = m.extras?.getString("coverUrl"),
+                    queueKey = m.extras?.getString("queueUid")?.takeIf { it.isNotBlank() } ?: "${idx}_${mi.mediaId}"
                 )
             }
         } else {
@@ -487,12 +502,14 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         mediaLoadJob?.cancel()
         if (trackId == null) {
             _coverBitmap.value = null
+            _coverGlowTint.value = null
             _lyricsState.value = LyricsUiState()
             return
         }
         val track = store.state.value.tracks.firstOrNull { it.id == trackId }
         mediaLoadJob = viewModelScope.launch {
             _coverBitmap.value = null
+            _coverGlowTint.value = null
             _lyricsState.value = LyricsUiState(trackId = trackId, isLoading = true)
             val title = track?.title ?: _playerState.value.title
             val artist = track?.artist ?: _playerState.value.artist
@@ -505,8 +522,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
                 maxPx = 512,
                 allowFallbackLookup = true
             )
+            val glow = if (bmp != null && !bmp.isRecycled) {
+                withContext(Dispatchers.Default) { extractBitmapGlowPair(bmp) }
+            } else null
             if (lastLoadedTrackId == trackId) {
                 _coverBitmap.value = bmp
+                _coverGlowTint.value = glow
             }
             val lyrics = if (track != null) app.artworkLyricsRepo.getOrFetchLyrics(track) else null
             if (lastLoadedTrackId == trackId) {
@@ -990,6 +1011,24 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val mc = controller ?: return
+        val count = mc.mediaItemCount
+        if (fromIndex !in 0 until count || toIndex !in 0 until count || fromIndex == toIndex) return
+        mc.moveMediaItem(fromIndex, toIndex)
+        queueDirty = true
+        syncPlayerUi()
+    }
+
+    fun removeQueueItem(index: Int) {
+        val mc = controller ?: return
+        val count = mc.mediaItemCount
+        if (index !in 0 until count) return
+        mc.removeMediaItem(index)
+        queueDirty = true
+        syncPlayerUi()
+    }
+
     fun setPlaybackSpeed(speed: Float) =
         setPlaybackParams(speed = speed, pitch = _playerState.value.playbackPitch)
 
@@ -1167,8 +1206,9 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun updateAtmosphere(
         fogSpeed: Float? = null,
         fogIntensity: Float? = null,
-        subtleAnimations: Boolean? = null
-    ) = store.updateAtmosphere(fogSpeed, fogIntensity, subtleAnimations)
+        subtleAnimations: Boolean? = null,
+        dynamicCoverFog: Boolean? = null
+    ) = store.updateAtmosphere(fogSpeed, fogIntensity, subtleAnimations, dynamicCoverFog)
 
     fun saveCustomTheme(config: CustomThemeConfig, activate: Boolean = true) =
         store.updateCustomTheme(config, activate)
@@ -1441,7 +1481,138 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun buildBackupJson(): String = backupExport.buildBackupJson()
+    fun startSimilarWave(track: TrackItem) = dailyMixLib.startSimilarWave(track)
+
+    fun startSimilarWaveById(trackId: String?) {
+        val tr = trackId?.let { id -> store.state.value.tracks.firstOrNull { it.id == id } } ?: return
+        dailyMixLib.startSimilarWave(tr)
+    }
+
+    fun buildBackupJson(playlistId: String? = null): String =
+        if (playlistId.isNullOrBlank()) backupExport.buildBackupJson()
+        else store.exportPlaylistBackupJson(playlistId)
+
+    fun embedTrackCoverFromUri(trackId: String, imageUri: Uri) {
+        val track = store.state.value.tracks.firstOrNull { it.id == trackId } ?: return
+        val path = track.localPath?.takeIf { it.isNotBlank() && !it.startsWith("content://") } ?: run {
+            _bannerMessage.value = "Обложку можно вшить только в скачанный файл"
+            return
+        }
+        val audioFile = File(path)
+        if (!audioFile.isFile) {
+            _bannerMessage.value = "Аудиофайл не найден на диске"
+            return
+        }
+        viewModelScope.launch {
+            _busyMessage.value = "Вшиваем обложку в тег…"
+            try {
+                val jpegBytes = withContext(Dispatchers.IO) { decodeAndEncodeCoverJpeg(imageUri, maxDimPx = 600) }
+                if (jpegBytes == null || jpegBytes.isEmpty()) {
+                    _bannerMessage.value = "Не удалось прочитать выбранное изображение"
+                    return@launch
+                }
+                val mc = controller
+                val needRelease = mc != null && (0 until mc.mediaItemCount).any { mc.getMediaItemAt(it).mediaId == trackId }
+                val savedItems = if (needRelease && mc != null) List(mc.mediaItemCount) { mc.getMediaItemAt(it) } else emptyList()
+                val savedIdx = if (needRelease && mc != null) mc.currentMediaItemIndex.coerceAtLeast(0) else 0
+                val savedPos = if (needRelease && mc != null) mc.currentPosition.coerceAtLeast(0L) else 0L
+                val wasPlaying = if (needRelease && mc != null) (mc.isPlaying || mc.playWhenReady) else false
+                if (needRelease && mc != null) {
+                    mc.stop()
+                    mc.clearMediaItems()
+                }
+                val ok = try {
+                    val ext = track.localExt ?: audioFile.extension
+                    withContext(Dispatchers.IO) { AudioTagWriter.writeCoverBytesIfSupported(audioFile, ext, jpegBytes) }
+                } finally {
+                    if (needRelease && mc != null && savedItems.isNotEmpty() && mc.mediaItemCount == 0) {
+                        val byId = store.state.value.tracks.associateBy { it.id }
+                        val restored = savedItems.map { mi ->
+                            byId[mi.mediaId]?.let { SaveWaveMediaService.toPlayableMediaItem(it) } ?: mi
+                        }
+                        if (restored.isNotEmpty()) {
+                            mc.playWhenReady = wasPlaying
+                            mc.setMediaItems(restored, savedIdx.coerceIn(0, restored.lastIndex), savedPos)
+                            mc.prepare()
+                            queueDirty = true
+                            syncPlayerUi()
+                        }
+                    }
+                }
+                if (ok) {
+                    app.artworkLyricsRepo.clearMemCache()
+                    clearTrackTintCache()
+                    _artworkRevision.value = _artworkRevision.value + 1
+                    if (lastLoadedTrackId == trackId) {
+                        loadArtworkAndLyricsForTrack(trackId, _playerState.value.coverUrl)
+                    }
+                    _bannerMessage.value = "Обложка вшита в файл"
+                } else {
+                    _bannerMessage.value = "Формат файла не поддерживает запись обложки"
+                }
+            } finally {
+                _busyMessage.value = null
+            }
+        }
+    }
+
+    private fun decodeAndEncodeCoverJpeg(imageUri: Uri, maxDimPx: Int = 600): ByteArray? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val src = ImageDecoder.createSource(app.contentResolver, imageUri)
+            val bmp = ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                val w = info.size.width
+                val h = info.size.height
+                if (w > maxDimPx || h > maxDimPx) {
+                    val scale = maxDimPx.toFloat() / maxOf(w, h).toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+            return@runCatching try {
+                ByteArrayOutputStream().use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 88, out); out.toByteArray() }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        app.contentResolver.openInputStream(imageUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var sample = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sample > maxDimPx * 2) sample *= 2
+        val raw = app.contentResolver.openInputStream(imageUri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return@runCatching null
+        val orient = app.contentResolver.openInputStream(imageUri)?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+        val angle = when (orient) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val curMax = maxOf(raw.width, raw.height)
+        val scale = if (curMax > maxDimPx) maxDimPx.toFloat() / curMax.toFloat() else 1f
+        val finalBmp = if (angle != 0f || scale < 1f) {
+            val m = Matrix().apply {
+                if (angle != 0f) postRotate(angle)
+                if (scale < 1f) postScale(scale, scale)
+            }
+            val transformed = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+            if (transformed !== raw) raw.recycle()
+            transformed
+        } else raw
+        try {
+            ByteArrayOutputStream().use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out); out.toByteArray() }
+        } finally {
+            finalBmp.recycle()
+        }
+    }.getOrNull()
 
     fun restoreBackupJson(rawJson: String, mergeOnly: Boolean = false) =
         backupExport.restoreBackupJson(rawJson, mergeOnly)

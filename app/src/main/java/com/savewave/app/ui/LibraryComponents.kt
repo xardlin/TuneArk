@@ -343,12 +343,13 @@ fun ThemePickerDialog(
     fogSpeed: Float = 0.35f,
     fogIntensity: Float = 0.70f,
     subtleAnimations: Boolean = true,
+    dynamicCoverFog: Boolean = true,
     hasCustomBackground: Boolean = false,
     customBgDim: Float = 0.45f,
     customBgBlurDp: Float = 0f,
     customBgFogOverlay: Boolean = true,
     onSelect: (AppThemeId) -> Unit,
-    onUpdateAtmosphere: (fogSpeed: Float?, fogIntensity: Float?, subtleAnimations: Boolean?) -> Unit = { _, _, _ -> },
+    onUpdateAtmosphere: (fogSpeed: Float?, fogIntensity: Float?, subtleAnimations: Boolean?, dynamicCoverFog: Boolean?) -> Unit = { _, _, _, _ -> },
     onPickCustomBackground: () -> Unit = {},
     onClearCustomBackground: () -> Unit = {},
     onUpdateCustomBackground: (dim: Float?, blurDp: Float?, fogOverlay: Boolean?) -> Unit = { _, _, _ -> },
@@ -358,6 +359,7 @@ fun ThemePickerDialog(
     var localSpeed by remember(fogSpeed) { mutableFloatStateOf(fogSpeed.coerceIn(0f, 1.5f)) }
     var localIntensity by remember(fogIntensity) { mutableFloatStateOf(fogIntensity.coerceIn(0f, 1.4f)) }
     var localAnim by remember(subtleAnimations) { mutableStateOf(subtleAnimations) }
+    var localDynFog by remember(dynamicCoverFog) { mutableStateOf(dynamicCoverFog) }
     var localBgDim by remember(customBgDim) { mutableFloatStateOf(customBgDim.coerceIn(0f, 0.90f)) }
     var localBgBlur by remember(customBgBlurDp) { mutableFloatStateOf(customBgBlurDp.coerceIn(0f, 28f)) }
     var localBgFog by remember(customBgFogOverlay) { mutableStateOf(customBgFogOverlay) }
@@ -405,7 +407,28 @@ fun ThemePickerDialog(
                         checked = localAnim,
                         onCheckedChange = {
                             localAnim = it
-                            onUpdateAtmosphere(null, null, it)
+                            onUpdateAtmosphere(null, null, it, null)
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Туман в цветах обложки", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Оттенки текущего трека в фоне",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = localDynFog,
+                        onCheckedChange = {
+                            localDynFog = it
+                            onUpdateAtmosphere(null, null, null, it)
                         }
                     )
                 }
@@ -426,7 +449,7 @@ fun ThemePickerDialog(
                             value = localSpeed,
                             onValueChange = {
                                 localSpeed = it
-                                onUpdateAtmosphere(it, null, null)
+                                onUpdateAtmosphere(it, null, null, null)
                             },
                             valueRange = 0f..1.5f
                         )
@@ -448,7 +471,7 @@ fun ThemePickerDialog(
                         value = localIntensity,
                         onValueChange = {
                             localIntensity = it
-                            onUpdateAtmosphere(null, it, null)
+                            onUpdateAtmosphere(null, it, null, null)
                         },
                         valueRange = 0f..1.4f
                     )
