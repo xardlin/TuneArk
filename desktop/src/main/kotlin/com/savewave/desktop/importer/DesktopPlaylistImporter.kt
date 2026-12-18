@@ -45,11 +45,20 @@ class DesktopPlaylistImporter(
         }
     }
 
-    suspend fun importUrl(rawUrl: String): Result<Pair<PlaylistEntry, List<TrackItem>>> = withContext(Dispatchers.IO) {
+    suspend fun importUrl(
+        rawUrl: String,
+        ymOAuthToken: String = ""
+    ): Result<Pair<PlaylistEntry, List<TrackItem>>> = withContext(Dispatchers.IO) {
         try {
             val trimmed = rawUrl.trim()
+            if (trimmed.equals("likes", ignoreCase = true)) {
+                val (pl, rawTracks) = ymImporter.importFromUrlOrLikes("likes", ymOAuthToken.trim()).getOrThrow()
+                val deduped = dedupeTracks(rawTracks)
+                require(deduped.isNotEmpty()) { "В «Мне нравится» не найдено треков" }
+                return@withContext Result.success(pl to deduped)
+            }
             require(trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
-                "Укажите HTTPS-ссылку на плейлист или трек"
+                "Укажите HTTPS-ссылку на плейлист или трек (или «likes» с токеном ЯМ)"
             }
             require(UrlSafety.isSafePublicHttpsUrl(trimmed, vkHostsOnly = false)) {
                 "Разрешены только публичные HTTPS-ссылки"
@@ -62,7 +71,7 @@ class DesktopPlaylistImporter(
 
             val res: Result<Pair<PlaylistEntry, List<TrackItem>>> = when (resolved) {
                 is ResolvedLink.VkPlaylist -> vkImporter.importPublicUrl(resolved.canonicalUrl)
-                is ResolvedLink.YandexMusic -> ymImporter.importFromUrlOrLikes(resolved.canonicalUrl)
+                is ResolvedLink.YandexMusic -> ymImporter.importFromUrlOrLikes(resolved.canonicalUrl, ymOAuthToken.trim())
                 is ResolvedLink.Spotify -> multiImporter.importSpotify(resolved)
                 is ResolvedLink.Deezer -> multiImporter.importDeezer(resolved)
                 is ResolvedLink.AppleMusic -> multiImporter.importAppleMusic(resolved)
@@ -112,6 +121,25 @@ class DesktopPlaylistImporter(
             val tracks = dedupeTracks(resolveM3uLocalPaths(file.parentFile, text, pid))
             require(tracks.isNotEmpty()) { "Файл не содержит распознанных треков" }
             val entry = PlaylistEntry(id = pid, name = file.nameWithoutExtension.ifBlank { "M3U Плейлист" }, sourcePlatform = SourcePlatform.M3U)
+            Result.success(entry to tracks)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun importTextList(
+        playlistName: String,
+        rawText: String
+    ): Result<Pair<PlaylistEntry, List<TrackItem>>> = withContext(Dispatchers.IO) {
+        try {
+            val pid = "txt_" + UUID.randomUUID().toString().take(8)
+            val parsed = PlaylistParsers.parseM3uOrText(pid, rawText, SourcePlatform.MANUAL)
+            val tracks = dedupeTracks(parsed)
+            require(tracks.isNotEmpty()) { "В списке не распознано ни одного трека (формат: Исполнитель - Название)" }
+            val cleanName = playlistName.trim().ifBlank { "Импортированный список" }.take(80)
+            val entry = PlaylistEntry(id = pid, name = cleanName, sourcePlatform = SourcePlatform.MANUAL)
             Result.success(entry to tracks)
         } catch (ce: CancellationException) {
             throw ce

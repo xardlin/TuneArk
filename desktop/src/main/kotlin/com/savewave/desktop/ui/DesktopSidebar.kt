@@ -83,8 +83,10 @@ fun DesktopSidebar(
                     Text("Офлайн медиатека", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
                 if (hasUpdateBadge) {
-                    IconButton(onClick = { onSelectSection(DesktopNavSection.SETTINGS) }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.SystemUpdateAlt, contentDescription = "Обновление", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    DesktopTooltip("Доступно обновление TuneArk") {
+                        IconButton(onClick = { onSelectSection(DesktopNavSection.SETTINGS) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.SystemUpdateAlt, contentDescription = "Обновление", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -114,8 +116,10 @@ fun DesktopSidebar(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onOpenNewPlaylist, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Default.Add, contentDescription = "Создать плейлист", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                DesktopTooltip("Создать новый плейлист") {
+                    IconButton(onClick = onOpenNewPlaylist, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = "Создать плейлист", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
@@ -131,15 +135,19 @@ fun DesktopSidebar(
             }
 
             HorizontalDivider(color = pal.cardBorder)
-            OutlinedButton(enabled = !isImporting, onClick = onPickFolder, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(36.dp)) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Открыть папку", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            DesktopTooltip("Сканировать локальную папку с аудио (или перетащите файлы в окно)") {
+                OutlinedButton(enabled = !isImporting, onClick = onPickFolder, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(36.dp)) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Открыть папку", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                }
             }
-            OutlinedButton(enabled = !isImporting, onClick = onOpenImport, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(36.dp)) {
-                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (isImporting) "Импорт…" else "Ссылка / M3U", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            DesktopTooltip("Перенести плейлисты из ЯМ (включая лайки), ВК, Spotify, YouTube, SoundCloud, M3U/CUE") {
+                OutlinedButton(enabled = !isImporting, onClick = onOpenImport, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(36.dp)) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isImporting) "Импорт…" else "Импорт ЯМ / ВК", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

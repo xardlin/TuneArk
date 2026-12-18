@@ -27,6 +27,9 @@ dependencies {
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation("net.java.dev.jna:jna:5.15.0")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
+    implementation("com.github.hypfvieh:dbus-java-core:5.1.1")
+    implementation("com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.1.1")
+    implementation("org.slf4j:slf4j-nop:2.0.16")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
@@ -40,7 +43,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("appResources"))
             packageName = "TuneArk"
-            packageVersion = "1.3.0"
+            packageVersion = "1.4.0"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 
@@ -51,7 +54,9 @@ compose.desktop {
                 "java.management",
                 "java.naming",
                 "java.sql",
+                "java.xml",
                 "jdk.crypto.ec",
+                "jdk.net",
                 "jdk.unsupported"
             )
 

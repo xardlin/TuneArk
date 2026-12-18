@@ -5,20 +5,32 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -33,8 +45,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import javax.swing.JFileChooser
 import com.savewave.app.cast.DlnaCastClient
@@ -61,6 +77,7 @@ import com.savewave.app.sync.LanSyncServer
 import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.healer.DesktopHealManager
 import com.savewave.desktop.importer.DesktopPlaylistImporter
 import com.savewave.desktop.media.DesktopArtworkAndLyrics
 import com.savewave.desktop.media.DesktopArtworkData
@@ -90,6 +107,10 @@ fun TuneArkDesktopApp(
     brandIcon: Painter,
     volume01: Float,
     animateFog: Boolean = true,
+    hostWindow: java.awt.Window? = null,
+    searchFocusRequestSignal: Int = 0,
+    onTextInputActiveChanged: (Boolean) -> Unit = {},
+    onArtworkPathChanged: (String?) -> Unit = {},
     onVolumeChange: (Float) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -107,6 +128,9 @@ fun TuneArkDesktopApp(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<com.savewave.app.model.PlaylistEntry?>(null) }
+    var isDraggingFiles by remember { mutableStateOf(false) }
+    var searchFieldFocused by remember { mutableStateOf(false) }
+    var internalSearchFocusSignal by remember { mutableIntStateOf(0) }
 
     var isSyncing by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -116,6 +140,8 @@ fun TuneArkDesktopApp(
     val dlnaClient = remember { DlnaCastClient() }
     val googleCastClient = remember { GoogleCastV2Client() }
     val artworkLyricsRepo = remember { DesktopArtworkAndLyrics(store.dataDir) }
+    val healManager = remember { DesktopHealManager(store, artworkLyricsRepo) }
+    val healQueueState by healManager.queueState.collectAsState()
     val playlistImporter = remember { DesktopPlaylistImporter() }
     val updateHttp = remember { OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build() }
     var updateInfo by remember { mutableStateOf<DesktopReleaseCheckResult?>(null) }
@@ -124,9 +150,28 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.3.0"
+    val currentAppVersion = "1.4.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
+
+    LaunchedEffect(searchFocusRequestSignal) {
+        if (searchFocusRequestSignal > 0) {
+            if (activeSection != DesktopNavSection.LIBRARY && activeSection != DesktopNavSection.FAVORITES) {
+                activeSection = DesktopNavSection.LIBRARY
+            }
+            internalSearchFocusSignal++
+        }
+    }
+
+    LaunchedEffect(searchFieldFocused, showCreatePlaylist, showImportDialog, playlistToRename, activeSection) {
+        val textActive = searchFieldFocused ||
+            showCreatePlaylist ||
+            showImportDialog ||
+            playlistToRename != null ||
+            activeSection == DesktopNavSection.SYNC ||
+            activeSection == DesktopNavSection.SETTINGS
+        onTextInputActiveChanged(textActive)
+    }
 
     LaunchedEffect(Unit) {
         val sec = withContext(Dispatchers.IO) { store.loadSecrets() }
@@ -161,6 +206,7 @@ fun TuneArkDesktopApp(
 
     DisposableEffect(Unit) {
         onDispose {
+            healManager.dispose()
             googleCastClient.disconnect()
             artworkLyricsRepo.close()
         }
@@ -172,6 +218,7 @@ fun TuneArkDesktopApp(
             currentArtwork = null
             currentLyrics = DesktopLyricsResult()
             lyricsLoading = false
+            onArtworkPathChanged(null)
             return@LaunchedEffect
         }
         lyricsLoading = true
@@ -179,8 +226,10 @@ fun TuneArkDesktopApp(
             coroutineScope {
                 val artJob = async { artworkLyricsRepo.loadArtwork(tr) }
                 val lyrJob = async { artworkLyricsRepo.loadLyrics(tr) }
+                val artFileJob = async { artworkLyricsRepo.resolveArtworkCacheFile(tr) }
                 currentArtwork = artJob.await()
                 currentLyrics = lyrJob.await()
+                onArtworkPathChanged(artFileJob.await()?.absolutePath)
             }
         } finally {
             lyricsLoading = false
@@ -203,16 +252,23 @@ fun TuneArkDesktopApp(
             }
         }
     }
-    val runImportUrl: (String) -> Unit = { rawUrl ->
+    val runImportUrl: (String, String) -> Unit = { rawUrl, ymToken ->
         if (!isImporting) {
             isImporting = true
             scope.launch {
                 try {
-                    playlistImporter.importUrl(rawUrl).onSuccess { (pl, tracks) ->
+                    val cleanToken = ymToken.trim()
+                    if (cleanToken.isNotBlank()) {
+                        withContext(Dispatchers.IO) { store.saveSecrets { it.copy(ymOAuthToken = cleanToken) } }
+                    }
+                    val effectiveToken = cleanToken.ifBlank { withContext(Dispatchers.IO) { store.loadSecrets().ymOAuthToken } }
+                    playlistImporter.importUrl(rawUrl, effectiveToken).onSuccess { (pl, tracks) ->
                         val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
                         selectedPlaylistId = pl.id
                         activeSection = DesktopNavSection.LIBRARY
-                        snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
+                        val missing = tracks.count { !it.isPlayableOffline }
+                        val hint = if (missing > 0) " — нажмите «Скачать ($missing)» для офлайн-загрузки" else ""
+                        snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков$hint")
                     }.onFailure { snackbar.showSnackbar("Импорт: ${it.message}") }
                 } finally { isImporting = false }
             }
@@ -232,6 +288,61 @@ fun TuneArkDesktopApp(
                 } finally { isImporting = false }
             }
         }
+    }
+    val runImportTextList: (String, String) -> Unit = { plName, rawText ->
+        if (!isImporting) {
+            isImporting = true
+            scope.launch {
+                try {
+                    playlistImporter.importTextList(plName, rawText).onSuccess { (pl, tracks) ->
+                        val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                        selectedPlaylistId = pl.id
+                        activeSection = DesktopNavSection.LIBRARY
+                        snackbar.showSnackbar("Создан «${pl.name}»: +${s.added} треков — нажмите «Скачать»")
+                    }.onFailure { snackbar.showSnackbar("Список: ${it.message}") }
+                } finally { isImporting = false }
+            }
+        }
+    }
+    val runHandleDroppedFiles: (List<File>) -> Unit = { dropped ->
+        scope.launch {
+            var addedAudio = 0
+            var importedPlaylists = 0
+            val singleAudioFiles = mutableListOf<File>()
+            for (f in dropped) {
+                when {
+                    f.isDirectory -> addedAudio += store.scanLocalFolder(f)
+                    f.isFile && f.extension.lowercase() in setOf("m3u", "m3u8", "cue") -> {
+                        playlistImporter.importPlaylistFile(f).onSuccess { (pl, tracks) ->
+                            withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                            selectedPlaylistId = pl.id
+                            activeSection = DesktopNavSection.LIBRARY
+                            importedPlaylists++
+                        }
+                    }
+                    f.isFile && f.extension.lowercase() in DesktopTrackStore.SUPPORTED_EXTS -> singleAudioFiles += f
+                }
+            }
+            if (singleAudioFiles.isNotEmpty()) {
+                addedAudio += store.importLocalAudioFiles(singleAudioFiles, targetPlaylistId = selectedPlaylistId)
+            }
+            val msg = buildList {
+                if (addedAudio > 0) add("аудиофайлов: +$addedAudio")
+                if (importedPlaylists > 0) add("плейлистов: +$importedPlaylists")
+            }.joinToString(", ")
+            snackbar.showSnackbar(
+                if (msg.isNotBlank()) "Добавлено перетаскиванием ($msg)"
+                else "Не найдено поддерживаемых аудиофайлов или M3U/CUE"
+            )
+        }
+    }
+
+    if (hostWindow != null) {
+        InstallDesktopFileDropTarget(
+            window = hostWindow,
+            onDraggingChanged = { isDraggingFiles = it },
+            onFilesDropped = runHandleDroppedFiles
+        )
     }
 
     DesktopLiquidBackdrop(
@@ -280,11 +391,30 @@ fun TuneArkDesktopApp(
                                 favoritesOnly = activeSection == DesktopNavSection.FAVORITES,
                                 selectedPlaylistId = selectedPlaylistId,
                                 isImporting = isImporting,
+                                healQueueState = healQueueState,
+                                searchFocusSignal = internalSearchFocusSignal,
+                                onSearchFocusChanged = { searchFieldFocused = it },
                                 onClearPlaylistFilter = { selectedPlaylistId = null },
                                 onPickFolder = { if (!isImporting) runPickFolder() },
                                 onOpenImport = { if (!isImporting) showImportDialog = true },
                                 onGoToSyncTab = { activeSection = DesktopNavSection.SYNC; selectedPlaylistId = null },
                                 onPlayQueue = { list, idx -> engine.playQueue(list, idx) },
+                                onHealTrack = { tr ->
+                                    healManager.healSingle(tr) { _, msg ->
+                                        scope.launch { snackbar.showSnackbar(msg) }
+                                    }
+                                },
+                                onHealAllMissing = { list ->
+                                    healManager.healBatch(list) { ok, fail ->
+                                        scope.launch {
+                                            snackbar.showSnackbar("Восстановление завершено: скачано $ok, ошибок $fail")
+                                        }
+                                    }
+                                },
+                                onCancelHeal = {
+                                    healManager.cancelAll()
+                                    scope.launch { snackbar.showSnackbar("Очередь загрузок остановлена") }
+                                },
                                 onToggleLike = { tr -> store.toggleLike(tr) },
                                 onRequestRenamePlaylist = { pl -> playlistToRename = pl },
                                 onDeletePlaylist = { pid ->
@@ -613,7 +743,62 @@ fun TuneArkDesktopApp(
                 },
                 onToggleInspector = { inspectorOpen = !inspectorOpen }
             )
-            SnackbarHost(snackbar)
+        }
+
+        // Overlay Snackbar above bottom dock (never shifts layout or uses light gray surface)
+        val snackPal = LocalDesktopPalette.current
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 114.dp, start = 24.dp, end = 24.dp)
+                .widthIn(max = 560.dp)
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                shape = RoundedCornerShape(14.dp),
+                containerColor = snackPal.colorScheme.surface.copy(alpha = 0.96f),
+                contentColor = snackPal.colorScheme.onSurface,
+                actionColor = snackPal.colorScheme.primary
+            )
+        }
+
+        if (isDraggingFiles) {
+            val dragShape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(snackPal.bgTop.copy(alpha = 0.72f))
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .clip(dragShape)
+                        .background(snackPal.colorScheme.surface.copy(alpha = 0.94f))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, dragShape)
+                        .padding(horizontal = 36.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Default.CloudDownload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        "Отпустите файлы или папки здесь",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Поддерживаются MP3, FLAC, M4A, Opus, OGG, WAV и плейлисты M3U / M3U8 / CUE",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
         if (showCreatePlaylist) {
@@ -654,46 +839,134 @@ fun TuneArkDesktopApp(
         }
 
         if (showImportDialog) {
+            var importTab by remember { mutableIntStateOf(0) }
             var linkText by remember { mutableStateOf("") }
+            var ymToken by remember { mutableStateOf(store.loadSecrets().ymOAuthToken) }
+            var textPlName by remember { mutableStateOf("Мои треки") }
+            var rawTrackList by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { showImportDialog = false },
-                title = { Text("Импорт плейлиста или трека") },
+                title = { Text("Перенос музыки и импорт") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Вставьте ссылку ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Bandcamp или выберите файл M3U/M3U8/CUE.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        OutlinedTextField(
-                            value = linkText,
-                            onValueChange = { linkText = it },
-                            label = { Text("HTTPS-ссылка") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val chooser = JFileChooser().apply { dialogTitle = "Выберите M3U / M3U8 / CUE файл" }
-                                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                    showImportDialog = false
-                                    chooser.selectedFile?.let(runImportFile)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = importTab == 0, onClick = { importTab = 0 }, label = { Text("ЯМ / ВК / Ссылка") })
+                            FilterChip(selected = importTab == 1, onClick = { importTab = 1 }, label = { Text("Файл M3U/CUE") })
+                            FilterChip(selected = importTab == 2, onClick = { importTab = 2 }, label = { Text("Списком") })
+                        }
+                        when (importTab) {
+                            0 -> {
+                                Text(
+                                    "Вставьте ссылку ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Apple Music или Bandcamp. После импорта нажмите «Скачать» для офлайн-восстановления.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = linkText,
+                                    onValueChange = { linkText = it },
+                                    label = { Text("HTTPS-ссылка или likes (ЯМ)") },
+                                    placeholder = { Text("https://music.yandex.ru/... или https://vk.com/music/...") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = ymToken,
+                                    onValueChange = { ymToken = it },
+                                    label = { Text("OAuth-токен ЯМ (опц.: «Мне нравится» и FLAC/320k)") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        enabled = ymToken.isNotBlank(),
+                                        onClick = {
+                                            val tok = ymToken
+                                            showImportDialog = false
+                                            runImportUrl("likes", tok)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Мои лайки ЯМ") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            showImportDialog = false
+                                            activeSection = DesktopNavSection.SYNC
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Из Android (ВК/ЯМ)") }
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Выбрать файл (.m3u / .m3u8 / .cue)") }
+                                Text(
+                                    "Совет: для закрытых аудио ВКонтакте и входа по паролю/SMS войдите в ВК или ЯМ в TuneArk на телефоне и передайте плейлист на ПК в 1 клик через «Сеть и Cast».",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            1 -> {
+                                Text(
+                                    "Выберите файл плейлиста (.m3u, .m3u8, .cue) или просто перетащите его мышкой в окно TuneArk.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val chooser = JFileChooser().apply { dialogTitle = "Выберите M3U / M3U8 / CUE файл" }
+                                        if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                            showImportDialog = false
+                                            chooser.selectedFile?.let(runImportFile)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Выбрать файл (.m3u / .m3u8 / .cue)") }
+                            }
+                            else -> {
+                                Text(
+                                    "Вставьте список треков построчно («Исполнитель - Название»), а затем нажмите «Скачать» в библиотеке.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = textPlName,
+                                    onValueChange = { textPlName = it },
+                                    label = { Text("Название плейлиста") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = rawTrackList,
+                                    onValueChange = { rawTrackList = it },
+                                    label = { Text("Исполнитель - Название (по строке на трек)") },
+                                    minLines = 4,
+                                    maxLines = 7,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    Button(
-                        enabled = linkText.isNotBlank(),
-                        onClick = {
-                            val u = linkText
-                            showImportDialog = false
-                            runImportUrl(u)
-                        }
-                    ) { Text("Импортировать") }
+                    when (importTab) {
+                        0 -> Button(
+                            enabled = linkText.isNotBlank(),
+                            onClick = {
+                                val u = linkText
+                                val tok = ymToken
+                                showImportDialog = false
+                                runImportUrl(u, tok)
+                            }
+                        ) { Text("Импортировать") }
+                        2 -> Button(
+                            enabled = rawTrackList.isNotBlank(),
+                            onClick = {
+                                val n = textPlName
+                                val body = rawTrackList
+                                showImportDialog = false
+                                runImportTextList(n, body)
+                            }
+                        ) { Text("Создать и добавить") }
+                        else -> Unit
+                    }
                 },
-                dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Отмена") } }
+                dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Закрыть") } }
             )
         }
     }

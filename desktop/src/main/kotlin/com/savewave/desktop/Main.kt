@@ -5,6 +5,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
@@ -111,16 +113,26 @@ fun main() {
         )
     }
     var volume01 by remember { mutableFloatStateOf(1.0f) }
+    var searchFocusSignal by remember { mutableIntStateOf(0) }
+    var textInputActive by remember { mutableStateOf(false) }
+    var currentArtworkPath by remember { mutableStateOf<String?>(null) }
     val db by store.state.collectAsState()
+    val playerState by engine.state.collectAsState()
     val appIconPainter = rememberBrandWindowPainter()
     val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
     val shutdownOnce = remember { AtomicBoolean(false) }
+    val raiseWindowRef = remember { arrayOf<() -> Unit>({}) }
+    val osMediaSessionRef = remember { arrayOfNulls<com.savewave.desktop.media.OsMediaSessionHandle>(1) }
 
-    val globalMediaKeys = remember { SystemMediaBridge.startGlobalMediaKeys(engine) }
+    val onVolUpdate: (Float) -> Unit = { v ->
+        volume01 = v
+        engine.setVolume(v)
+    }
+
     val disposeResources: () -> Unit = remember {
         {
             if (shutdownOnce.compareAndSet(false, true)) {
-                globalMediaKeys.dispose()
+                osMediaSessionRef[0]?.dispose()
                 castMediaServer.stop()
                 webRemoteServer.stop()
                 discovery.stopAll()
@@ -136,13 +148,21 @@ fun main() {
             exitApplication()
         }
     }
+    val osMediaSession = remember {
+        SystemMediaBridge.startOsMediaSession(
+            engine = engine,
+            onRaiseWindow = { raiseWindowRef[0]() },
+            onQuitApp = { EventQueue.invokeLater { shutdownApp() } },
+            onVolumeChange = { v -> EventQueue.invokeLater { onVolUpdate(v) } }
+        ).also { osMediaSessionRef[0] = it }
+    }
     DisposableEffect(Unit) {
         onDispose { disposeResources() }
     }
 
-    val onVolUpdate: (Float) -> Unit = { v ->
-        volume01 = v
-        engine.setVolume(v)
+    LaunchedEffect(playerState.currentTrackId, playerState.isPlaying, playerState.title, playerState.artist, playerState.durationMs, currentArtworkPath, volume01) {
+        val album = playerState.currentTrackId?.let { id -> db.tracks.firstOrNull { it.id == id }?.albumName }
+        osMediaSession.update(playerState, album, currentArtworkPath, volume01)
     }
 
     Window(
@@ -150,17 +170,27 @@ fun main() {
         title = "TuneArk",
         icon = appIconPainter,
         state = windowState,
-        onKeyEvent = { evt ->
+        onPreviewKeyEvent = { evt ->
             SystemMediaBridge.handleKeyEvent(
                 event = evt,
                 engine = engine,
                 currentVolume01 = volume01,
-                onVolumeChange = onVolUpdate
+                onVolumeChange = onVolUpdate,
+                isTextInputFocused = textInputActive,
+                onFocusSearch = { searchFocusSignal++ }
             )
         }
     ) {
         LaunchedEffect(window) {
             window.minimumSize = Dimension(980, 640)
+            raiseWindowRef[0] = {
+                EventQueue.invokeLater {
+                    window.isVisible = true
+                    window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
+                    window.toFront()
+                    window.requestFocus()
+                }
+            }
         }
         SyncNativeWindowChrome(window = window, themeId = db.effectiveTheme)
         DesktopSystemTrayBridge(
@@ -192,6 +222,10 @@ fun main() {
             brandIcon = appIconPainter,
             volume01 = volume01,
             animateFog = !windowState.isMinimized,
+            hostWindow = window,
+            searchFocusRequestSignal = searchFocusSignal,
+            onTextInputActiveChanged = { textInputActive = it },
+            onArtworkPathChanged = { currentArtworkPath = it },
             onVolumeChange = onVolUpdate
         )
     }

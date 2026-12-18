@@ -572,7 +572,10 @@ private fun SaveWaveRoot(
                                 0 -> CrossSearchTab(
                                     vm,
                                     pendingShazamTrigger = pendingShazamTrigger,
-                                    onConsumeShazamTrigger = { pendingShazamTrigger = false }
+                                    onConsumeShazamTrigger = { pendingShazamTrigger = false },
+                                    onOpenVkWebView = { showVkWebView = true },
+                                    onOpenYmWebView = { showYmWebView = true },
+                                    onOpenImportTab = { tabIndex = 1 }
                                 )
                                 1 -> ImportTab(
                                     vm,
@@ -602,7 +605,10 @@ private fun SaveWaveRoot(
                             0 -> CrossSearchTab(
                                 vm,
                                 pendingShazamTrigger = pendingShazamTrigger,
-                                onConsumeShazamTrigger = { pendingShazamTrigger = false }
+                                onConsumeShazamTrigger = { pendingShazamTrigger = false },
+                                onOpenVkWebView = { showVkWebView = true },
+                                onOpenYmWebView = { showYmWebView = true },
+                                onOpenImportTab = { tabIndex = 1 }
                             )
                             1 -> ImportTab(
                                 vm,

@@ -75,7 +75,10 @@ import com.savewave.app.model.TrackStatus
 fun CrossSearchTab(
     viewModel: SaveWaveViewModel,
     pendingShazamTrigger: Boolean = false,
-    onConsumeShazamTrigger: () -> Unit = {}
+    onConsumeShazamTrigger: () -> Unit = {},
+    onOpenVkWebView: () -> Unit = {},
+    onOpenYmWebView: () -> Unit = {},
+    onOpenImportTab: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -299,13 +302,55 @@ fun CrossSearchTab(
         }
 
         if (results.isEmpty() && !isSearching) {
-            GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
-                Text(
-                    "Подсказка: поиск сразу ищет в ВК Музыке, ЯМ, SoundCloud, Deezer и YouTube с показом качества. " +
-                        "Кнопка микрофона распознает играющую вокруг музыку (Shazam), а ссылка на YouTube откроет выбор качества видео/аудио.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                GlassCard(cornerRadius = 20.dp, highlight = true, contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Перенести медиатеку из ЯМ и ВК",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Войдите в свой аккаунт прямо в TuneArk — приложение само перенесёт ваши плейлисты, «Мне нравится» и аудиозаписи, а заблокированные треки восстановит офлайн.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onOpenYmWebView,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Войти в ЯМ", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Button(
+                                onClick = onOpenVkWebView,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Войти в ВК", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenImportTab,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Импорт по ссылке (Spotify, YouTube, SoundCloud, M3U)") }
+                    }
+                }
+                GlassCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+                    Text(
+                        "Подсказка: поиск сразу ищет в ВК Музыке, ЯМ, SoundCloud, Deezer и YouTube с показом качества. " +
+                            "Кнопка микрофона распознает играющую вокруг музыку (Shazam), а ссылка на YouTube откроет выбор качества видео/аудио.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else {
             LazyColumn(

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
@@ -110,19 +111,21 @@ fun DesktopBottomPlayerDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.linearGradient(listOf(pal.glow1.copy(alpha = 0.35f), pal.glow2.copy(alpha = 0.25f))))
-                        .border(0.8.dp, pal.cardBorder, RoundedCornerShape(12.dp))
-                        .clickable(onClick = { onSelectInspectorTab(0) }),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (artworkBitmap != null) {
-                        Image(bitmap = artworkBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                DesktopTooltip("Показать обложку трека") {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.linearGradient(listOf(pal.glow1.copy(alpha = 0.35f), pal.glow2.copy(alpha = 0.25f))))
+                            .border(0.8.dp, pal.cardBorder, RoundedCornerShape(12.dp))
+                            .clickable(onClick = { onSelectInspectorTab(0) }),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (artworkBitmap != null) {
+                            Image(bitmap = artworkBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                        }
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -142,13 +145,15 @@ fun DesktopBottomPlayerDock(
                     )
                 }
                 if (player.currentTrackId != null) {
-                    IconButton(onClick = onToggleLikeCurrent, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Нравится",
-                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    DesktopTooltip(if (isLiked) "Убрать из любимых" else "Добавить в любимые") {
+                        IconButton(onClick = onToggleLikeCurrent, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Нравится",
+                                tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -163,43 +168,53 @@ fun DesktopBottomPlayerDock(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onToggleShuffle, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Default.Shuffle,
-                            contentDescription = "Случайно",
-                            tint = if (player.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    DesktopTooltip(if (player.shuffleEnabled) "Случайный порядок: вкл" else "Перемешать очередь") {
+                        IconButton(onClick = onToggleShuffle, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Default.Shuffle,
+                                contentDescription = "Случайно",
+                                tint = if (player.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.SkipPrevious, contentDescription = "Назад")
+                    DesktopTooltip("Предыдущий трек (Ctrl+←)") {
+                        IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Назад")
+                        }
                     }
-                    Button(
-                        onClick = onTogglePlayPause,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.size(38.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
-                    ) {
-                        Icon(
-                            if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Пауза / Воспроизвести",
-                            modifier = Modifier.size(22.dp)
-                        )
+                    DesktopTooltip(if (player.isPlaying) "Пауза (Space)" else "Воспроизвести (Space)") {
+                        Button(
+                            onClick = onTogglePlayPause,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.size(38.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                        ) {
+                            Icon(
+                                if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Пауза / Воспроизвести",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "Вперёд")
+                    DesktopTooltip("Следующий трек (Ctrl+→)") {
+                        IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Вперёд")
+                        }
                     }
-                    IconButton(onClick = onToggleRepeat, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Default.Repeat,
-                            contentDescription = "Повтор",
-                            tint = if (player.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    DesktopTooltip(if (player.repeatAll) "Повтор плейлиста: вкл" else "Повтор плейлиста") {
+                        IconButton(onClick = onToggleRepeat, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Default.Repeat,
+                                contentDescription = "Повтор",
+                                tint = if (player.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 val dur = player.durationMs.coerceAtLeast(1L)
@@ -220,48 +235,68 @@ fun DesktopBottomPlayerDock(
             }
 
             // Right: Inspector Toggles + Volume
+            var lastNonZeroVolume by remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
+            if (volume01 > 0.01f) lastNonZeroVolume = volume01
             Row(
                 modifier = Modifier.weight(0.28f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
-                IconButton(
-                    onClick = { onSelectInspectorTab(1) },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Lyrics,
-                        contentDescription = "Текст песни",
-                        tint = if (inspectorOpen && inspectorTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
+                DesktopTooltip("Текст песни (синхронный LRC)") {
+                    IconButton(
+                        onClick = { onSelectInspectorTab(1) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Lyrics,
+                            contentDescription = "Текст песни",
+                            tint = if (inspectorOpen && inspectorTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = { onSelectInspectorTab(2) },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Equalizer,
-                        contentDescription = "Эквалайзер",
-                        tint = if (inspectorOpen && inspectorTab == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
+                DesktopTooltip("Эквалайзер и настройки звука") {
+                    IconButton(
+                        onClick = { onSelectInspectorTab(2) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Equalizer,
+                            contentDescription = "Эквалайзер",
+                            tint = if (inspectorOpen && inspectorTab == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = onToggleInspector, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Icons.Default.ViewSidebar,
-                        contentDescription = "Боковая панель",
-                        tint = if (inspectorOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
+                DesktopTooltip(if (inspectorOpen) "Скрыть правую панель" else "Показать правую панель") {
+                    IconButton(onClick = onToggleInspector, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Default.ViewSidebar,
+                            contentDescription = "Боковая панель",
+                            tint = if (inspectorOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                DesktopTooltip(if (volume01 <= 0.01f) "Включить звук" else "Выключить звук") {
+                    IconButton(
+                        onClick = { onVolumeChange(if (volume01 <= 0.01f) lastNonZeroVolume.coerceAtLeast(0.2f) else 0f) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            if (volume01 <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Громкость",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 DesktopSlimSlider(
                     value = volume01.coerceIn(0f, 1f),
                     onValueChange = onVolumeChange,
-                    modifier = Modifier.width(96.dp)
+                    modifier = Modifier.width(92.dp)
                 )
             }
         }

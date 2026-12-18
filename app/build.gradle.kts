@@ -27,8 +27,8 @@ android {
         applicationId = "com.savewave.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.3.0"
+        versionCode = 18
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "VPN_SUBSCRIPTION_URL", quoteBuildConfig(localProps.getProperty("vpn.subscriptionUrl", "")))
         buildConfigField("String", "VPN_FALLBACK_URL", quoteBuildConfig(localProps.getProperty("vpn.fallbackUrl", "")))

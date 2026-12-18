@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -44,7 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +70,8 @@ import com.savewave.app.mix.LibraryInsightsEngine
 import com.savewave.app.model.AppDatabaseState
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.TrackItem
+import com.savewave.app.model.TrackStatus
+import com.savewave.desktop.healer.DesktopHealQueueState
 import java.io.File
 import javax.swing.JFileChooser
 
@@ -83,11 +92,17 @@ fun DesktopLibraryTab(
     favoritesOnly: Boolean,
     selectedPlaylistId: String?,
     isImporting: Boolean,
+    healQueueState: DesktopHealQueueState,
+    searchFocusSignal: Int,
+    onSearchFocusChanged: (Boolean) -> Unit,
     onClearPlaylistFilter: () -> Unit,
     onPickFolder: () -> Unit,
     onOpenImport: () -> Unit,
     onGoToSyncTab: () -> Unit,
     onPlayQueue: (List<TrackItem>, Int) -> Unit,
+    onHealTrack: (TrackItem) -> Unit,
+    onHealAllMissing: (List<TrackItem>) -> Unit,
+    onCancelHeal: () -> Unit,
     onToggleLike: (TrackItem) -> Unit,
     onRequestRenamePlaylist: (PlaylistEntry) -> Unit,
     onDeletePlaylist: (String) -> Unit,
@@ -98,6 +113,13 @@ fun DesktopLibraryTab(
     var query by remember { mutableStateOf("") }
     var offlineOnly by remember { mutableStateOf(false) }
     var playlistForMenuTrack by remember { mutableStateOf<String?>(null) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(searchFocusSignal) {
+        if (searchFocusSignal > 0) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     val selectedPl = remember(db.playlists, selectedPlaylistId) {
         db.playlists.firstOrNull { it.id == selectedPlaylistId }
@@ -124,6 +146,7 @@ fun DesktopLibraryTab(
         else -> "Медиатека"
     }
     val offlineCount = filtered.count { it.isPlayableOffline }
+    val missingTracks = remember(filtered) { filtered.filter { !it.isPlayableOffline } }
 
     DesktopGlassCard(modifier = Modifier.fillMaxSize(), contentPadding = 16.dp) {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -135,29 +158,96 @@ fun DesktopLibraryTab(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(headerTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "Треков: ${filtered.size} • Доступно офлайн: $offlineCount",
+                        "Треков: ${filtered.size} • Доступно офлайн: $offlineCount" +
+                            if (missingTracks.isNotEmpty()) " • Не скачано: ${missingTracks.size}" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (selectedPl != null && !favoritesOnly) {
-                    OutlinedButton(onClick = { onRequestRenamePlaylist(selectedPl) }, shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Переименовать", maxLines = 1)
-                    }
-                    OutlinedButton(onClick = { onDeletePlaylist(selectedPl.id); onClearPlaylistFilter() }, shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Удалить", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                if (missingTracks.isNotEmpty() && !healQueueState.isRunning) {
+                    DesktopTooltip("Найти и скачать недостающие треки офлайн с тегами и обложками") {
+                        OutlinedButton(
+                            onClick = { onHealAllMissing(missingTracks) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Скачать (${missingTracks.size})", maxLines = 1)
+                        }
                     }
                 }
-                if (filtered.isNotEmpty()) {
-                    Button(onClick = { onPlayQueue(filtered, 0) }, shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Слушать", maxLines = 1)
+                if (selectedPl != null && !favoritesOnly) {
+                    DesktopTooltip("Переименовать плейлист") {
+                        OutlinedButton(onClick = { onRequestRenamePlaylist(selectedPl) }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Переименовать", maxLines = 1)
+                        }
                     }
+                    DesktopTooltip("Удалить плейлист и его треки из списка") {
+                        OutlinedButton(onClick = { onDeletePlaylist(selectedPl.id); onClearPlaylistFilter() }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Удалить", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                        }
+                    }
+                }
+                if (offlineCount > 0) {
+                    val playable = filtered.filter { it.isPlayableOffline }
+                    DesktopTooltip("Воспроизвести офлайн-треки из текущего списка") {
+                        Button(onClick = { onPlayQueue(playable, 0) }, shape = RoundedCornerShape(12.dp)) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Слушать", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            if (healQueueState.isRunning) {
+                val progress = if (healQueueState.total > 0) {
+                    (healQueueState.completed.toFloat() / healQueueState.total.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                        .border(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Audio Healer: ${healQueueState.completed} / ${healQueueState.total} (ок: ${healQueueState.succeeded}, ошибок: ${healQueueState.failed})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                healQueueState.activeTrackLabel.ifBlank { healQueueState.currentStage },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(onClick = onCancelHeal) {
+                            Text("Остановить", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                    )
                 }
             }
 
@@ -169,18 +259,23 @@ fun DesktopLibraryTab(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Поиск по трекам, исполнителям, альбомам…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("Поиск треков, артистов… (Ctrl+F)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Очистить")
+                            DesktopTooltip("Очистить поиск") {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Очистить")
+                                }
                             }
                         }
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
+                        .onFocusChanged { onSearchFocusChanged(it.isFocused) }
                 )
                 FilterChip(selected = !offlineOnly, onClick = { offlineOnly = false }, label = { Text("Все", maxLines = 1) })
                 FilterChip(selected = offlineOnly, onClick = { offlineOnly = true }, label = { Text("Офлайн", maxLines = 1) })
@@ -205,31 +300,31 @@ fun DesktopLibraryTab(
                     Text("Добро пожаловать в TuneArk", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Выберите, как наполнить медиатеку — с компьютера, по ссылке или с телефона по Wi-Fi.",
+                        "Перенесите музыку из Яндекс Музыки, ВК, Spotify, перетащите папки в окно или синхронизируйтесь с телефоном.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(18.dp))
                     Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OnboardingActionCard(
-                            title = "Открыть папку",
-                            subtitle = "Сканировать MP3, FLAC, M4A, Opus",
-                            icon = Icons.Default.FolderOpen,
-                            enabled = !isImporting,
-                            onClick = onPickFolder,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                        OnboardingActionCard(
-                            title = "Ссылка или M3U",
-                            subtitle = "ЯМ, ВК, Spotify, YouTube, CUE",
+                            title = "Перенести из ЯМ / ВК",
+                            subtitle = "Яндекс Музыка (ссылки и лайки), ВК, Spotify, YouTube, M3U/CUE",
                             icon = Icons.Default.CloudDownload,
                             enabled = !isImporting,
                             onClick = onOpenImport,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         )
                         OnboardingActionCard(
+                            title = "Открыть или перетащить",
+                            subtitle = "Папка с MP3, FLAC, M4A, Opus — или перетащите файлы в окно",
+                            icon = Icons.Default.FolderOpen,
+                            enabled = !isImporting,
+                            onClick = onPickFolder,
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
+                        OnboardingActionCard(
                             title = "Перенос с телефона",
-                            subtitle = "Быстрый Wi-Fi LAN Sync",
+                            subtitle = "Wi-Fi LAN Sync или E2EE Облако (для закрытых треков ВК и ЯМ)",
                             icon = Icons.Default.CloudSync,
                             enabled = true,
                             onClick = onGoToSyncTab,
@@ -260,13 +355,17 @@ fun DesktopLibraryTab(
                     itemsIndexed(filtered, key = { _, t -> t.id }) { idx, tr ->
                         val active = tr.id == currentTrackId
                         val liked = DailyMixEngine.trackKey(tr.artist, tr.title) in db.likedTrackKeys
+                        val isHealing = tr.status == TrackStatus.HEALING || tr.id in healQueueState.activeTrackIds
                         val rowBg = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(rowBg)
-                                .clickable { onPlayQueue(filtered, idx) }
+                                .clickable {
+                                    if (tr.isPlayableOffline) onPlayQueue(filtered, idx)
+                                    else if (!isHealing) onHealTrack(tr)
+                                }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -290,23 +389,41 @@ fun DesktopLibraryTab(
                                     buildString {
                                         append(tr.artist)
                                         tr.albumName?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
+                                        if (!tr.isPlayableOffline && !tr.lastError.isNullOrBlank()) {
+                                            append(" • ${tr.lastError}")
+                                        }
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (tr.status == TrackStatus.UNRESOLVED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            tr.localExt?.takeIf { it.isNotBlank() }?.let { ext ->
-                                Text(
-                                    ext.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                            if (tr.isPlayableOffline) {
+                                tr.localExt?.takeIf { it.isNotBlank() }?.let { ext ->
+                                    Text(
+                                        ext.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (isHealing) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                DesktopTooltip("Скачать / восстановить трек офлайн") {
+                                    IconButton(onClick = { onHealTrack(tr) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            Icons.Default.Download,
+                                            contentDescription = "Скачать офлайн",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                             if (tr.durationSec > 0L) {
                                 Text(
@@ -316,13 +433,24 @@ fun DesktopLibraryTab(
                                 )
                             }
                             Box {
-                                IconButton(onClick = { playlistForMenuTrack = tr.id }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                DesktopTooltip("Добавить в плейлист или удалить") {
+                                    IconButton(onClick = { playlistForMenuTrack = tr.id }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                                 DropdownMenu(
                                     expanded = playlistForMenuTrack == tr.id,
                                     onDismissRequest = { playlistForMenuTrack = null }
                                 ) {
+                                    if (!tr.isPlayableOffline && !isHealing) {
+                                        DropdownMenuItem(
+                                            text = { Text("Скачать / восстановить офлайн") },
+                                            onClick = {
+                                                playlistForMenuTrack = null
+                                                onHealTrack(tr)
+                                            }
+                                        )
+                                    }
                                     db.playlists.filter { it.id != tr.playlistId }.forEach { pl ->
                                         DropdownMenuItem(
                                             text = { Text("Копировать в «${pl.name}»") },
@@ -341,13 +469,15 @@ fun DesktopLibraryTab(
                                     )
                                 }
                             }
-                            IconButton(onClick = { onToggleLike(tr) }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = "Нравится",
-                                    tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            DesktopTooltip(if (liked) "Убрать из любимых" else "Добавить в любимые") {
+                                IconButton(onClick = { onToggleLike(tr) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "Нравится",
+                                        tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -379,7 +509,7 @@ private fun OnboardingActionCard(
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
 }
 

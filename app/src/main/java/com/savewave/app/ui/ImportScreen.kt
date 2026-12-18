@@ -51,9 +51,32 @@ fun ImportTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        GlassCard(modifier = Modifier.fillMaxWidth(), highlight = true) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Перенос из Яндекс Музыки и ВКонтакте", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Войдите в свой аккаунт внутри TuneArk — все ваши «Мне нравится», приватные плейлисты и аудиозаписи перенесутся в один клик, без ручного копирования ссылок и токенов.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onOpenYmWebView,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Войти в ЯМ") }
+                    Button(
+                        onClick = onOpenVkWebView,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Войти в ВК") }
+                }
+            }
+        }
+
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Импорт из любой площадки", style = MaterialTheme.typography.titleMedium)
+                Text("Импорт по ссылке из любой площадки", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Вставьте ссылку на плейлист, альбом или трек (или «Поделиться» -> TuneArk):\n" +
                         "ВК • ЯМ • Spotify • YouTube • SoundCloud • Deezer • Apple Music • Bandcamp • Звук • PromoDJ • t.me • TikTok • .m3u/.cue/audio",
@@ -82,18 +105,6 @@ fun ImportTab(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Импортировать по ссылке") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onOpenVkWebView,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Войти в ВК") }
-                    OutlinedButton(
-                        onClick = onOpenYmWebView,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Войти в ЯМ") }
-                }
             }
         }
 

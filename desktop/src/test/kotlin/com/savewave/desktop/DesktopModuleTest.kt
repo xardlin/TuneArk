@@ -190,4 +190,92 @@ class DesktopModuleTest {
             }
         }
     }
+
+    @Test
+    fun desktopTagWriterVerifiesAudioMagicAndTextListImporterWorks() = kotlinx.coroutines.runBlocking {
+        val root = Files.createTempDirectory("tuneark_desktop_v140").toFile()
+        try {
+            // Reject HTML / text disguise as MP3
+            val htmlFake = File(root, "fake.mp3").apply { writeText("<html>not audio</html>".repeat(400)) }
+            assertTrue(com.savewave.desktop.media.DesktopTagWriter.verifyAudioFile(htmlFake).isFailure)
+
+            // Reject tiny file
+            val tiny = File(root, "tiny.mp3").apply { writeBytes(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0)) }
+            assertTrue(com.savewave.desktop.media.DesktopTagWriter.verifyAudioFile(tiny).isFailure)
+
+            // Valid audio magic helper checks
+            assertTrue(com.savewave.desktop.media.DesktopTagWriter.hasRecognizedAudioMagic(byteArrayOf('f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte()), 4))
+            assertTrue(com.savewave.desktop.media.DesktopTagWriter.hasRecognizedAudioMagic(byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()), 8))
+            assertFalse(com.savewave.desktop.media.DesktopTagWriter.hasRecognizedAudioMagic(byteArrayOf('<'.code.toByte(), 'h'.code.toByte(), 't'.code.toByte(), 'm'.code.toByte()), 4))
+
+            // Text list import + healer status transitions in DesktopTrackStore
+            val importer = DesktopPlaylistImporter()
+            val (pl, tracks) = importer.importTextList("Вечер", "Daft Punk - Voyager\nJustice - Genesis\n").getOrThrow()
+            assertEquals("Вечер", pl.name)
+            assertEquals(2, tracks.size)
+
+            val store = DesktopTrackStore(root)
+            store.upsertImportedPlaylist(pl, tracks)
+            val tid = tracks.first().id
+            store.markTrackHealing(tid)
+            assertEquals(TrackStatus.HEALING, store.state.value.tracks.first { it.id == tid }.status)
+            store.markTrackHealError(tid, "Сеть недоступна")
+            val errTr = store.state.value.tracks.first { it.id == tid }
+            assertEquals(TrackStatus.UNRESOLVED, errTr.status)
+            assertEquals("Сеть недоступна", errTr.lastError)
+            val dummyAudio = File(store.audioDir, "healed.mp3").apply { writeBytes(ByteArray(5000) { 0 }) }
+            store.markTrackHealed(tid, dummyAudio, "mp3", "SoundCloud")
+            val okTr = store.state.value.tracks.first { it.id == tid }
+            assertEquals(TrackStatus.READY_OFFLINE, okTr.status)
+            assertEquals("SoundCloud", okTr.healedSource)
+            assertEquals(dummyAudio.absolutePath, okTr.localPath)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun osMediaBridgesRespectKillSwitchesAndFormatMprisMetadata() {
+        val root = Files.createTempDirectory("tuneark_mpris_art").toFile()
+        val prevSmtc = System.getProperty("tuneark.smtc")
+        val prevMpris = System.getProperty("tuneark.mpris")
+        try {
+            System.setProperty("tuneark.smtc", "false")
+            System.setProperty("tuneark.mpris", "false")
+            val engine = LibMpvPlaybackEngine(loader = { null to "test" })
+            val smtc = com.savewave.desktop.media.WindowsSmtcBridge(engine)
+            assertFalse(smtc.start())
+            smtc.handleButtonEvent("Play")
+            smtc.handleButtonEvent("Pause")
+            smtc.handleButtonEvent("Next")
+            smtc.handleButtonEvent("Previous")
+            smtc.dispose()
+
+            val art = File(root, "cover.jpg").apply { writeBytes(ByteArray(128) { 1 }) }
+            val mpris = com.savewave.desktop.media.LinuxMprisBridge(engine)
+            assertFalse(mpris.start())
+            mpris.update(
+                com.savewave.app.player.PlaybackEngineState(
+                    currentTrackId = "tr-1",
+                    title = "Voyager",
+                    artist = "Daft Punk",
+                    durationMs = 227_000L,
+                    isPlaying = true
+                ),
+                albumName = "Discovery",
+                artworkFilePath = art.absolutePath,
+                volume01 = 0.8f
+            )
+            val meta = mpris.buildMetadataMap()
+            assertEquals(227_000_000L, meta["mpris:length"]?.value)
+            assertEquals("Voyager", meta["xesam:title"]?.value)
+            assertEquals("Discovery", meta["xesam:album"]?.value)
+            assertTrue((meta["mpris:artUrl"]?.value as String).startsWith("file:"))
+            mpris.dispose()
+        } finally {
+            if (prevSmtc == null) System.clearProperty("tuneark.smtc") else System.setProperty("tuneark.smtc", prevSmtc)
+            if (prevMpris == null) System.clearProperty("tuneark.mpris") else System.setProperty("tuneark.mpris", prevMpris)
+            root.deleteRecursively()
+        }
+    }
 }

@@ -1,75 +1,82 @@
-# TuneArk
+# TuneArk — твоя музыка, которую никто не отнимет
 
-Android-клиент для офлайн-музыки без рекламы, с восстановлением заблокированных/удалённых треков, кросс-поиском, встроенным Shazam-распознаванием, загрузкой аудио/видео с YouTube и опциональным встроенным Xray-прокси.
+**Достала цензура и «серые» треки в плейлистах?**
+**Надоела реклама, бесконечные подписки и плееры, которые замолкают, стоит заблокировать экран?**
+**Устал от региональных блокировок, исчезающих альбомов и «офлайн-кеша», который протухает в самолёте или метро?**
 
-> Дизайн: **Liquid Glass** (Jetpack Compose Material 3, полупрозрачные стеклянные карточки, AMOLED-режим, фоновый `Media3` плеер с обложками, синхронными текстами и виджетами).
+**TuneArk** — бесплатный кроссплатформенный музыкальный плеер и восстановитель медиатеки для **Android, Android TV, Windows, macOS и Linux**. Перенеси свои плейлисты из **Яндекс Музыки, ВКонтакте, Spotify, YouTube, SoundCloud, Apple Music, Deezer** — и сохрани музыку у себя навсегда, полностью офлайн, с обложками, тегами и синхронными текстами.
 
----
-
-## Возможности
-
-- **Импорт плейлистов и медиатеки:**
-  - **ВКонтакте** — публичные плейлисты и встроенный WebView-экстрактор (`web.api.vk.ru` + `al_audio.php` + скроллер).
-  - **Яндекс Музыка** — публичные ссылки, токены OAuth (`FLAC` / `320k`), а также WebView-экстрактор с пакетной гидратацией `POST /tracks`.
-  - **Spotify, Apple Music, SoundCloud, YouTube / YT Music, Deezer, Bandcamp**, текстовые списки (`Исполнитель - Трек`) и `.m3u` / `.m3u8`.
-- **Умный поиск + качество + Shazam:**
-  - Одновременный поиск по **ВК**, **Яндекс Музыке**, **SoundCloud**, **Deezer** и **YouTube** с отображением качества (`MP3 ~320k`, `Opus / M4A`, `Превью 30с` и др.) и статуса скачивания.
-  - **Распознавание музыки (Shazam-совместимый отпечаток)** прямо в поиске (`AudioRecord` + `songprint` без сторонних ключей).
-  - **YouTube аудио и видео:** вставка ссылки на YouTube открывает выбор качества аудио (`M4A`, `WebM Opus`) или видео (`MP4 360p..1080p`) со склейкой `H.264 + AAC` через системный `MediaExtractor` + `MediaMuxer` и сохранением видео в `Movies/TuneArk/`.
-- **Восстановление и теги:**
-  - Автопоиск студийных версий в SoundCloud/YouTube с фильтрацией каверов/ремиксов ([TrackMatcher.kt](app/src/main/java/com/savewave/app/healer/TrackMatcher.kt)).
-  - Вшивание обложек, ID3/MP4/FLAC-тегов и LRC-текстов (`lrclib.net`) через `jaudiotagger`.
-  - Два режима удаления: удалить только скачанный файл (вернуть в «Не скачаны») или удалить трек из списка.
-- **Трансляция на Яндекс Станцию (без взлома и без Home Assistant):**
-  - Поиск колонок по mDNS (`_yandexio._tcp` + `quasar.yandex.net/glagol/device_list`), локальное управление по **Glagol WSS (`:1961`)** с per-device SPKI pinning, встроенный HTTP/1.1 + `Range`-сервер внутри приложения для `MP3`/`M4A`/`FLAC`, и переключение Станции в Bluetooth A2DP одним тапом.
-- **Плеер и виджеты:**
-  - Фоновое воспроизведение (`Media3 ExoPlayer` + `MediaLibraryService`), **Android Auto** и режим **«В авто»** с автостартом по Bluetooth, 5-полосный эквалайзер + BassBoost, **ReplayGain**, пропуск тишины, кроссфейд, скорость `0.75x–1.5x`, таймер сна с плавным затуханием, «Стоп после трека», синхронные тексты с подстройкой `±0.5с` и 2 виджета рабочего стола.
-- **Локальная медиатека, синхронизация и бэкапы:**
-  - Импорт локальных MP3/M4A/FLAC с телефона, инкрементальное обновление плейлистов, удаление дублей, ручной редактор треков/тегов/ссылок, переносимый JSON-бэкап библиотеки (без секретов) локально и в WebDAV, строгий оффлайн-режим и загрузка только по Wi-Fi.
-- **Экспорт, диагностика и обход блокировок:**
-  - Экспорт в `Music/TuneArk/` + `.m3u8` + `.lrc`, загрузка в облако по **WebDAV**, встроенная диагностика сети/IP и проверка обновлений через GitHub Releases.
-  - **Встроенный Xray SOCKS5 (`tunFd = 0`)** или внешний локальный прокси (`Happ / v2rayNG :10808`, `ByeByeDPI :1080`, `NekoBox :2080`) с автоподключением при недоступности площадок и прямым роутингом ВК/ЯМ.
+> **Почему TuneArk вместо официальных стримингов?**
+> - **Никакой цензуры и исчезнувших треков** — встроенный **Audio Healer** находит и восстанавливает заблокированные и удалённые студийные версии с фильтрацией каверов и ремиксов.
+> - **Ноль рекламы и подписок** — фоновое воспроизведение при заблокированном экране, перемотка и высокое качество (`FLAC` / `320k` / `Opus`) работают без ограничений.
+> - **Честный офлайн навсегда** — треки хранятся как обычные аудиофайлы с ID3/MP4/FLAC-тегами, обложками и LRC-текстами. Они не пропадут без интернета, не «протухнут» через месяц и всегда принадлежат только тебе.
+> - **Перенос из ЯМ и ВК за 1 минуту** — на Android достаточно нажать **«Войти в ЯМ»** или **«Войти в ВК»** прямо на главном экране, а на ПК — вставить ссылку / токен ЯМ, перетащить папки мышкой или забрать медиатеку с телефона по Wi-Fi.
+> - **Без слежки и привязки к облаку** — данные хранятся локально; синхронизация между телефоном и ПК работает напрямую по Wi-Fi (**LAN Sync**) или через **Zero-Knowledge E2EE** (Яндекс.Диск WebDAV, свой Docker-сервер или бесплатный Cloudflare Worker).
 
 ---
 
-## Быстрая сборка
+## Скачать готовую версию
+
+Установщики и APK публикуются в разделе **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**:
+
+| Устройство / ОС | Какой файл скачать | Особенности |
+| :--- | :--- | :--- |
+| **Windows (ПК 64-bit)** | `TuneArk-vX.Y.Z-Windows-x64.msi` | Встроенный `libmpv`, системный виджет **Windows SMTC** и экран блокировки, тёмный titlebar, трей, Drag-and-Drop |
+| **macOS (Apple Silicon M1–M4)** | `TuneArk-vX.Y.Z-macOS-AppleSilicon-arm64.dmg` | Нативный интерфейс Liquid Glass, горячие клавиши, LAN Sync и E2EE-облако |
+| **Linux (Ubuntu / Debian 64-bit)** | `TuneArk-vX.Y.Z-Linux-Ubuntu-Debian-amd64.deb` | Интеграция **MPRIS2 D-Bus** (системный виджет рабочего стола), `libmpv`, Drag-and-Drop |
+| **Android (телефон / планшет / TV)** | `TuneArk-vX.Y.Z-Android.apk` | Встроенный вход в ЯМ и ВК, Shazam, YouTube аудио/видео, Яндекс Станция, Android Auto, виджеты |
+
+---
+
+## Все возможности
+
+### 1. Импорт и восстановление медиатеки (Android + Desktop)
+- **ВКонтакте** — публичные плейлисты и встроенный вход в аккаунт на Android (`web.api.vk.ru` + `al_audio.php` + автоскроллер).
+- **Яндекс Музыка** — публичные ссылки, встроенный вход на Android, OAuth-токен (`FLAC` / `320k` и загрузка **«Мне нравится»** на Android и ПК).
+- **Spotify, Apple Music, SoundCloud, YouTube / YT Music, Deezer, Bandcamp**, текстовые списки (`Исполнитель - Трек`) и файлы `.m3u` / `.m3u8` / `.cue`.
+- **Audio Healer на ПК и Android** — пакетное и поштучное восстановление недостающих/заблокированных треков с очередью загрузок, проверкой целостности аудио и атомарной записью тегов, обложек и LRC-текстов (`lrclib.net`) через `jaudiotagger`.
+- **Drag-and-Drop на ПК** — перетащите аудиофайлы, целые папки с музыкой или `.m3u`/`.cue` прямо в окно TuneArk, быстрый поиск по библиотеке по `Ctrl+F`.
+
+### 2. Плеер, звук и системная интеграция
+- **Дизайн Liquid Glass** — полупрозрачные стеклянные панели с живым градиентным туманом в тон обложки, несколько тем (Aurora, AMOLED, Midnight, Emerald, Sunset, Daylight).
+- **Desktop (`:desktop`)** — аудиодвижок `libmpv`, 5-полосный эквалайзер, **ReplayGain**, скорость `0.85x–1.25x`, сворачиваемый инспектор «Обложка | Текст | Звук», системный трей, **Windows SMTC** и **Linux MPRIS2 D-Bus**.
+- **Android (`:app`)** — фоновый `Media3 ExoPlayer`, **Android Auto** и режим **«В авто»** с автостартом по Bluetooth, 5-полосный эквалайзер + BassBoost, ReplayGain, пропуск тишины, кроссфейд, таймер сна с плавным затуханием, синхронные тексты с подстройкой `±0.5с`, 2 виджета рабочего стола.
+- **Умный поиск + Shazam + YouTube (Android)** — кросс-поиск по ВК, ЯМ, SoundCloud, Deezer и YouTube, встроенное распознавание музыки (Shazam-отпечаток через `songprint`), скачивание YouTube-аудио и видео (`MP4 360p–1080p`).
+
+### 3. Синхронизация и трансляция
+- **LAN Wi-Fi Sync** — зашифрованная (`ECDH P-256 + AES-256-GCM`) прямая передача треков и плейлистов между телефоном, ПК и Android TV в локальной сети.
+- **Облачная E2EE-синхронизация** — сквозная синхронизация плейлистов и лайков через **WebDAV / Яндекс.Диск (работает в РФ без VPN)** или собственный zero-knowledge сервер ([cloud/tuneark-sync-server](cloud/tuneark-sync-server/README.md): Docker + Caddy или бесплатный Cloudflare Worker с Durable Objects).
+- **Трансляция на устройства** — **Яндекс Станция** по локальному протоколу Glagol WSS (без Home Assistant и взлома), **DLNA / Google Cast**, а также **Web Remote** для управления с браузера или iPhone.
+- **Обход сетевых ограничений (Android)** — встроенный опциональный Xray SOCKS5 или работа через внешний прокси (`Happ` / `v2rayNG` / `ByeByeDPI`).
+
+---
+
+## Сборка из исходников
 
 ### Требования
-- JDK 17 (`H:\Android\jdk-17` или системный `JAVA_HOME`)
+- **JDK 17** (`JAVA_HOME`)
 - Android SDK (`compileSdk 35`, `targetSdk 35`, `minSdk 26`)
-- Gradle `8.10.2` (или локальный Gradle Wrapper)
 
-### Подготовка библиотек и локальной конфигурации
-
-1. Скачайте `libv2ray.aar` (`2dust/AndroidLibXrayLite`) в `app/libs/libv2ray.aar`:
-   ```bash
-   curl -L https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.11/libv2ray.aar -o app/libs/libv2ray.aar
-   ```
-   *(Неиспользуемые `*.dat` базы `geoip.dat`/`geosite.dat` автоматически исключаются при сборке в `app/build.gradle.kts`.)*
-
-2. При необходимости укажите собственный JSON-источник Xray-подписки в `local.properties` (файл игнорируется Git):
-   ```properties
-   sdk.dir=C:\\Android\\Sdk
-   vpn.subscriptionUrl=https://example.com/your-xray-json-sub
-   vpn.fallbackUrl=
-   ```
-   Либо поместите начальный список профилей в `app/src/main/assets/vpn_seed.json` (образец: `vpn_seed.example.json`). Без этих файлов приложение собирается и работает с внешним прокси (`Happ` / `v2rayNG` / `ByeByeDPI`) или напрямую.
+### Подготовка (для Android-модуля)
+1. Скачайте `libv2ray.aar` (`2dust/AndroidLibXrayLite`) в `app/libs/libv2ray.aar`.
+2. При необходимости добавьте `sdk.dir` и опциональные параметры прокси в `local.properties` (файл игнорируется Git).
 
 ### Команды сборки и тестов
-
 ```powershell
 $env:JAVA_HOME = 'H:\Android\jdk-17'
-.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+.\gradlew.bat :core:test :desktop:test :desktop:createDistributable :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
-Готовый APK появится в `app/build/outputs/apk/debug/app-debug.apk`. Подробнее об устройстве модулей см. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Подробнее об архитектуре модулей (`:core`, `:app`, `:desktop`) см. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
 ## Сторонние компоненты и лицензии
 
 - [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (`GPL-3.0`)
+- [libmpv](https://mpv.io/) (`LGPL-2.1` / `GPL-2.0`)
 - [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite) / Xray-core (`MPL-2.0`)
+- [dbus-java](https://github.com/hypfvieh/dbus-java) (`MIT`)
 - [songprint](https://github.com/hitenpatel/songprint) (`MIT`)
 - [jaudiotagger](https://github.com/Adonai/jaudiotagger) (`LGPL-2.1`)
-- AndroidX Media3, Compose, WorkManager, Security Crypto, OkHttp, Kotlinx Serialization
+- Compose Multiplatform, AndroidX Media3, Material 3, WorkManager, Security Crypto, OkHttp, JNA, Kotlinx Serialization

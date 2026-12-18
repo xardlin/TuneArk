@@ -55,6 +55,7 @@ class DesktopTrackStore(
         val cloudVaultKeyB64: String = "",
         val cloudRecoveryKey: String = "",
         val webDavPassword: String = "",
+        val ymOAuthToken: String = "",
         val lastUpdateCheckMs: Long = 0L,
         val cachedUpdateVersion: String = "",
         val cachedUpdateUrl: String = "",
@@ -127,6 +128,81 @@ class DesktopTrackStore(
             }
             persistLocked(cur.copy(playlists = playlists, tracks = mergedMap.values.toList()))
             added
+        }
+    }
+
+    suspend fun importLocalAudioFiles(files: List<File>, targetPlaylistId: String? = null): Int = withContext(Dispatchers.IO) {
+        val valid = files.filter { it.isFile && it.extension.lowercase() in SUPPORTED_EXTS }
+        if (valid.isEmpty()) return@withContext 0
+        val destPlId = targetPlaylistId?.takeIf { it.isNotBlank() } ?: DESKTOP_LOCAL_PLAYLIST_ID
+        val found = valid.mapNotNull { file ->
+            readAudioTrack(file)?.copy(playlistId = destPlId)
+        }
+        if (found.isEmpty()) return@withContext 0
+
+        synchronized(lock) {
+            val cur = _state.value
+            val playlists = if (cur.playlists.any { it.id == destPlId }) {
+                cur.playlists
+            } else {
+                cur.playlists + PlaylistEntry(
+                    id = destPlId,
+                    name = "Локальная папка",
+                    sourcePlatform = SourcePlatform.LOCAL_FILE
+                )
+            }
+            val existingById = cur.tracks.associateBy { it.id }
+            val mergedMap = LinkedHashMap<String, TrackItem>(cur.tracks.size + found.size)
+            cur.tracks.forEach { mergedMap[it.id] = it }
+            var added = 0
+            for (tr in found) {
+                val prev = existingById[tr.id]
+                if (prev == null) {
+                    mergedMap[tr.id] = tr
+                    added++
+                } else {
+                    mergedMap[tr.id] = prev.copy(
+                        localPath = tr.localPath,
+                        localExt = tr.localExt,
+                        status = TrackStatus.READY_OFFLINE,
+                        replayGainDb = tr.replayGainDb ?: prev.replayGainDb,
+                        replayGainPeak = tr.replayGainPeak ?: prev.replayGainPeak
+                    )
+                }
+            }
+            persistLocked(cur.copy(playlists = playlists, tracks = mergedMap.values.toList()))
+            added
+        }
+    }
+
+    fun markTrackHealing(trackId: String) {
+        updateTrack(trackId) { it.copy(status = TrackStatus.HEALING, lastError = null) }
+    }
+
+    fun markTrackHealed(trackId: String, file: File, ext: String, sourceLabel: String) {
+        val (rgDb, rgPeak) = readReplayGain(file)
+        val now = System.currentTimeMillis()
+        updateTrack(trackId) { t ->
+            t.copy(
+                status = TrackStatus.READY_OFFLINE,
+                localPath = file.absolutePath,
+                localExt = ext.lowercase(),
+                healedSource = sourceLabel,
+                replayGainDb = rgDb ?: t.replayGainDb,
+                replayGainPeak = rgPeak ?: t.replayGainPeak,
+                lastError = null,
+                updatedAtMs = now
+            )
+        }
+    }
+
+    fun markTrackHealError(trackId: String, errorMsg: String) {
+        updateTrack(trackId) { t ->
+            t.copy(
+                status = TrackStatus.UNRESOLVED,
+                lastError = errorMsg.take(180),
+                updatedAtMs = System.currentTimeMillis()
+            )
         }
     }
 
@@ -489,7 +565,7 @@ class DesktopTrackStore(
 
     companion object {
         const val DESKTOP_LOCAL_PLAYLIST_ID = "desktop_local"
-        private val SUPPORTED_EXTS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav")
+        internal val SUPPORTED_EXTS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "webm")
 
         fun defaultDataDir(): File {
             val os = System.getProperty("os.name").lowercase(Locale.US)

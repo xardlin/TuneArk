@@ -409,6 +409,78 @@ class DesktopArtworkAndLyrics(
         }
     }
 
+    /**
+     * Returns a local PNG/JPG file path for OS media widgets (Windows SMTC / Linux MPRIS2)
+     * and tag embedding. Extracts embedded cover to coversDir cache if needed.
+     */
+    suspend fun resolveArtworkCacheFile(track: TrackItem): File? = withContext(Dispatchers.IO) {
+        val lp = track.localPath?.takeIf { it.isNotBlank() }
+        if (lp != null) {
+            val audioFile = File(lp)
+            if (audioFile.isFile) {
+                val embedded = withTimeoutOrNull(3_000L) { readEmbeddedArtBytesBounded(audioFile) }
+                if (embedded != null && embedded.isNotEmpty()) {
+                    val out = File(coversDir, "emb_${sha256(audioFile.absolutePath + "|" + audioFile.lastModified())}.jpg")
+                    if (out.isFile && out.length() >= 64L) return@withContext out
+                    val jpg = withContext(mediaDispatcher) { transcodeToBoundedJpeg(embedded, TARGET_MAX_PX) }
+                    if (jpg != null) {
+                        runCatching { AtomicFiles.writeBytesAtomic(out, jpg) }
+                        if (out.isFile && out.length() >= 64L) {
+                            pruneCoverDiskCache()
+                            return@withContext out
+                        }
+                    }
+                }
+            }
+        }
+        val url = track.coverUrl?.trim()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
+            ?: return@withContext null
+        val cached = fetchCoverToCache(url) ?: return@withContext null
+        val jpgFile = File(coversDir, "${sha256(url)}.jpg")
+        if (jpgFile.isFile && jpgFile.length() >= 64L) return@withContext jpgFile
+        val raw = runCatching { if (cached.length() <= MAX_EMBEDDED_BYTES) cached.readBytes() else null }.getOrNull()
+            ?: return@withContext null
+        val jpg = withContext(mediaDispatcher) { transcodeToBoundedJpeg(raw, TARGET_MAX_PX) } ?: return@withContext null
+        runCatching { AtomicFiles.writeBytesAtomic(jpgFile, jpg) }
+        if (jpgFile.isFile && jpgFile.length() >= 64L) jpgFile else null
+    }
+
+    suspend fun loadCoverJpegBytes(track: TrackItem, maxPx: Int = 500): ByteArray? = withContext(Dispatchers.IO) {
+        val url = track.coverUrl?.trim()?.takeIf { UrlSafety.isSafePublicHttpsUrl(it, vkHostsOnly = false) }
+            ?: return@withContext null
+        val cached = fetchCoverToCache(url) ?: return@withContext null
+        val raw = runCatching { if (cached.length() <= MAX_EMBEDDED_BYTES) cached.readBytes() else null }.getOrNull()
+            ?: return@withContext null
+        withContext(mediaDispatcher) { transcodeToBoundedJpeg(raw, maxPx) }
+    }
+
+    private fun transcodeToBoundedJpeg(rawBytes: ByteArray, maxPx: Int): ByteArray? {
+        if (rawBytes.isEmpty() || rawBytes.size > MAX_EMBEDDED_BYTES) return null
+        return runCatching {
+            val src = decodeSubsampledBufferedImage(rawBytes) ?: return@runCatching null
+            val scaled = try {
+                downscaleImage(src, maxPx)
+            } finally {
+                src.flush()
+            }
+            val rgb = BufferedImage(scaled.width, scaled.height, BufferedImage.TYPE_INT_RGB)
+            val g = rgb.createGraphics()
+            try {
+                g.drawImage(scaled, 0, 0, java.awt.Color.BLACK, null)
+            } finally {
+                g.dispose()
+                scaled.flush()
+            }
+            val baos = java.io.ByteArrayOutputStream()
+            try {
+                if (!ImageIO.write(rgb, "jpg", baos)) return@runCatching null
+                baos.toByteArray().takeIf { it.size >= 64 }
+            } finally {
+                rgb.flush()
+            }
+        }.getOrNull()
+    }
+
     private fun sha256(raw: String): String =
         MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it) }
 

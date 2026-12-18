@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import com.savewave.app.network.DesktopUpdateChecker
 import com.savewave.app.player.PlaybackEngine
+import com.savewave.app.player.PlaybackEngineState
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
@@ -22,9 +23,9 @@ object SystemMediaBridge {
     fun osIntegrationSummary(): String {
         val os = System.getProperty("os.name").lowercase(Locale.US)
         return when {
-            os.contains("win") -> "Windows: глобальные медиа-клавиши (Play/Pause/Next/Prev) + клавиши окна"
-            os.contains("mac") -> "macOS: горячие клавиши окна (Space, Ctrl+←/→/↑/↓)"
-            else -> "Linux: горячие клавиши окна (Space, Ctrl+←/→/↑/↓)"
+            os.contains("win") -> "Windows: SMTC (системный виджет + экран блокировки + обложка), глобальные медиа-клавиши, Ctrl+F"
+            os.contains("mac") -> "macOS: горячие клавиши окна (Space, Ctrl+F, Ctrl+←/→/↑/↓)"
+            else -> "Linux: MPRIS2 D-Bus (виджет рабочего стола + обложка), горячие клавиши, Ctrl+F"
         }
     }
 
@@ -32,11 +33,17 @@ object SystemMediaBridge {
         event: KeyEvent,
         engine: PlaybackEngine,
         currentVolume01: Float,
-        onVolumeChange: (Float) -> Unit
+        onVolumeChange: (Float) -> Unit,
+        isTextInputFocused: Boolean = false,
+        onFocusSearch: () -> Unit = {}
     ): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         return when {
-            event.key == Key.Spacebar && !event.isCtrlPressed -> {
+            event.key == Key.F && event.isCtrlPressed -> {
+                onFocusSearch()
+                true
+            }
+            event.key == Key.Spacebar && !event.isCtrlPressed && !isTextInputFocused -> {
                 engine.togglePlayPause()
                 true
             }
@@ -84,6 +91,66 @@ object SystemMediaBridge {
         val os = System.getProperty("os.name").lowercase(Locale.US)
         if (!os.contains("win")) return GlobalMediaKeysHandle.NOOP
         return WindowsGlobalMediaKeys(engine).apply { start() }
+    }
+
+    fun startOsMediaSession(
+        engine: PlaybackEngine,
+        onRaiseWindow: () -> Unit = {},
+        onQuitApp: () -> Unit = {},
+        onVolumeChange: (Float) -> Unit = {}
+    ): OsMediaSessionHandle {
+        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.US)
+        return when {
+            os.contains("win") -> {
+                val fallbackKeys = startGlobalMediaKeys(engine)
+                val smtc = WindowsSmtcBridge(
+                    engine = engine,
+                    onReadyCallback = {
+                        // Once Windows SMTC is live, release RegisterHotKey so hardware media keys don't double-fire.
+                        fallbackKeys.dispose()
+                    }
+                )
+                val started = smtc.start()
+                object : OsMediaSessionHandle {
+                    override fun update(state: PlaybackEngineState, albumName: String?, artworkFilePath: String?, volume01: Float) {
+                        if (started) smtc.update(state, albumName, artworkFilePath)
+                    }
+                    override fun dispose() {
+                        smtc.dispose()
+                        fallbackKeys.dispose()
+                    }
+                }
+            }
+            os.startsWith("linux") -> {
+                val mpris = LinuxMprisBridge(
+                    engine = engine,
+                    onRaiseWindow = onRaiseWindow,
+                    onQuitApp = onQuitApp,
+                    onVolumeChange = onVolumeChange
+                )
+                val started = mpris.start()
+                object : OsMediaSessionHandle {
+                    override fun update(state: PlaybackEngineState, albumName: String?, artworkFilePath: String?, volume01: Float) {
+                        if (started) mpris.update(state, albumName, artworkFilePath, volume01)
+                    }
+                    override fun dispose() {
+                        mpris.dispose()
+                    }
+                }
+            }
+            else -> OsMediaSessionHandle.NOOP
+        }
+    }
+}
+
+interface OsMediaSessionHandle {
+    fun update(state: PlaybackEngineState, albumName: String?, artworkFilePath: String?, volume01: Float)
+    fun dispose()
+    companion object {
+        val NOOP = object : OsMediaSessionHandle {
+            override fun update(state: PlaybackEngineState, albumName: String?, artworkFilePath: String?, volume01: Float) {}
+            override fun dispose() {}
+        }
     }
 }
 
