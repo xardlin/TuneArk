@@ -1,41 +1,42 @@
 package com.savewave.desktop.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.dp
+import javax.swing.JFileChooser
 import com.savewave.app.cast.DlnaCastClient
 import com.savewave.app.cast.FileCastMediaSource
 import com.savewave.app.cast.GoogleCastV2Client
@@ -86,7 +87,9 @@ fun TuneArkDesktopApp(
     webRemoteServer: LanWebRemoteServer,
     webRemoteStatusFlow: StateFlow<LanWebRemoteStatus>,
     castMediaServer: LanMediaStreamServer,
+    brandIcon: Painter,
     volume01: Float,
+    animateFog: Boolean = true,
     onVolumeChange: (Float) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -97,7 +100,14 @@ fun TuneArkDesktopApp(
     val serverStatus by serverStatusFlow.collectAsState()
     val webRemoteStatus by webRemoteStatusFlow.collectAsState()
 
-    var tabIndex by remember { mutableIntStateOf(0) }
+    var activeSection by remember { mutableStateOf(DesktopNavSection.LIBRARY) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var inspectorOpen by remember { mutableStateOf(true) }
+    var inspectorTab by remember { mutableIntStateOf(0) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var playlistToRename by remember { mutableStateOf<com.savewave.app.model.PlaylistEntry?>(null) }
+
     var isSyncing by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
     var castDevices by remember { mutableStateOf<List<LanCastDevice>>(emptyList()) }
@@ -114,7 +124,7 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.2.0"
+    val currentAppVersion = "1.3.0"
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
 
@@ -185,60 +195,98 @@ fun TuneArkDesktopApp(
         currentArtwork!!.accentPrimary to currentArtwork!!.accentSecondary
     } else null
 
+    val runPickFolder: () -> Unit = {
+        chooseMusicFolderDialog { folder ->
+            scope.launch {
+                val added = store.scanLocalFolder(folder)
+                snackbar.showSnackbar("Сканирование завершено: добавлено треков $added")
+            }
+        }
+    }
+    val runImportUrl: (String) -> Unit = { rawUrl ->
+        if (!isImporting) {
+            isImporting = true
+            scope.launch {
+                try {
+                    playlistImporter.importUrl(rawUrl).onSuccess { (pl, tracks) ->
+                        val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                        selectedPlaylistId = pl.id
+                        activeSection = DesktopNavSection.LIBRARY
+                        snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
+                    }.onFailure { snackbar.showSnackbar("Импорт: ${it.message}") }
+                } finally { isImporting = false }
+            }
+        }
+    }
+    val runImportFile: (File) -> Unit = { file ->
+        if (!isImporting) {
+            isImporting = true
+            scope.launch {
+                try {
+                    playlistImporter.importPlaylistFile(file).onSuccess { (pl, tracks) ->
+                        val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
+                        selectedPlaylistId = pl.id
+                        activeSection = DesktopNavSection.LIBRARY
+                        snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
+                    }.onFailure { snackbar.showSnackbar("Файл: ${it.message}") }
+                } finally { isImporting = false }
+            }
+        }
+    }
+
     DesktopLiquidBackdrop(
         themeId = db.effectiveTheme,
         fogSpeed = db.effectiveFogSpeed,
         fogIntensity = db.effectiveFogIntensity,
-        dynamicGlowTint = dynamicTint
+        dynamicGlowTint = dynamicTint,
+        animateFog = animateFog
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val allowInspector = maxWidth >= 1060.dp
                 Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    DesktopGlassCard(modifier = Modifier.width(92.dp).fillMaxHeight()) {
-                        NavigationRail(containerColor = Color.Transparent) {
-                            Text(
-                                "TuneArk",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 12.dp)
-                            )
-                            listOf(
-                                Triple(0, "Треки", Icons.Default.LibraryMusic),
-                                Triple(1, "Инсайты", Icons.Default.BarChart),
-                                Triple(2, "LAN Sync", Icons.Default.CloudSync),
-                                Triple(3, "Настройки", Icons.Default.Settings)
-                            ).forEach { (idx, label, icon) ->
-                                NavigationRailItem(
-                                    selected = tabIndex == idx,
-                                    onClick = { tabIndex = idx },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                    }
+                    DesktopSidebar(
+                        brandIcon = brandIcon,
+                        activeSection = activeSection,
+                        selectedPlaylistId = selectedPlaylistId,
+                        playlists = db.playlists,
+                        hasUpdateBadge = updateInfo?.isNewer == true,
+                        isImporting = isImporting,
+                        onSelectSection = { sec ->
+                            activeSection = sec
+                            if (sec != DesktopNavSection.LIBRARY) selectedPlaylistId = null
+                            else selectedPlaylistId = null
+                        },
+                        onSelectPlaylist = { pid ->
+                            activeSection = DesktopNavSection.LIBRARY
+                            selectedPlaylistId = pid
+                        },
+                        onOpenNewPlaylist = { showCreatePlaylist = true },
+                        onOpenImport = { if (!isImporting) showImportDialog = true },
+                        onPickFolder = { if (!isImporting) runPickFolder() }
+                    )
 
-                    Box(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
-                        when (tabIndex) {
-                            0 -> DesktopLibraryTab(
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (activeSection) {
+                            DesktopNavSection.LIBRARY, DesktopNavSection.FAVORITES -> DesktopLibraryTab(
                                 db = db,
                                 currentTrackId = player.currentTrackId,
-                                onScanFolder = { folder ->
-                                    scope.launch {
-                                        val added = store.scanLocalFolder(folder)
-                                        snackbar.showSnackbar("Сканирование завершено: добавлено треков $added")
-                                    }
-                                },
+                                favoritesOnly = activeSection == DesktopNavSection.FAVORITES,
+                                selectedPlaylistId = selectedPlaylistId,
+                                isImporting = isImporting,
+                                onClearPlaylistFilter = { selectedPlaylistId = null },
+                                onPickFolder = { if (!isImporting) runPickFolder() },
+                                onOpenImport = { if (!isImporting) showImportDialog = true },
+                                onGoToSyncTab = { activeSection = DesktopNavSection.SYNC; selectedPlaylistId = null },
                                 onPlayQueue = { list, idx -> engine.playQueue(list, idx) },
                                 onToggleLike = { tr -> store.toggleLike(tr) },
-                                onCreatePlaylist = { name ->
-                                    val created = store.createPlaylist(name)
-                                    scope.launch { snackbar.showSnackbar(if (created != null) "Плейлист «${created.name}» создан" else "Укажите название") }
-                                },
-                                onRenamePlaylist = { pid, newName -> store.renamePlaylist(pid, newName) },
+                                onRequestRenamePlaylist = { pl -> playlistToRename = pl },
                                 onDeletePlaylist = { pid ->
                                     val removed = store.deletePlaylist(pid)
                                     scope.launch { snackbar.showSnackbar("Плейлист удалён (треков: $removed)") }
@@ -248,35 +296,10 @@ fun TuneArkDesktopApp(
                                     if (store.addTrackToPlaylist(tid, pid, copy = true)) {
                                         scope.launch { snackbar.showSnackbar("Трек скопирован в плейлист") }
                                     }
-                                },
-                                isImporting = isImporting,
-                                onImportUrl = { rawUrl ->
-                                    if (isImporting) return@DesktopLibraryTab
-                                    isImporting = true
-                                    scope.launch {
-                                        try {
-                                            playlistImporter.importUrl(rawUrl).onSuccess { (pl, tracks) ->
-                                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
-                                                snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
-                                            }.onFailure { snackbar.showSnackbar("Импорт: ${it.message}") }
-                                        } finally { isImporting = false }
-                                    }
-                                },
-                                onImportPlaylistFile = { file ->
-                                    if (isImporting) return@DesktopLibraryTab
-                                    isImporting = true
-                                    scope.launch {
-                                        try {
-                                            playlistImporter.importPlaylistFile(file).onSuccess { (pl, tracks) ->
-                                                val s = withContext(Dispatchers.IO) { store.upsertImportedPlaylist(pl, tracks) }
-                                                snackbar.showSnackbar("Импортирован «${pl.name}»: +${s.added} треков")
-                                            }.onFailure { snackbar.showSnackbar("Файл: ${it.message}") }
-                                        } finally { isImporting = false }
-                                    }
                                 }
                             )
-                            1 -> DesktopInsightsTab(db)
-                            2 -> DesktopLanSyncTab(
+                            DesktopNavSection.INSIGHTS -> DesktopInsightsTab(db)
+                            DesktopNavSection.SYNC -> DesktopLanSyncTab(
                                 serverStatus = serverStatus,
                                 webRemoteStatus = webRemoteStatus,
                                 localIp = localIp,
@@ -455,7 +478,7 @@ fun TuneArkDesktopApp(
                                     }
                                 }
                             )
-                            else -> DesktopBackupAndSettingsTab(
+                            DesktopNavSection.SETTINGS -> DesktopBackupAndSettingsTab(
                                 db = db,
                                 mpvAvailable = engine.available,
                                 mpvStatus = engine.statusMessage,
@@ -534,31 +557,144 @@ fun TuneArkDesktopApp(
                         }
                     }
 
-                    DesktopNowPlayingPane(
-                        player = player,
-                        artworkBitmap = currentArtwork?.bitmap,
-                        lyrics = currentLyrics,
-                        lyricsLoading = lyricsLoading,
-                        volume01 = volume01,
-                        eqBandsDb = eqBands,
-                        mpvAvailable = engine.available,
-                        onTogglePlayPause = { engine.togglePlayPause() },
-                        onPrev = { engine.previous() },
-                        onNext = { engine.next() },
-                        onSeek = { engine.seekTo(it) },
-                        onToggleShuffle = { engine.setShuffle(!player.shuffleEnabled) },
-                        onToggleRepeat = { engine.setRepeatAll(!player.repeatAll) },
-                        onVolumeChange = onVolumeChange,
-                        onSpeedChange = { engine.setPlaybackParameters(it, player.playbackPitch) },
-                        onEqBandChange = { idx, dbVal ->
-                            val next = eqBands.toMutableList().apply { this[idx] = dbVal }
-                            eqBands = next
-                            engine.setEqBandsDb(next)
-                        },
-                        modifier = Modifier.weight(0.85f)
-                    )
+                    AnimatedVisibility(
+                        visible = inspectorOpen && allowInspector,
+                        enter = expandHorizontally() + fadeIn(),
+                        exit = shrinkHorizontally() + fadeOut()
+                    ) {
+                        DesktopInspectorPane(
+                            player = player,
+                            artworkBitmap = currentArtwork?.bitmap,
+                            lyrics = currentLyrics,
+                            lyricsLoading = lyricsLoading,
+                            volume01 = volume01,
+                            eqBandsDb = eqBands,
+                            mpvAvailable = engine.available,
+                            inspectorTab = inspectorTab,
+                            onSelectTab = { inspectorTab = it },
+                            onSeek = { engine.seekTo(it) },
+                            onVolumeChange = onVolumeChange,
+                            onSpeedChange = { engine.setPlaybackParameters(it, player.playbackPitch) },
+                            onEqBandChange = { idx, dbVal ->
+                                val next = eqBands.toMutableList().apply { this[idx] = dbVal }
+                                eqBands = next
+                                engine.setEqBandsDb(next)
+                            },
+                            onResetEq = {
+                                val zeros = listOf(0f, 0f, 0f, 0f, 0f)
+                                eqBands = zeros
+                                engine.setEqBandsDb(zeros)
+                            }
+                        )
+                    }
                 }
-                SnackbarHost(snackbar)
             }
+
+            val curTrack = player.currentTrackId?.let { id -> db.tracks.firstOrNull { it.id == id } }
+            val curLiked = curTrack != null && com.savewave.app.mix.DailyMixEngine.trackKey(curTrack.artist, curTrack.title) in db.likedTrackKeys
+            DesktopBottomPlayerDock(
+                player = player,
+                artworkBitmap = currentArtwork?.bitmap,
+                isLiked = curLiked,
+                volume01 = volume01,
+                inspectorOpen = inspectorOpen,
+                inspectorTab = inspectorTab,
+                onToggleLikeCurrent = { curTrack?.let { store.toggleLike(it) } },
+                onTogglePlayPause = { engine.togglePlayPause() },
+                onPrev = { engine.previous() },
+                onNext = { engine.next() },
+                onSeek = { engine.seekTo(it) },
+                onToggleShuffle = { engine.setShuffle(!player.shuffleEnabled) },
+                onToggleRepeat = { engine.setRepeatAll(!player.repeatAll) },
+                onVolumeChange = onVolumeChange,
+                onSelectInspectorTab = { t ->
+                    inspectorTab = t
+                    inspectorOpen = true
+                },
+                onToggleInspector = { inspectorOpen = !inspectorOpen }
+            )
+            SnackbarHost(snackbar)
+        }
+
+        if (showCreatePlaylist) {
+            var newName by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showCreatePlaylist = false },
+                title = { Text("Новый плейлист") },
+                text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Название") }, singleLine = true) },
+                confirmButton = {
+                    Button(enabled = newName.isNotBlank(), onClick = {
+                        val created = store.createPlaylist(newName)
+                        if (created != null) {
+                            selectedPlaylistId = created.id
+                            activeSection = DesktopNavSection.LIBRARY
+                            scope.launch { snackbar.showSnackbar("Плейлист «${created.name}» создан") }
+                        }
+                        showCreatePlaylist = false
+                    }) { Text("Создать") }
+                },
+                dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("Отмена") } }
+            )
+        }
+
+        playlistToRename?.let { targetPl ->
+            var editName by remember(targetPl.id) { mutableStateOf(targetPl.name) }
+            AlertDialog(
+                onDismissRequest = { playlistToRename = null },
+                title = { Text("Переименовать плейлист") },
+                text = { OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text("Название") }, singleLine = true) },
+                confirmButton = {
+                    Button(enabled = editName.isNotBlank(), onClick = {
+                        store.renamePlaylist(targetPl.id, editName)
+                        playlistToRename = null
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { playlistToRename = null }) { Text("Отмена") } }
+            )
+        }
+
+        if (showImportDialog) {
+            var linkText by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showImportDialog = false },
+                title = { Text("Импорт плейлиста или трека") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Вставьте ссылку ЯМ, ВК, Spotify, Deezer, YouTube, SoundCloud, Bandcamp или выберите файл M3U/M3U8/CUE.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(
+                            value = linkText,
+                            onValueChange = { linkText = it },
+                            label = { Text("HTTPS-ссылка") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val chooser = JFileChooser().apply { dialogTitle = "Выберите M3U / M3U8 / CUE файл" }
+                                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                    showImportDialog = false
+                                    chooser.selectedFile?.let(runImportFile)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Выбрать файл (.m3u / .m3u8 / .cue)") }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = linkText.isNotBlank(),
+                        onClick = {
+                            val u = linkText
+                            showImportDialog = false
+                            runImportUrl(u)
+                        }
+                    ) { Text("Импортировать") }
+                },
+                dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Отмена") } }
+            )
         }
     }
+}

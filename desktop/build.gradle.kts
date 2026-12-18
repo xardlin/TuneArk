@@ -40,7 +40,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("appResources"))
             packageName = "TuneArk"
-            packageVersion = "1.2.0"
+            packageVersion = "1.3.0"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 

@@ -37,6 +37,18 @@ class DesktopUpdateCheckerTest {
         assertEquals("TuneArk-1.1.0-arm64.dmg", DesktopUpdateChecker.pickAssetForOs(assets, "Mac OS X", "aarch64")?.name)
         assertEquals("TuneArk-1.1.0-x64.dmg", DesktopUpdateChecker.pickAssetForOs(assets, "Mac OS X", "x86_64")?.name)
         assertEquals("tuneark_1.1.0_amd64.deb", DesktopUpdateChecker.pickAssetForOs(assets, "Linux", "amd64")?.name)
+        assertNull(DesktopUpdateChecker.pickAssetForOs(assets, "Linux", "aarch64"))
+
+        val v130Assets = listOf(
+            DesktopReleaseAsset("TuneArk-v1.3.0-Windows-x64.msi", "https://github.com/xardlin/TuneArk/releases/download/v1.3.0/TuneArk-v1.3.0-Windows-x64.msi"),
+            DesktopReleaseAsset("TuneArk-v1.3.0-macOS-AppleSilicon-arm64.dmg", "https://github.com/xardlin/TuneArk/releases/download/v1.3.0/TuneArk-v1.3.0-macOS-AppleSilicon-arm64.dmg"),
+            DesktopReleaseAsset("TuneArk-v1.3.0-Linux-Ubuntu-Debian-amd64.deb", "https://github.com/xardlin/TuneArk/releases/download/v1.3.0/TuneArk-v1.3.0-Linux-Ubuntu-Debian-amd64.deb")
+        )
+        assertEquals("TuneArk-v1.3.0-Windows-x64.msi", DesktopUpdateChecker.pickAssetForOs(v130Assets, "Windows 11", "amd64")?.name)
+        assertEquals("TuneArk-v1.3.0-macOS-AppleSilicon-arm64.dmg", DesktopUpdateChecker.pickAssetForOs(v130Assets, "Mac OS X", "aarch64")?.name)
+        assertEquals("TuneArk-v1.3.0-Linux-Ubuntu-Debian-amd64.deb", DesktopUpdateChecker.pickAssetForOs(v130Assets, "Linux", "amd64")?.name)
+        assertNull(DesktopUpdateChecker.pickAssetForOs(v130Assets, "Mac OS X", "x86_64"))
+        assertNull(DesktopUpdateChecker.pickAssetForOs(v130Assets, "Windows 11", "aarch64"))
         assertFalse(DesktopUpdateChecker.isAllowedGitHubUrl("https://evil.example.com/foo.msi"))
         assertFalse(DesktopUpdateChecker.isAllowedGitHubUrl("http://github.com/foo.msi"))
     }

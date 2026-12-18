@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -106,40 +108,82 @@ val LocalDesktopPalette = compositionLocalOf { desktopPaletteFor(AppThemeId.AURO
 
 fun desktopPaletteFor(theme: AppThemeId): DesktopPalette = when (theme) {
     AppThemeId.AMOLED -> DesktopPalette(
-        Color(0xFF000000), Color(0xFF020306), Color(0xFF000000),
+        Color(0xFF000000), Color(0xFF020408), Color(0xFF000000),
         Color(0xFF7C3AED), Color(0xFF06B6D4), Color(0xFFEC4899),
-        Color(0xB8080B12), Color(0x3894A3B8), isAmoled = true,
-        colorScheme = darkColorScheme(primary = Color(0xFF67E8F9), secondary = Color(0xFFA78BFA), background = Color.Black, surface = Color(0xFF090D16))
+        Color(0xC2090D16), Color(0x3D94A3B8), isAmoled = true,
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF38BDF8), onPrimary = Color(0xFF04131F),
+            secondary = Color(0xFFA78BFA), onSecondary = Color(0xFF140926),
+            background = Color(0xFF000000), onBackground = Color(0xFFF1F5F9),
+            surface = Color(0xFF090D16), onSurface = Color(0xFFF1F5F9),
+            surfaceVariant = Color(0xFF131B2E), onSurfaceVariant = Color(0xFF94A3B8),
+            outline = Color(0xFF334155), error = Color(0xFFF87171), onError = Color(0xFF2B0707)
+        )
     )
     AppThemeId.MIDNIGHT -> DesktopPalette(
-        Color(0xFF050A18), Color(0xFF0A142D), Color(0xFF040914),
+        Color(0xFF060C1A), Color(0xFF0B1632), Color(0xFF050A15),
         Color(0xFF2563EB), Color(0xFF38BDF8), Color(0xFF818CF8),
-        Color(0x8A0D1830), Color(0x4060A5FA),
-        colorScheme = darkColorScheme(primary = Color(0xFF60A5FA), secondary = Color(0xFF38BDF8), background = Color(0xFF050A18), surface = Color(0xFF0D1830))
+        Color(0x990D1932), Color(0x4260A5FA),
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF60A5FA), onPrimary = Color(0xFF07152B),
+            secondary = Color(0xFF38BDF8), onSecondary = Color(0xFF061B26),
+            background = Color(0xFF060C1A), onBackground = Color(0xFFF1F5F9),
+            surface = Color(0xFF0D1830), onSurface = Color(0xFFF1F5F9),
+            surfaceVariant = Color(0xFF172748), onSurfaceVariant = Color(0xFFA5B4FC),
+            outline = Color(0xFF3B5284), error = Color(0xFFF87171), onError = Color(0xFF2B0707)
+        )
     )
     AppThemeId.EMERALD -> DesktopPalette(
         Color(0xFF041410), Color(0xFF08241C), Color(0xFF04120E),
         Color(0xFF10B981), Color(0xFF14B8A6), Color(0xFF34D399),
-        Color(0x8A0B221B), Color(0x4034D399),
-        colorScheme = darkColorScheme(primary = Color(0xFF34D399), secondary = Color(0xFF2DD4BF), background = Color(0xFF041410), surface = Color(0xFF0B221B))
+        Color(0x990B221B), Color(0x4234D399),
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF34D399), onPrimary = Color(0xFF032117),
+            secondary = Color(0xFF2DD4BF), onSecondary = Color(0xFF031F1C),
+            background = Color(0xFF041410), onBackground = Color(0xFFECFDF5),
+            surface = Color(0xFF0B221B), onSurface = Color(0xFFECFDF5),
+            surfaceVariant = Color(0xFF133329), onSurfaceVariant = Color(0xFF86EFAC),
+            outline = Color(0xFF275B4B), error = Color(0xFFF87171), onError = Color(0xFF2B0707)
+        )
     )
     AppThemeId.SUNSET -> DesktopPalette(
         Color(0xFF180812), Color(0xFF291020), Color(0xFF130816),
         Color(0xFFF43F5E), Color(0xFFF59E0B), Color(0xFFA855F7),
-        Color(0x8A26111F), Color(0x40FB7185),
-        colorScheme = darkColorScheme(primary = Color(0xFFFB7185), secondary = Color(0xFFFBBF24), background = Color(0xFF180812), surface = Color(0xFF26111F))
+        Color(0x9926111F), Color(0x42FB7185),
+        colorScheme = darkColorScheme(
+            primary = Color(0xFFFB7185), onPrimary = Color(0xFF2D0711),
+            secondary = Color(0xFFFBBF24), onSecondary = Color(0xFF291A02),
+            background = Color(0xFF180812), onBackground = Color(0xFFFFF1F2),
+            surface = Color(0xFF26111F), onSurface = Color(0xFFFFF1F2),
+            surfaceVariant = Color(0xFF39192E), onSurfaceVariant = Color(0xFFFDA4AF),
+            outline = Color(0xFF642C4A), error = Color(0xFFF87171), onError = Color(0xFF2B0707)
+        )
     )
     AppThemeId.DAYLIGHT -> DesktopPalette(
         Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0xFFEEF2FF),
         Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFF472B6),
-        Color(0xB8FFFFFF), Color(0x380F172A), isLight = true,
-        colorScheme = lightColorScheme(primary = Color(0xFF0284C7), secondary = Color(0xFF6366F1), background = Color(0xFFF1F5F9), surface = Color(0xFFFFFFFF))
+        Color(0xC8FFFFFF), Color(0x2E0F172A), isLight = true,
+        colorScheme = lightColorScheme(
+            primary = Color(0xFF0284C7), onPrimary = Color(0xFFFFFFFF),
+            secondary = Color(0xFF6366F1), onSecondary = Color(0xFFFFFFFF),
+            background = Color(0xFFF1F5F9), onBackground = Color(0xFF0F172A),
+            surface = Color(0xFFFFFFFF), onSurface = Color(0xFF0F172A),
+            surfaceVariant = Color(0xFFE2E8F0), onSurfaceVariant = Color(0xFF475569),
+            outline = Color(0xFFCBD5E1), error = Color(0xFFDC2626), onError = Color(0xFFFFFFFF)
+        )
     )
     AppThemeId.AURORA, AppThemeId.CUSTOM -> DesktopPalette(
-        Color(0xFF070814), Color(0xFF0E1328), Color(0xFF071622),
+        Color(0xFF080A16), Color(0xFF0E1428), Color(0xFF071624),
         Color(0xFF7C3AED), Color(0xFF06B6D4), Color(0xFFEC4899),
-        Color(0x88121B2E), Color(0x3894A3B8),
-        colorScheme = darkColorScheme(primary = Color(0xFF38BDF8), secondary = Color(0xFF818CF8), background = Color(0xFF090E1A), surface = Color(0xFF101828), onBackground = Color(0xFFF1F5F9), onSurface = Color(0xFFF1F5F9), onSurfaceVariant = Color(0xFF94A3B8))
+        Color(0x9C11192D), Color(0x3D94A3B8),
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF38BDF8), onPrimary = Color(0xFF041522),
+            secondary = Color(0xFFA78BFA), onSecondary = Color(0xFF150A28),
+            background = Color(0xFF080A16), onBackground = Color(0xFFF1F5F9),
+            surface = Color(0xFF101828), onSurface = Color(0xFFF1F5F9),
+            surfaceVariant = Color(0xFF1A253C), onSurfaceVariant = Color(0xFF94A3B8),
+            outline = Color(0xFF334155), error = Color(0xFFF87171), onError = Color(0xFF2B0707)
+        )
     )
 }
 
@@ -149,6 +193,7 @@ fun DesktopLiquidBackdrop(
     fogSpeed: Float = 0.35f,
     fogIntensity: Float = 0.70f,
     dynamicGlowTint: Pair<Color, Color>? = null,
+    animateFog: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -164,50 +209,62 @@ fun DesktopLiquidBackdrop(
     val bgB by animateColorAsState(pal.bgBot, tween(500))
 
     val effect = remember { runCatching { RuntimeEffect.makeForShader(DESKTOP_FOG_SKSL) }.getOrNull() }
+    val shaderBuilder = remember(effect) { effect?.let { RuntimeShaderBuilder(it) } }
     DisposableEffect(effect) { onDispose { runCatching { effect?.close() } } }
 
     var phaseSec by remember { mutableFloatStateOf(0f) }
     val safeSpeed = fogSpeed.coerceIn(0f, 1.5f)
-    if (effect != null && safeSpeed > 0.01f) {
-        LaunchedEffect(effect, safeSpeed) {
+    if (effect != null && animateFog && safeSpeed > 0.01f) {
+        LaunchedEffect(effect, animateFog, safeSpeed) {
             var last = System.nanoTime()
             while (true) {
                 withFrameNanos { now ->
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
                     last = now
-                    phaseSec += dt * (0.25f + safeSpeed * 1.15f)
+                    phaseSec = (phaseSec + dt * (0.25f + safeSpeed * 1.15f)) % 3600f
                 }
             }
         }
     }
 
-    CompositionLocalProvider(LocalDesktopPalette provides pal) {
+    CompositionLocalProvider(
+        LocalDesktopPalette provides pal,
+        LocalContentColor provides pal.colorScheme.onBackground
+    ) {
         MaterialTheme(colorScheme = pal.colorScheme) {
-            Box(modifier = modifier.fillMaxSize()) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val drawn = if (effect != null) {
-                        runCatching {
-                            val b = RuntimeShaderBuilder(effect)
-                            b.uniform("iResolution", size.width, size.height)
-                            b.uniform("iTime", phaseSec)
-                            b.uniform("uBgTop", bgT.red, bgT.green, bgT.blue)
-                            b.uniform("uBgMid", bgM.red, bgM.green, bgM.blue)
-                            b.uniform("uBgBot", bgB.red, bgB.green, bgB.blue)
-                            b.uniform("uGlow1", g1.red, g1.green, g1.blue)
-                            b.uniform("uGlow2", g2.red, g2.green, g2.blue)
-                            b.uniform("uGlow3", g3.red, g3.green, g3.blue)
-                            b.uniform("uAlphaScale", fogIntensity.coerceIn(0f, 1.4f))
-                            b.uniform("uAmoled", if (pal.isAmoled) 1f else 0f)
-                            b.uniform("uIsLight", if (pal.isLight) 1f else 0f)
-                            drawRect(brush = ShaderBrush(b.makeShader()))
-                            true
-                        }.getOrDefault(false)
-                    } else false
-                    if (!drawn) {
-                        drawRect(brush = Brush.verticalGradient(listOf(bgT, bgM, bgB)))
+            Surface(
+                modifier = modifier.fillMaxSize(),
+                color = Color.Transparent,
+                contentColor = pal.colorScheme.onBackground
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val b = shaderBuilder
+                        val drawn = if (b != null) {
+                            runCatching {
+                                b.uniform("iResolution", size.width, size.height)
+                                b.uniform("iTime", phaseSec)
+                                b.uniform("uBgTop", bgT.red, bgT.green, bgT.blue)
+                                b.uniform("uBgMid", bgM.red, bgM.green, bgM.blue)
+                                b.uniform("uBgBot", bgB.red, bgB.green, bgB.blue)
+                                b.uniform("uGlow1", g1.red, g1.green, g1.blue)
+                                b.uniform("uGlow2", g2.red, g2.green, g2.blue)
+                                b.uniform("uGlow3", g3.red, g3.green, g3.blue)
+                                b.uniform("uAlphaScale", fogIntensity.coerceIn(0f, 1.4f))
+                                b.uniform("uAmoled", if (pal.isAmoled) 1f else 0f)
+                                b.uniform("uIsLight", if (pal.isLight) 1f else 0f)
+                                b.makeShader().use { shader ->
+                                    drawRect(brush = ShaderBrush(shader))
+                                }
+                                true
+                            }.getOrDefault(false)
+                        } else false
+                        if (!drawn) {
+                            drawRect(brush = Brush.verticalGradient(listOf(bgT, bgM, bgB)))
+                        }
                     }
+                    content()
                 }
-                content()
             }
         }
     }
@@ -216,16 +273,19 @@ fun DesktopLiquidBackdrop(
 @Composable
 fun DesktopGlassCard(
     modifier: Modifier = Modifier,
+    contentPadding: androidx.compose.ui.unit.Dp = 14.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val pal = LocalDesktopPalette.current
     val shape = RoundedCornerShape(18.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(pal.cardFill)
-            .border(0.8.dp, pal.cardBorder, shape)
-            .padding(14.dp),
-        content = content
-    )
+    CompositionLocalProvider(LocalContentColor provides pal.colorScheme.onSurface) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(pal.cardFill)
+                .border(0.8.dp, pal.cardBorder, shape)
+                .padding(contentPadding),
+            content = content
+        )
+    }
 }

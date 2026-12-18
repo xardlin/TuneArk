@@ -173,4 +173,21 @@ class DesktopModuleTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun desktopWindowChromeColorRefAndThemePalettesAreConsistent() {
+        // Win32 COLORREF is 0x00BBGGRR (BGR order, zero alpha byte)
+        assertEquals(0x00281408, com.savewave.desktop.ui.DesktopWindowChrome.colorToColorRef(androidx.compose.ui.graphics.Color(0xFF081428)))
+        assertEquals(0x00FFFFFF, com.savewave.desktop.ui.DesktopWindowChrome.colorToColorRef(androidx.compose.ui.graphics.Color.White))
+        for (tid in AppThemeId.entries) {
+            val pal = com.savewave.desktop.ui.desktopPaletteFor(tid)
+            if (pal.isLight) {
+                assertTrue(pal.colorScheme.onBackground.red < 0.3f)
+                assertTrue(pal.colorScheme.onSurface.red < 0.3f)
+            } else {
+                assertTrue(pal.colorScheme.onBackground.red > 0.7f)
+                assertTrue(pal.colorScheme.onSurface.red > 0.7f)
+            }
+        }
+    }
 }

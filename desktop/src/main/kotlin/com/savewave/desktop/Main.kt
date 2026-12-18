@@ -1,8 +1,10 @@
 package com.savewave.desktop
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
@@ -18,14 +20,21 @@ import com.savewave.app.sync.LanServerStatus
 import com.savewave.app.sync.LanSyncServer
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
 import com.savewave.desktop.media.SystemMediaBridge
+import com.savewave.desktop.ui.DesktopSystemTrayBridge
+import com.savewave.desktop.ui.SyncNativeWindowChrome
 import com.savewave.desktop.ui.TuneArkDesktopApp
+import com.savewave.desktop.ui.rememberBrandWindowPainter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.awt.Dimension
+import java.awt.EventQueue
+import java.awt.Frame
 import java.io.File
 import java.net.InetAddress
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicBoolean
 
 private fun acquireInstanceLock(dataDir: File): Pair<FileChannel, FileLock>? = runCatching {
     dataDir.mkdirs()
@@ -42,10 +51,16 @@ private fun acquireInstanceLock(dataDir: File): Pair<FileChannel, FileLock>? = r
 }.getOrNull()
 
 fun main() {
+    if (System.getProperty("apple.awt.application.appearance").isNullOrBlank()) {
+        System.setProperty("apple.awt.application.appearance", "system")
+    }
     val instanceGuard = acquireInstanceLock(DesktopTrackStore.defaultDataDir()) ?: return
+    val lockReleased = AtomicBoolean(false)
     val releaseLock: () -> Unit = {
-        runCatching { instanceGuard.second.release() }
-        runCatching { instanceGuard.first.close() }
+        if (lockReleased.compareAndSet(false, true)) {
+            runCatching { instanceGuard.second.release() }
+            runCatching { instanceGuard.first.close() }
+        }
     }
     Runtime.getRuntime().addShutdownHook(Thread { releaseLock() })
 
@@ -96,37 +111,75 @@ fun main() {
         )
     }
     var volume01 by remember { mutableFloatStateOf(1.0f) }
-    val globalMediaKeys = remember {
-        val h = SystemMediaBridge.startGlobalMediaKeys(engine)
-        Runtime.getRuntime().addShutdownHook(Thread { h.dispose() })
-        h
+    val db by store.state.collectAsState()
+    val appIconPainter = rememberBrandWindowPainter()
+    val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
+    val shutdownOnce = remember { AtomicBoolean(false) }
+
+    val globalMediaKeys = remember { SystemMediaBridge.startGlobalMediaKeys(engine) }
+    val disposeResources: () -> Unit = remember {
+        {
+            if (shutdownOnce.compareAndSet(false, true)) {
+                globalMediaKeys.dispose()
+                castMediaServer.stop()
+                webRemoteServer.stop()
+                discovery.stopAll()
+                lanServer.stop()
+                engine.release()
+                releaseLock()
+            }
+        }
+    }
+    val shutdownApp: () -> Unit = remember {
+        {
+            disposeResources()
+            exitApplication()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { disposeResources() }
+    }
+
+    val onVolUpdate: (Float) -> Unit = { v ->
+        volume01 = v
+        engine.setVolume(v)
     }
 
     Window(
-        onCloseRequest = {
-            globalMediaKeys.dispose()
-            castMediaServer.stop()
-            webRemoteServer.stop()
-            discovery.stopAll()
-            lanServer.stop()
-            engine.release()
-            releaseLock()
-            exitApplication()
-        },
-        title = "TuneArk Desktop",
-        state = rememberWindowState(width = 1180.dp, height = 760.dp),
-        onPreviewKeyEvent = { evt ->
+        onCloseRequest = shutdownApp,
+        title = "TuneArk",
+        icon = appIconPainter,
+        state = windowState,
+        onKeyEvent = { evt ->
             SystemMediaBridge.handleKeyEvent(
                 event = evt,
                 engine = engine,
                 currentVolume01 = volume01,
-                onVolumeChange = { v ->
-                    volume01 = v
-                    engine.setVolume(v)
-                }
+                onVolumeChange = onVolUpdate
             )
         }
     ) {
+        LaunchedEffect(window) {
+            window.minimumSize = Dimension(980, 640)
+        }
+        SyncNativeWindowChrome(window = window, themeId = db.effectiveTheme)
+        DesktopSystemTrayBridge(
+            onToggleShow = {
+                EventQueue.invokeLater {
+                    if (window.isVisible) {
+                        window.isVisible = false
+                    } else {
+                        window.isVisible = true
+                        window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
+                        window.toFront()
+                        window.requestFocus()
+                    }
+                }
+            },
+            onTogglePlayPause = { engine.togglePlayPause() },
+            onNext = { engine.next() },
+            onExitApp = { EventQueue.invokeLater { shutdownApp() } }
+        )
         TuneArkDesktopApp(
             store = store,
             engine = engine,
@@ -136,11 +189,10 @@ fun main() {
             webRemoteServer = webRemoteServer,
             webRemoteStatusFlow = webRemoteStatusFlow,
             castMediaServer = castMediaServer,
+            brandIcon = appIconPainter,
             volume01 = volume01,
-            onVolumeChange = { v ->
-                volume01 = v
-                engine.setVolume(v)
-            }
+            animateFog = !windowState.isMinimized,
+            onVolumeChange = onVolUpdate
         )
     }
     }

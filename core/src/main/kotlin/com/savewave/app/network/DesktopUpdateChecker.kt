@@ -88,15 +88,18 @@ object DesktopUpdateChecker {
         val candidates = safeAssets.filter { it.name.lowercase(Locale.US).endsWith(ext) }
         if (candidates.isEmpty()) return null
         val isArm = arch.contains("aarch64") || arch.contains("arm64")
-        val archHint = if (os.contains("mac")) {
-            if (isArm) listOf("arm64", "aarch64") else listOf("x64", "x86_64", "intel")
-        } else if (!os.contains("win")) {
-            if (isArm) listOf("arm64", "aarch64") else listOf("amd64", "x86_64", "x64")
+        val archHint = when {
+            os.contains("win") -> if (isArm) listOf("arm64", "aarch64") else listOf("x64", "x86_64", "amd64")
+            os.contains("mac") -> if (isArm) listOf("arm64", "aarch64", "applesilicon", "silicon") else listOf("x64", "x86_64", "intel")
+            else -> if (isArm) listOf("arm64", "aarch64") else listOf("amd64", "x86_64", "x64")
+        }
+        val oppositeArchTags = if (isArm) {
+            listOf("x64", "x86_64", "amd64", "intel", "x86", "i386", "i686")
         } else {
-            emptyList()
+            listOf("arm64", "aarch64", "applesilicon", "silicon", "x86", "i386", "i686")
         }
         return candidates.firstOrNull { a -> archHint.any { h -> a.name.lowercase(Locale.US).contains(h) } }
-            ?: candidates.first()
+            ?: candidates.firstOrNull { a -> oppositeArchTags.none { opp -> a.name.lowercase(Locale.US).contains(opp) } }
     }
 
     suspend fun checkLatestRelease(
