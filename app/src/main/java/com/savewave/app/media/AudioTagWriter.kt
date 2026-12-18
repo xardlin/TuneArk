@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.savewave.app.data.AtomicFiles
 import com.savewave.app.model.TrackItem
+import com.savewave.app.network.DiagnosticsLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.TagTextField
@@ -30,20 +32,37 @@ object AudioTagWriter {
         ext: String,
         track: TrackItem,
         albumFallback: String?,
-        artworkRepo: ArtworkAndLyricsRepository?
+        artworkRepo: ArtworkAndLyricsRepository?,
+        fastBatchMode: Boolean = false
     ) {
         if (!audioFile.isFile || ext.lowercase() !in SUPPORTED_EXTS) return
         val coverBytes = artworkRepo?.let { repo ->
-            val bmp = repo.loadCoverBitmap(track.coverUrl, maxPx = 500)
-                ?: repo.findCoverFallbackUrl(track.artist, track.title)?.let { repo.loadCoverBitmap(it, maxPx = 500) }
+            val bmp = try {
+                if (fastBatchMode) {
+                    if (!track.coverUrl.isNullOrBlank()) {
+                        withTimeoutOrNull(3_000L) { repo.loadCoverBitmap(track.coverUrl, maxPx = 500) }
+                    } else null
+                } else {
+                    repo.loadCoverBitmap(track.coverUrl, maxPx = 500)
+                        ?: repo.findCoverFallbackUrl(track.artist, track.title)?.let { repo.loadCoverBitmap(it, maxPx = 500) }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
             bmp?.let { bitmapToJpegBytes(it) }
         }
-        val lyricsText = try {
-            artworkRepo?.getOrFetchLyrics(track)?.let { it.syncedLyrics ?: it.plainLyrics }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
+        val lyricsText = if (fastBatchMode) {
             null
+        } else {
+            try {
+                artworkRepo?.getOrFetchLyrics(track)?.let { it.syncedLyrics ?: it.plainLyrics }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         runCatching {
@@ -67,6 +86,8 @@ object AudioTagWriter {
                 tag.setField(artwork)
             }
             af.commit()
+        }.onFailure { err ->
+            DiagnosticsLog.record("TAGS", "${track.artist} - ${track.title}: ${err.message ?: err.javaClass.simpleName}")
         }
     }
 

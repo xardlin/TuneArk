@@ -400,7 +400,8 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         candidateUrl: String,
         destDir: File,
         trackId: String,
-        qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY
+        qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
@@ -427,10 +428,10 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             }
 
             if (chosen.deliveryMethod == DeliveryMethod.HLS || streamUrl.contains(".m3u8", ignoreCase = true)) {
-                Result.success(downloadHlsPlaylist(streamUrl, destDir, trackId, currentCoroutineContext()))
+                Result.success(downloadHlsPlaylist(streamUrl, destDir, trackId, currentCoroutineContext(), onProgress))
             } else {
                 val ext = detectExtension(chosen)
-                Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, ext, vkHostsOnly = false, minBytes = 4096L, ctx = currentCoroutineContext()))
+                Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, ext, vkHostsOnly = false, minBytes = 4096L, ctx = currentCoroutineContext(), onProgress = onProgress))
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -442,13 +443,14 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
     suspend fun downloadDirectAudioFile(
         streamUrl: String,
         destDir: File,
-        trackId: String
+        trackId: String,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
             destDir.mkdirs()
             require(isAllowedVkStreamUrl(streamUrl)) { "Недопустимый URL прямого аудио ВК" }
-            Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, forcedExt = null, vkHostsOnly = true, minBytes = 1024L, ctx = currentCoroutineContext()))
+            Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, forcedExt = null, vkHostsOnly = true, minBytes = 1024L, ctx = currentCoroutineContext(), onProgress = onProgress))
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -460,13 +462,14 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         streamUrl: String,
         destDir: File,
         trackId: String,
-        forcedExt: String? = null
+        forcedExt: String? = null,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
             destDir.mkdirs()
             require(isSafePublicHttpsUrl(streamUrl, vkHostsOnly = false)) { "Недопустимый HTTPS URL аудио" }
-            Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, forcedExt = forcedExt, vkHostsOnly = false, minBytes = 2048L, ctx = currentCoroutineContext()))
+            Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, forcedExt = forcedExt, vkHostsOnly = false, minBytes = 2048L, ctx = currentCoroutineContext(), onProgress = onProgress))
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -494,7 +497,8 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         forcedExt: String?,
         vkHostsOnly: Boolean,
         minBytes: Long,
-        ctx: CoroutineContext
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): Pair<File, String> {
         val safeClient = buildSafeTransferClient(
             initialUrl = initialUrl,
@@ -564,7 +568,7 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
 
                         if (valid206 && prevMeta != null) {
                             val totalExpected = prevMeta.totalBytes
-                            val fileOut = appendStreamToResumeFile(body.byteStream(), resumeFile, resumeMetaFile, canonicalRoot, safeId, prevMeta.ext, totalExpected, minBytes, ctx)
+                            val fileOut = appendStreamToResumeFile(body.byteStream(), resumeFile, resumeMetaFile, canonicalRoot, safeId, prevMeta.ext, totalExpected, minBytes, ctx, onProgress)
                             downloaded = fileOut to prevMeta.ext
                         } else {
                             if (resumeFile.exists()) runCatching { resumeFile.delete() }
@@ -588,10 +592,10 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                                 val ext = forcedExt ?: inferAudioExtension(head, headRead, contentType, currentUrl)
                                 if (supportsRange) {
                                     writeResumeMeta(resumeMetaFile, ResumeMeta(expectedLen, ext, respEtag))
-                                    val fileOut = writeResumableStreamToFile(buffered, resumeFile, resumeMetaFile, canonicalRoot, safeId, ext, expectedLen, minBytes, ctx)
+                                    val fileOut = writeResumableStreamToFile(buffered, resumeFile, resumeMetaFile, canonicalRoot, safeId, ext, expectedLen, minBytes, ctx, onProgress)
                                     downloaded = fileOut to ext
                                 } else {
-                                    downloaded = writeStreamToFile(buffered, destDir, trackId, ext, expectedLen, minBytes, ctx) to ext
+                                    downloaded = writeStreamToFile(buffered, destDir, trackId, ext, expectedLen, minBytes, ctx, onProgress) to ext
                                 }
                             }
                         }
@@ -610,7 +614,8 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         initialM3u8Url: String,
         destDir: File,
         trackId: String,
-        ctx: CoroutineContext
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): Pair<File, String> {
         val safeClient = buildSafeTransferClient(
             initialUrl = initialM3u8Url,
@@ -652,9 +657,12 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
 
         try {
             var written = 0L
+            val totalSegs = urlsToFetch.size.coerceAtLeast(1)
+            var lastEmitMs = 0L
+            onProgress?.invoke(0L, -1L, 0f)
             FileOutputStream(partFile).use { out ->
                 val buf = ByteArray(16 * 1024)
-                for (segUrl in urlsToFetch) {
+                urlsToFetch.forEachIndexed { segIdx, segUrl ->
                     if (!ctx.isActive) throw CancellationException("HLS download cancelled")
                     require(isSafePublicHttpsUrl(segUrl, vkHostsOnly = false)) { "Небезопасный URL сегмента HLS" }
                     val req = Request.Builder().url(segUrl).header("User-Agent", "TuneArk/1.0").build()
@@ -671,6 +679,11 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                                 out.write(buf, 0, r)
                             }
                         }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (onProgress != null && (now - lastEmitMs >= 150L || segIdx + 1 == totalSegs)) {
+                        lastEmitMs = now
+                        onProgress(written, -1L, ((segIdx + 1).toFloat() / totalSegs.toFloat()).coerceIn(0f, 1f))
                     }
                 }
                 out.fd.sync()
@@ -715,7 +728,8 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         ext: String,
         expectedLen: Long,
         minBytes: Long,
-        ctx: CoroutineContext
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): File {
         val safeId = safeTrackFileId(trackId)
         val canonicalRoot = destDir.canonicalFile
@@ -727,6 +741,8 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
 
         try {
             var written = 0L
+            var lastEmitMs = 0L
+            onProgress?.invoke(0L, expectedLen, if (expectedLen > 0L) 0f else null)
             FileOutputStream(partFile).use { output ->
                 val buf = ByteArray(16 * 1024)
                 while (true) {
@@ -737,10 +753,17 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                         written += read
                         if (written > MAX_AUDIO_BYTES) error("Превышен лимит размера аудио")
                         output.write(buf, 0, read)
+                        val now = System.currentTimeMillis()
+                        if (onProgress != null && now - lastEmitMs >= 150L) {
+                            lastEmitMs = now
+                            val frac = if (expectedLen > 0L) (written.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f) else null
+                            onProgress(written, expectedLen, frac)
+                        }
                     }
                 }
                 output.fd.sync()
             }
+            onProgress?.invoke(written, expectedLen.takeIf { it > 0L } ?: written, 1f)
             val actualLen = partFile.length()
             if (actualLen < minBytes || (expectedLen > 0L && actualLen < expectedLen)) {
                 error("Неполная загрузка ($actualLen из $expectedLen байт)")
@@ -823,8 +846,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         ext: String,
         expectedTotal: Long,
         minBytes: Long,
-        ctx: CoroutineContext
-    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = false, ctx = ctx)
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
+    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = false, ctx = ctx, onProgress = onProgress)
 
     private fun appendStreamToResumeFile(
         input: InputStream,
@@ -835,8 +859,9 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         ext: String,
         expectedTotal: Long,
         minBytes: Long,
-        ctx: CoroutineContext
-    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = true, ctx = ctx)
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
+    ): File = streamIntoResumeFile(input, resumeFile, metaFile, canonicalRoot, safeId, ext, expectedTotal, minBytes, append = true, ctx = ctx, onProgress = onProgress)
 
     private fun streamIntoResumeFile(
         input: InputStream,
@@ -848,28 +873,40 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         expectedTotal: Long,
         minBytes: Long,
         append: Boolean,
-        ctx: CoroutineContext
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
     ): File {
         val finalFile = File(canonicalRoot, "$safeId.$ext")
         require(finalFile.canonicalPath.startsWith(canonicalRoot.canonicalPath + File.separator)) { "Некорректный путь сохранения" }
+        var finalWritten = if (append) resumeFile.length() else 0L
+        var lastEmitMs = 0L
+        onProgress?.invoke(finalWritten, expectedTotal, if (expectedTotal > 0L) (finalWritten.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 1f) else null)
         FileOutputStream(resumeFile, append).use { output ->
             val buf = ByteArray(16 * 1024)
-            var total = if (append) resumeFile.length() else 0L
+            var total = finalWritten
             while (true) {
                 if (!ctx.isActive) throw CancellationException("Download cancelled")
                 val read = input.read(buf)
                 if (read < 0) break
                 if (read > 0) {
                     total += read
+                    finalWritten = total
                     if (total > MAX_AUDIO_BYTES) {
                         runCatching { resumeFile.delete(); metaFile.delete() }
                         error("Превышен лимит размера аудио")
                     }
                     output.write(buf, 0, read)
+                    val now = System.currentTimeMillis()
+                    if (onProgress != null && now - lastEmitMs >= 150L) {
+                        lastEmitMs = now
+                        val frac = if (expectedTotal > 0L) (total.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 1f) else null
+                        onProgress(total, expectedTotal, frac)
+                    }
                 }
             }
             output.fd.sync()
         }
+        onProgress?.invoke(finalWritten, expectedTotal.takeIf { it > 0L } ?: finalWritten, 1f)
         val actualLen = resumeFile.length()
         if (actualLen < minBytes || (expectedTotal > 0L && actualLen < expectedTotal)) {
             error("Неполная загрузка ($actualLen из $expectedTotal байт)")

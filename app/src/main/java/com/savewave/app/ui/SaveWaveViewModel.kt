@@ -29,6 +29,7 @@ import com.savewave.app.cast.LanCastState
 import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.CrossSearchResult
+import com.savewave.app.healer.HealResolution
 import com.savewave.app.healer.HealWorker
 import com.savewave.app.healer.YoutubeFormatOption
 import com.savewave.app.healer.YoutubeMediaDownloader
@@ -71,6 +72,7 @@ import com.savewave.app.ui.coordinators.ShazamYoutubeCoordinator
 import com.savewave.app.ui.coordinators.StationCastCoordinator
 import com.savewave.app.vpn.BuiltInVpnManager
 import com.savewave.app.vpn.VpnRuntimeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,6 +86,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class QueueTrackUi(
     val index: Int,
@@ -261,8 +264,13 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val dbState: StateFlow<AppDatabaseState> = store.state
     val vpnState: StateFlow<VpnRuntimeState> = networkUpdate.vpnState
     val batchStatus: StateFlow<HealWorker.BatchDownloadStatus?> = HealWorker.batchStatus
+    val trackDownloadProgress: StateFlow<Map<String, HealWorker.TrackDownloadProgress>> = HealWorker.trackProgress
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
     val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
+    private val playRequestSeq = AtomicLong(0L)
+    private var priorityPlayJob: Job? = null
+    @Volatile
+    private var priorityPlayTrackId: String? = null
     private val _webRemoteStatus = MutableStateFlow(LanWebRemoteStatus())
     val webRemoteStatus: StateFlow<LanWebRemoteStatus> = _webRemoteStatus.asStateFlow()
 
@@ -397,6 +405,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val isGeneratingMix: StateFlow<Boolean> = dailyMixLib.isGeneratingMix
 
     val dismissedUpdateVersion: StateFlow<String?> = networkUpdate.dismissedUpdateVersion
+    val updateProgress: StateFlow<com.savewave.app.network.ApkDownloadProgress?> = networkUpdate.updateProgress
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -824,20 +833,49 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun downloadSelected(playlistId: String?) {
-        val ids = _selectedTrackIds.value.toList()
+    fun downloadSelected(playlistId: String?, orderedIds: List<String>? = null) {
+        val selected = _selectedTrackIds.value
+        val ids = if (orderedIds != null) {
+            orderedIds.filter { it in selected }.distinct()
+        } else {
+            selected.toList()
+        }
         if (ids.isEmpty()) return
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим перед загрузкой"
+            return
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 store.setHealQueue(ids)
             }
-            HealWorker.enqueueQueue(app, playlistId)
+            HealWorker.enqueueQueue(app, playlistId, append = false, cumulativeDone = 0, grandTotal = ids.size)
             _selectedTrackIds.value = emptySet()
             _bannerMessage.value = "Поставлено в загрузку: ${ids.size} треков"
         }
     }
 
+    fun enqueueDownloadBatch(trackIds: List<String>, playlistId: String?) {
+        val uniqueIds = trackIds.distinct()
+        if (uniqueIds.isEmpty()) return
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим перед загрузкой"
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.setHealQueue(uniqueIds)
+            }
+            HealWorker.enqueueQueue(app, playlistId, append = false, cumulativeDone = 0, grandTotal = uniqueIds.size)
+            _bannerMessage.value = "Поставлено в загрузку: ${uniqueIds.size} треков"
+        }
+    }
+
     fun retryFailed(playlistId: String?) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим перед загрузкой"
+            return
+        }
         viewModelScope.launch {
             val failedIds = store.state.value.tracks
                 .filter { t ->
@@ -849,7 +887,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             withContext(Dispatchers.IO) {
                 store.setHealQueue(failedIds)
             }
-            HealWorker.enqueueQueue(app, playlistId)
+            HealWorker.enqueueQueue(app, playlistId, append = false, cumulativeDone = 0, grandTotal = failedIds.size)
             _bannerMessage.value = "Повтор загрузки: ${failedIds.size} треков"
         }
     }
@@ -971,7 +1009,365 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun isAppOwnedAudioPath(path: String?): Boolean = store.isAppOwnedAudioPath(path)
+
+    fun clearFilteredTracks(
+        trackIds: Collection<String>,
+        deleteFilesOnly: Boolean,
+        pruneEmptyPlaylists: Boolean
+    ) {
+        val idList = trackIds.distinct()
+        if (idList.isEmpty()) return
+        viewModelScope.launch {
+            val idSet = idList.toSet()
+            if (priorityPlayTrackId != null && priorityPlayTrackId in idSet) {
+                playRequestSeq.incrementAndGet()
+                priorityPlayJob?.cancel()
+                priorityPlayJob = null
+                priorityPlayTrackId = null
+            }
+            idList.forEach { id ->
+                HealWorker.cancelTrack(id)
+                HealWorker.clearTrackProgress(id)
+            }
+            val affectedIds = withContext(Dispatchers.IO) {
+                store.removeFromHealQueue(idSet)
+                if (deleteFilesOnly) {
+                    store.resetDownloadedFiles(idSet, onlyAppOwned = true)
+                } else {
+                    store.removeTracksByIds(idSet, deleteLocalFiles = true, pruneEmptyPlaylists = pruneEmptyPlaylists)
+                }
+            }
+            if (store.remainingHealQueueCount() == 0 && idSet.size >= 20) {
+                HealWorker.cancelAll(app)
+            }
+            if (affectedIds.isEmpty()) {
+                _bannerMessage.value = if (deleteFilesOnly) {
+                    "Нет скачанных приложением файлов для удаления"
+                } else {
+                    "Не найдено подходящих треков для очистки"
+                }
+                return@launch
+            }
+            val mc = controller
+            if (mc != null && affectedIds.contains(mc.currentMediaItem?.mediaId)) {
+                mc.stop()
+                mc.clearMediaItems()
+                queueDirty = true
+                syncPlayerUi()
+            }
+            val curPlId = _selectedPlaylistId.value
+            if (!deleteFilesOnly && curPlId != null && store.state.value.playlists.none { it.id == curPlId }) {
+                _selectedPlaylistId.value = store.state.value.playlists.firstOrNull()?.id
+            }
+            _selectedTrackIds.value = _selectedTrackIds.value - affectedIds
+            _bannerMessage.value = if (deleteFilesOnly) {
+                "Удалены скачанные файлы: ${affectedIds.size} (треки остались в списке)"
+            } else {
+                "Удалено треков: ${affectedIds.size}"
+            }
+        }
+    }
+
+    fun playOrDownloadTrack(queueTracks: List<TrackItem>, track: TrackItem) {
+        val allowStream = app.isNetworkAllowed()
+        val latestTrack = store.state.value.tracks.firstOrNull { it.id == track.id } ?: track
+        if (latestTrack.isPlayableOffline || (allowStream && latestTrack.isStreamableSubsonic)) {
+            playTracks(queueTracks, latestTrack.id)
+            return
+        }
+        if (!allowStream) {
+            _bannerMessage.value = "Отключите оффлайн-режим, чтобы скачать и включить трек"
+            return
+        }
+        if (latestTrack.status == TrackStatus.METADATA_UNKNOWN) {
+            _bannerMessage.value = "Недостаточно данных трека для поиска"
+            return
+        }
+        val reqId = playRequestSeq.incrementAndGet()
+        priorityPlayJob?.cancel()
+        priorityPlayTrackId = latestTrack.id
+        val queueIdsSnapshot = queueTracks.map { it.id }
+        _bannerMessage.value = "Скачиваем и включаем: ${latestTrack.title.ifBlank { latestTrack.artist }}…"
+        priorityPlayJob = viewModelScope.launch {
+            var settled = false
+            val prevStatus = latestTrack.status
+            try {
+                val downloadedTrack = withContext(Dispatchers.IO) {
+                    HealWorker.cancelTrack(latestTrack.id)
+                    store.removeFromHealQueue(listOf(latestTrack.id))
+                    val curNow = store.state.value.tracks.firstOrNull { it.id == latestTrack.id } ?: return@withContext null
+                    if (curNow.isPlayableOffline) {
+                        settled = true
+                        return@withContext curNow
+                    }
+                    if (!store.updateTrackIfPresent(curNow.id) { it.copy(status = TrackStatus.HEALING, lastError = null) }) {
+                        return@withContext null
+                    }
+                    val onDlProgress: (Long, Long, Float?) -> Unit = { read, total, frac ->
+                        HealWorker.updateTrackProgress(
+                            curNow.id,
+                            HealWorker.TrackDownloadProgress(stage = "Скачивание", bytesRead = read, totalBytes = total, fraction = frac)
+                        )
+                    }
+                    val qualityMode = store.state.value.qualityMode
+                    val ymToken = store.getYmToken()
+                    val ymCookie = store.getYmCookieHeader()
+                    val vkToken = store.getVkWebToken()
+                    val vkClientId = store.getVkClientId()
+                    val vkCookie = store.getVkCookieHeader()
+
+                    suspend fun commitResult(
+                        file: File,
+                        ext: String,
+                        sourceLabel: String,
+                        sourceUrl: String,
+                        confidence: Double,
+                        alternatives: List<MatchCandidate> = curNow.pendingCandidates
+                    ): TrackItem? {
+                        HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Теги", fraction = 1f))
+                        val integrity = AudioHealer.verifyAudioIntegrity(file)
+                        if (integrity.isFailure) {
+                            runCatching { file.delete() }
+                            return null
+                        }
+                        val albumFallback = store.state.value.playlists.firstOrNull { it.id == curNow.playlistId }?.name
+                        AudioTagWriter.writeTagsAndArtIfSupported(
+                            context = app,
+                            audioFile = file,
+                            ext = ext,
+                            track = curNow,
+                            albumFallback = albumFallback,
+                            artworkRepo = app.artworkLyricsRepo,
+                            fastBatchMode = false
+                        )
+                        val rgInfo = AudioTagWriter.readReplayGainInfo(file)
+                        ensureActive()
+                        val kept = store.updateTrackIfPresent(curNow.id) {
+                            it.copy(
+                                status = TrackStatus.READY_OFFLINE,
+                                healedSource = sourceLabel,
+                                healedUrl = sourceUrl,
+                                matchConfidence = confidence,
+                                pendingCandidates = alternatives,
+                                localPath = file.absolutePath,
+                                localExt = ext,
+                                replayGainDb = rgInfo.gainDb ?: it.replayGainDb,
+                                replayGainPeak = rgInfo.peak ?: it.replayGainPeak,
+                                lastError = null
+                            )
+                        }
+                        if (!kept) {
+                            runCatching { file.delete() }
+                            return null
+                        }
+                        settled = true
+                        store.flushNow(withBackup = false)
+                        return store.state.value.tracks.firstOrNull { it.id == curNow.id }
+                    }
+
+                    suspend fun tryDirectAndYm(): TrackItem? {
+                        val directUrl = curNow.directStreamUrl?.takeIf {
+                            AudioHealer.isAllowedVkStreamUrl(it) ||
+                                (curNow.sourcePlatform == SourcePlatform.BANDCAMP && AudioHealer.isSafePublicHttpsUrl(it, false)) ||
+                                (curNow.sourcePlatform == SourcePlatform.OPENSUBSONIC && OpenSubsonicClient.isAllowedServerUrl(it))
+                        }
+                        if (!directUrl.isNullOrBlank()) {
+                            HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
+                            val dl = if (AudioHealer.isAllowedVkStreamUrl(directUrl)) {
+                                searchHealer.downloadDirectAudioFile(directUrl, store.audioDir, curNow.id, onProgress = onDlProgress)
+                            } else {
+                                val forcedExt = curNow.localExt?.takeIf { it.isNotBlank() } ?: "mp3"
+                                searchHealer.downloadGenericDirectAudio(directUrl, store.audioDir, curNow.id, forcedExt = forcedExt, onProgress = onDlProgress)
+                            }
+                            dl.getOrNull()?.let { (file, ext) ->
+                                val label = when (curNow.sourcePlatform) {
+                                    SourcePlatform.BANDCAMP -> "Bandcamp"
+                                    SourcePlatform.OPENSUBSONIC -> "Subsonic"
+                                    else -> "VK"
+                                }
+                                commitResult(file, ext, label, directUrl, 1.0)?.let { return it }
+                            }
+                        }
+                        val ymId = curNow.ymTrackId
+                        if (curNow.sourcePlatform == SourcePlatform.YANDEX_MUSIC && curNow.originalAvailable &&
+                            !ymId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())
+                        ) {
+                            HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
+                            val ymStream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
+                            if (ymStream != null) {
+                                val dl = searchHealer.downloadGenericDirectAudio(ymStream.url, store.audioDir, curNow.id, forcedExt = ymStream.ext, onProgress = onDlProgress)
+                                dl.getOrNull()?.let { (file, ext) ->
+                                    val label = if (ext == "flac") "YM FLAC" else "YM ${ymStream.bitrateKbps}k"
+                                    commitResult(file, ext, label, ymStream.url, 1.0)?.let { return it }
+                                }
+                            }
+                        }
+                        return null
+                    }
+
+                    tryDirectAndYm()?.let { return@withContext it }
+
+                    suspend fun downloadCand(cand: MatchCandidate): Pair<Result<Pair<File, String>>, String> {
+                        if (cand.source == "Яндекс" && !cand.ymTrackId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())) {
+                            val stream = ymImporter.resolveDirectStream(cand.ymTrackId!!, ymToken, ymCookie, qualityMode)
+                            if (stream != null) {
+                                val label = if (stream.ext == "flac") "YM FLAC" else "YM ${stream.bitrateKbps}k"
+                                return searchHealer.downloadGenericDirectAudio(stream.url, store.audioDir, curNow.id, forcedExt = stream.ext, onProgress = onDlProgress) to label
+                            }
+                            return Result.failure<Pair<File, String>>(IllegalStateException("Яндекс Музыка требует авторизацию")) to "Яндекс"
+                        }
+                        if (cand.source == "ВК" && !cand.directStreamUrl.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(cand.directStreamUrl!!)) {
+                            return searchHealer.downloadDirectAudioFile(cand.directStreamUrl!!, store.audioDir, curNow.id, onProgress = onDlProgress) to "ВК"
+                        }
+                        return searchHealer.downloadAudioToFile(cand.url, store.audioDir, curNow.id, qualityMode, onProgress = onDlProgress) to cand.source
+                    }
+
+                    val approvedUrl = curNow.healedUrl
+                    if (!approvedUrl.isNullOrBlank()) {
+                        val approvedCand = curNow.pendingCandidates.firstOrNull { it.url == approvedUrl } ?: MatchCandidate(
+                            source = curNow.healedSource ?: curNow.sourcePlatform.name,
+                            title = curNow.title,
+                            uploader = curNow.artist,
+                            url = approvedUrl,
+                            durationSec = curNow.durationSec,
+                            confidence = curNow.matchConfidence.coerceAtLeast(0.8),
+                            reason = "approved",
+                            ymTrackId = curNow.ymTrackId,
+                            directStreamUrl = curNow.directStreamUrl
+                        )
+                        HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
+                        var (dl, label) = downloadCand(approvedCand)
+                        if (dl.isFailure && BuiltInVpnManager.isNetworkOrBlockError(dl.exceptionOrNull()) &&
+                            store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
+                            !app.vpnManager.isRunning() && app.vpnManager.ensureConnectedForAutoFallback()
+                        ) {
+                            val retry = downloadCand(approvedCand)
+                            dl = retry.first
+                            label = retry.second
+                        }
+                        dl.getOrNull()?.let { (file, ext) ->
+                            commitResult(file, ext, label, approvedUrl, curNow.matchConfidence.coerceAtLeast(0.8))?.let {
+                                return@withContext it
+                            }
+                        }
+                    }
+
+                    val ymHasAuth = ymToken.isNotBlank() || ymCookie.isNotBlank()
+                    val vkSearchFn: (suspend (String) -> List<CrossSearchResult>)? =
+                        if ((vkToken.isNotBlank() && vkClientId.isNotBlank()) || vkCookie.isNotBlank()) {
+                            { q -> vkImporter.searchVkAudio(q, vkToken, vkClientId, vkCookie, probeQuality = false) }
+                        } else null
+
+                    for (vpnPass in 0..1) {
+                        ensureActive()
+                        HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Поиск"))
+                        var needVpnRetry = false
+                        when (val res = searchHealer.findReplacements(curNow, ymHasAuth = ymHasAuth, extraSearch = vkSearchFn)) {
+                            is HealResolution.AutoMatched -> {
+                                val attempts = (listOf(res.candidate) + res.alternatives).distinctBy { it.url }.take(4)
+                                var lastErr = "Ошибка скачивания"
+                                var sawBlock = false
+                                for (cand in attempts) {
+                                    ensureActive()
+                                    HealWorker.updateTrackProgress(curNow.id, HealWorker.TrackDownloadProgress(stage = "Подключение"))
+                                    val (dl, label) = downloadCand(cand)
+                                    val pair = dl.getOrNull()
+                                    if (pair != null) {
+                                        commitResult(pair.first, pair.second, label, cand.url, cand.confidence, res.alternatives)?.let {
+                                            return@withContext it
+                                        }
+                                    } else {
+                                        val err = dl.exceptionOrNull()
+                                        if (BuiltInVpnManager.isNetworkOrBlockError(err)) sawBlock = true
+                                        lastErr = "${cand.source}: ${err?.message ?: "ошибка"}"
+                                    }
+                                }
+                                if (vpnPass == 0 && sawBlock && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
+                                    !app.vpnManager.isRunning() && app.vpnManager.ensureConnectedForAutoFallback()
+                                ) {
+                                    needVpnRetry = true
+                                } else {
+                                    store.updateTrackIfPresent(curNow.id) {
+                                        it.copy(
+                                            status = TrackStatus.UNRESOLVED,
+                                            healedSource = res.candidate.source,
+                                            healedUrl = null,
+                                            matchConfidence = res.candidate.confidence,
+                                            pendingCandidates = res.alternatives,
+                                            lastError = lastErr
+                                        )
+                                    }
+                                    settled = true
+                                }
+                            }
+                            is HealResolution.NeedsConfirmation -> {
+                                store.updateTrackIfPresent(curNow.id) {
+                                    it.copy(
+                                        status = TrackStatus.NEEDS_CONFIRMATION,
+                                        pendingCandidates = res.candidates,
+                                        matchConfidence = res.candidates.firstOrNull()?.confidence ?: 0.0,
+                                        lastError = null
+                                    )
+                                }
+                                settled = true
+                            }
+                            is HealResolution.Unresolved -> {
+                                if (vpnPass == 0 && store.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
+                                    !app.vpnManager.isRunning() && app.vpnManager.ensureConnectedForAutoFallback()
+                                ) {
+                                    needVpnRetry = true
+                                } else {
+                                    store.updateTrackIfPresent(curNow.id) {
+                                        it.copy(status = TrackStatus.UNRESOLVED, lastError = res.reason)
+                                    }
+                                    settled = true
+                                }
+                            }
+                        }
+                        if (!needVpnRetry) break
+                    }
+                    null
+                }
+                if (downloadedTrack != null && reqId == playRequestSeq.get()) {
+                    val byId = store.state.value.tracks.associateBy { it.id }
+                    val freshQueue = queueIdsSnapshot.mapNotNull { byId[it] }
+                    playTracksInternal(freshQueue.ifEmpty { listOf(downloadedTrack) }, downloadedTrack.id)
+                } else if (downloadedTrack == null && reqId == playRequestSeq.get()) {
+                    val updated = store.state.value.tracks.firstOrNull { it.id == latestTrack.id }
+                    if (updated?.status == TrackStatus.NEEDS_CONFIRMATION) {
+                        _bannerMessage.value = "Выберите подходящую версию трека в списке"
+                    } else if (updated?.status == TrackStatus.UNRESOLVED) {
+                        _bannerMessage.value = "Не удалось скачать: ${updated.lastError ?: "источник недоступен"}"
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                val supersededBySameTrack = priorityPlayTrackId == latestTrack.id && reqId != playRequestSeq.get()
+                if (!supersededBySameTrack) {
+                    HealWorker.clearTrackProgress(latestTrack.id)
+                    if (!settled) {
+                        withContext(Dispatchers.IO) {
+                            store.updateTrackIfPresent(latestTrack.id) { cur ->
+                                if (cur.status == TrackStatus.HEALING) cur.copy(status = prevStatus) else cur
+                            }
+                        }
+                    }
+                }
+                if (reqId == playRequestSeq.get() && priorityPlayTrackId == latestTrack.id) {
+                    priorityPlayTrackId = null
+                }
+            }
+        }
+    }
+
     fun playTracks(tracks: List<TrackItem>, startTrackId: String? = null) {
+        playRequestSeq.incrementAndGet()
+        playTracksInternal(tracks, startTrackId)
+    }
+
+    private fun playTracksInternal(tracks: List<TrackItem>, startTrackId: String? = null) {
         val allowStream = app.isNetworkAllowed()
         val playableTracks = tracks.filter { it.isPlayableOffline || (allowStream && it.isStreamableSubsonic) }
         if (playableTracks.isEmpty()) {
@@ -1022,6 +1418,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         }
         runWithController { mc ->
             if (mc.isPlaying) {
+                playRequestSeq.incrementAndGet()
                 mc.pause()
             } else {
                 if (mc.mediaItemCount == 0) {
@@ -1515,7 +1912,15 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelSingleDownload(trackId: String) {
-        val cancelled = HealWorker.cancelTrack(trackId)
+        var cancelled = HealWorker.cancelTrack(trackId)
+        if (priorityPlayTrackId == trackId) {
+            playRequestSeq.incrementAndGet()
+            priorityPlayJob?.cancel()
+            priorityPlayJob = null
+            priorityPlayTrackId = null
+            cancelled = true
+        }
+        HealWorker.clearTrackProgress(trackId)
         store.updateTrackIfPresent(trackId) { cur ->
             if (cur.status == TrackStatus.HEALING) {
                 cur.copy(
@@ -1797,6 +2202,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun checkAppUpdate() = networkUpdate.checkAppUpdate()
 
     fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) = networkUpdate.downloadAndInstallUpdate(onApkReady)
+
+    fun cancelUpdateDownload() = networkUpdate.cancelUpdateDownload()
 
     fun saveYmOAuthToken(token: String) {
         store.saveYmToken(token)

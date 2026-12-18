@@ -1478,4 +1478,116 @@ class SaveWaveCoreTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun selectiveCleanupFiltersByPlatformAndPrunesEmptyPlaylistsSafely() {
+        val root = Files.createTempDirectory("sw_sel_clean").toFile()
+        try {
+            val filesDir = File(root, "files").apply { mkdirs() }
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val store = TrackStore(filesDir, cacheDir)
+
+            val ymFile = File(store.audioDir, "ym1.mp3").apply { writeBytes(ByteArray(8192) { 1 }) }
+            val vkFile = File(store.audioDir, "vk1.mp3").apply { writeBytes(ByteArray(8192) { 2 }) }
+            val extFile = File(root, "external_user_song.mp3").apply { writeBytes(ByteArray(8192) { 3 }) }
+
+            val ymTrack1 = TrackItem(
+                id = "ym1",
+                playlistId = "pl_ym",
+                artist = "YM Artist",
+                title = "YM Song 1",
+                sourcePlatform = SourcePlatform.YANDEX_MUSIC,
+                status = TrackStatus.READY_OFFLINE,
+                localPath = ymFile.absolutePath,
+                localExt = "mp3"
+            )
+            val ymTrack2 = TrackItem(
+                id = "ym2",
+                playlistId = "pl_ym",
+                artist = "YM Artist",
+                title = "YM Song 2",
+                sourcePlatform = SourcePlatform.YANDEX_MUSIC,
+                status = TrackStatus.AVAILABLE_ORIGINAL
+            )
+            val vkTrack1 = TrackItem(
+                id = "vk1",
+                playlistId = "pl_vk",
+                artist = "VK Artist",
+                title = "VK Song 1",
+                sourcePlatform = SourcePlatform.VK,
+                status = TrackStatus.READY_OFFLINE,
+                localPath = vkFile.absolutePath,
+                localExt = "mp3"
+            )
+            val localTrack = TrackItem(
+                id = "loc1",
+                playlistId = "pl_loc",
+                artist = "Local Artist",
+                title = "External Song",
+                sourcePlatform = SourcePlatform.LOCAL_FILE,
+                status = TrackStatus.READY_OFFLINE,
+                localPath = extFile.absolutePath,
+                localExt = "mp3"
+            )
+
+            store.upsertPlaylistAndTracks(PlaylistEntry("pl_ym", "Яндекс Музыка", SourcePlatform.YANDEX_MUSIC), listOf(ymTrack1, ymTrack2))
+            store.upsertPlaylistAndTracks(PlaylistEntry("pl_vk", "ВКонтакте", SourcePlatform.VK), listOf(vkTrack1))
+            store.upsertPlaylistAndTracks(PlaylistEntry("pl_loc", "Телефон", SourcePlatform.LOCAL_FILE), listOf(localTrack))
+
+            // Predicate selects ONLY Yandex Music tracks across ALL_LIBRARY
+            val all = store.state.value.tracks
+            val onlyYm = com.savewave.app.ui.filterTracksForCleanup(
+                allTracks = all,
+                currentViewTracks = listOf(vkTrack1),
+                scope = com.savewave.app.ui.CleanupScope.ALL_LIBRARY,
+                platform = SourcePlatform.YANDEX_MUSIC,
+                status = com.savewave.app.ui.CleanupStatus.ALL
+            )
+            assertEquals(setOf("ym1", "ym2"), onlyYm.map { it.id }.toSet())
+
+            // Files-only reset with onlyAppOwned=true resets ym1 (app-owned) but never touches external local file
+            val resetIds = store.resetDownloadedFiles(listOf("ym1", "loc1"), onlyAppOwned = true)
+            assertEquals(setOf("ym1"), resetIds)
+            assertFalse("App-owned YM file must be deleted", ymFile.exists())
+            assertTrue("External file must never be deleted", extFile.exists())
+            val ym1AfterReset = store.state.value.tracks.first { it.id == "ym1" }
+            assertEquals(TrackStatus.AVAILABLE_ORIGINAL, ym1AfterReset.status)
+            assertNull(ym1AfterReset.localPath)
+
+            // Full selective deletion of YM tracks prunes empty YM playlist while keeping VK & local intact
+            val removedIds = store.removeTracksByIds(onlyYm.map { it.id }, deleteLocalFiles = true, pruneEmptyPlaylists = true)
+            assertEquals(setOf("ym1", "ym2"), removedIds)
+            assertTrue(store.state.value.playlists.none { it.id == "pl_ym" })
+            assertTrue(store.state.value.playlists.any { it.id == "pl_vk" })
+            assertTrue("VK file must remain intact", vkFile.exists())
+            assertEquals(setOf("vk1", "loc1"), store.state.value.tracks.map { it.id }.toSet())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun batchDownloadFilterAndTrackProgressFormattingWorkDeterministically() {
+        val tracks = listOf(
+            TrackItem(id = "t1", playlistId = "p1", artist = "A", title = "Ready", sourcePlatform = SourcePlatform.VK, status = TrackStatus.READY_OFFLINE, localPath = "/a.mp3"),
+            TrackItem(id = "t2", playlistId = "p1", artist = "B", title = "Avail", sourcePlatform = SourcePlatform.VK, status = TrackStatus.AVAILABLE_ORIGINAL, originalAvailable = true),
+            TrackItem(id = "t3", playlistId = "p1", artist = "C", title = "Blocked", sourcePlatform = SourcePlatform.VK, status = TrackStatus.BLOCKED_NEEDS_HEAL, originalAvailable = false),
+            TrackItem(id = "t4", playlistId = "p1", artist = "D", title = "Healing", sourcePlatform = SourcePlatform.VK, status = TrackStatus.HEALING, originalAvailable = false),
+            TrackItem(id = "t5", playlistId = "p1", artist = "E", title = "Unknown", sourcePlatform = SourcePlatform.VK, status = TrackStatus.METADATA_UNKNOWN, originalAvailable = false)
+        )
+        val allDownloadable = com.savewave.app.ui.filterDownloadableTracks(tracks, onlyBlocked = false)
+        assertEquals(listOf("t2", "t3"), allDownloadable.map { it.id })
+        val blockedOnly = com.savewave.app.ui.filterDownloadableTracks(tracks, onlyBlocked = true)
+        assertEquals(listOf("t3"), blockedOnly.map { it.id })
+
+        val dlText = com.savewave.app.ui.formatTrackDownloadProgressText(
+            stage = "Скачивание",
+            bytesRead = 2L * 1024L * 1024L,
+            totalBytes = 5L * 1024L * 1024L,
+            percent = 40
+        )
+        assertTrue("Expected percent and MB in '$dlText'", dlText.contains("40%") && dlText.contains("2.0 / 5.0 МБ"))
+        assertEquals("Поиск источника…", com.savewave.app.ui.formatTrackDownloadProgressText("Поиск", 0L, -1L, null))
+        assertEquals("Проверка и запись тегов…", com.savewave.app.ui.formatTrackDownloadProgressText("Теги", 0L, -1L, 100))
+    }
 }

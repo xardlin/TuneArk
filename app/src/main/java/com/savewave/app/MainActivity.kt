@@ -313,6 +313,7 @@ private fun SaveWaveRoot(
     val player by vm.playerState.collectAsState()
     val showCarMode by vm.showCarMode.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
+    val updateProgress by vm.updateProgress.collectAsState()
     val dismissedUpdate by vm.dismissedUpdateVersion.collectAsState()
     val pendingUndoTracks by vm.pendingUndoTracks.collectAsState()
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -537,7 +538,61 @@ private fun SaveWaveRoot(
                 val availUpdate = updateInfo?.takeIf {
                     it.isNewer && !it.apkUrl.isNullOrBlank() && dismissedUpdate != it.version
                 }
-                if (availUpdate != null) {
+                val activeUpdProg = updateProgress
+                if (activeUpdProg != null) {
+                    val p = LocalLiquidPalette.current
+                    val shape = RoundedCornerShape(14.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(shape)
+                            .background(Brush.horizontalGradient(p.navFill))
+                            .border(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), shape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val mbDone = "%.1f".format(activeUpdProg.downloadedBytes / 1_048_576.0)
+                        val progLabel = if (activeUpdProg.totalBytes > 0L) {
+                            val pct = ((activeUpdProg.downloadedBytes * 100L) / activeUpdProg.totalBytes).coerceIn(0L, 100L)
+                            val mbTot = "%.1f".format(activeUpdProg.totalBytes / 1_048_576.0)
+                            "${activeUpdProg.stage} $mbDone / $mbTot МБ ($pct%)"
+                        } else if (activeUpdProg.downloadedBytes > 0L) {
+                            "${activeUpdProg.stage} $mbDone МБ"
+                        } else {
+                            activeUpdProg.stage
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                progLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                val fallbackUrl = "https://github.com/xardlin/TuneArk/releases/latest"
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))) }
+                            }) { Text("Браузер", style = MaterialTheme.typography.labelSmall) }
+                            TextButton(onClick = { vm.cancelUpdateDownload() }) {
+                                Text("Отмена", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (activeUpdProg.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (activeUpdProg.downloadedBytes.toFloat() / activeUpdProg.totalBytes.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                } else if (availUpdate != null) {
                     UpdateAvailableStrip(
                         info = availUpdate,
                         onDetails = { showUpdateDialog = true },

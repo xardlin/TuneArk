@@ -435,7 +435,11 @@ class TrackStore private constructor(
         return removedIds
     }
 
-    fun removeTracksByIds(trackIds: Collection<String>, deleteLocalFiles: Boolean = true): Set<String> {
+    fun removeTracksByIds(
+        trackIds: Collection<String>,
+        deleteLocalFiles: Boolean = true,
+        pruneEmptyPlaylists: Boolean = false
+    ): Set<String> {
         val targetSet = trackIds.toSet()
         if (targetSet.isEmpty()) return emptySet()
         val (pathsToDelete, removedIds) = synchronized(lock) {
@@ -451,8 +455,31 @@ class TrackStore private constructor(
                 doomedIds.associateWith { now },
                 now
             )
+            val (nextPlaylists, nextDelPlaylists) = if (pruneEmptyPlaylists) {
+                val affectedPlaylistIds = doomedTracks.map { it.playlistId }.toSet()
+                val survivingPlaylistIds = nextTracks.mapTo(HashSet()) { it.playlistId }
+                val emptyAffectedIds = affectedPlaylistIds.filterNot { it in survivingPlaylistIds }.toSet()
+                if (emptyAffectedIds.isNotEmpty()) {
+                    cur.playlists.filterNot { it.id in emptyAffectedIds } to
+                        com.savewave.app.sync.LibraryMergeEngine.mergeMapsMax(
+                            cur.deletedPlaylistIds,
+                            emptyAffectedIds.associateWith { now },
+                            now
+                        )
+                } else {
+                    cur.playlists to cur.deletedPlaylistIds
+                }
+            } else {
+                cur.playlists to cur.deletedPlaylistIds
+            }
             persistLocked(
-                cur.copy(tracks = nextTracks, healQueueIds = nextQueue, deletedTrackIds = nextDelTracks),
+                cur.copy(
+                    playlists = nextPlaylists,
+                    tracks = nextTracks,
+                    healQueueIds = nextQueue,
+                    deletedTrackIds = nextDelTracks,
+                    deletedPlaylistIds = nextDelPlaylists
+                ),
                 withBackup = true
             )
             val remainingPaths = nextTracks.mapNotNull { it.localPath }.toSet()
@@ -507,12 +534,16 @@ class TrackStore private constructor(
      * Deletes ONLY the downloaded local audio files for [trackIds], keeping the tracks
      * in their playlists and restoring their pre-download status so "Not downloaded" increments.
      */
-    fun resetDownloadedFiles(trackIds: Collection<String>): Set<String> {
+    fun resetDownloadedFiles(trackIds: Collection<String>, onlyAppOwned: Boolean = false): Set<String> {
         val targetSet = trackIds.toSet()
         if (targetSet.isEmpty()) return emptySet()
         val (pathsToDelete, resetIds) = synchronized(lock) {
             val cur = _state.value
-            val targets = cur.tracks.filter { it.id in targetSet && (!it.localPath.isNullOrBlank() || it.status == TrackStatus.READY_OFFLINE) }
+            val targets = cur.tracks.filter { t ->
+                t.id in targetSet &&
+                    (!t.localPath.isNullOrBlank() || t.status == TrackStatus.READY_OFFLINE) &&
+                    (!onlyAppOwned || isAppOwnedAudioPath(t.localPath))
+            }
             if (targets.isEmpty()) return@synchronized emptyList<String>() to emptySet()
             val resetSet = targets.map { it.id }.toSet()
             val nextTracks = cur.tracks.map { t ->
@@ -1512,6 +1543,8 @@ class TrackStore private constructor(
 
     private fun isLocalMediaPresentFast(path: String?): Boolean =
         !path.isNullOrBlank() && (path.startsWith("content://") || File(path).isFile)
+
+    fun isAppOwnedAudioPath(path: String?): Boolean = !path.isNullOrBlank() && isAppOwnedAudioFile(path)
 
     private fun isAppOwnedAudioFile(path: String): Boolean {
         if (path.startsWith("content://")) return false

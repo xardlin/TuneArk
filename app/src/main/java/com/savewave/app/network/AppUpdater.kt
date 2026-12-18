@@ -16,7 +16,13 @@ import com.savewave.app.BuildConfig
 import com.savewave.app.MainActivity
 import com.savewave.app.R
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -37,6 +43,12 @@ data class ReleaseUpdateInfo(
     val releaseNotes: String,
     val apkUrl: String?,
     val expectedSha256: String?
+)
+
+data class ApkDownloadProgress(
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val stage: String = ""
 )
 
 object AppUpdater {
@@ -122,7 +134,8 @@ object AppUpdater {
         context: Context,
         client: OkHttpClient,
         apkUrl: String,
-        expectedSha256: String?
+        expectedSha256: String?,
+        onProgress: (ApkDownloadProgress) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             if (!isAllowedGitHubUrl(apkUrl)) return@withContext Result.failure(SecurityException("Недопустимый хост обновления"))
@@ -130,23 +143,20 @@ object AppUpdater {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(180, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(600, TimeUnit.SECONDS)
                 .build()
 
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            updatesDir.listFiles()?.forEach { old ->
-                if (old.isFile && old.name.endsWith(".apk", ignoreCase = true)) {
-                    runCatching { old.delete() }
-                }
-            }
             val outFile = File.createTempFile("tuneark-", ".apk", updatesDir)
 
             var current = apkUrl
             var downloaded = false
             var keepFile = false
             try {
+                onProgress(ApkDownloadProgress(0L, -1L, "Подключение к серверу…"))
                 for (hop in 0..5) {
+                    currentCoroutineContext().ensureActive()
                     if (!isAllowedGitHubUrl(current)) {
                         return@withContext Result.failure(SecurityException("Небезопасный редирект обновления"))
                     }
@@ -154,50 +164,83 @@ object AppUpdater {
                         .url(current)
                         .header("User-Agent", "TuneArk/${BuildConfig.VERSION_NAME}")
                         .build()
-                    dlClient.newCall(req).execute().use { resp ->
-                        if (resp.code in 300..399) {
-                            val loc = resp.header("Location") ?: error("Пустой редирект")
-                            current = resp.request.url.resolve(loc)?.toString() ?: error("Неверный URL редиректа")
-                            return@use
+                    var nextRedirect: String? = null
+                    coroutineScope {
+                        val call = dlClient.newCall(req)
+                        val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                runCatching { call.cancel() }
+                            }
                         }
-                        if (!resp.isSuccessful) error("Ошибка загрузки APK: HTTP ${resp.code}")
-                        val body = resp.body ?: error("Пустой ответ")
-                        val contentLen = body.contentLength()
-                        if (contentLen > 250L * 1024L * 1024L) error("Файл обновления слишком большой")
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        var written = 0L
-                        FileOutputStream(outFile).use { fos ->
-                            body.byteStream().use { inp ->
-                                val buf = ByteArray(16 * 1024)
-                                while (true) {
-                                    val r = inp.read(buf)
-                                    if (r < 0) break
-                                    written += r
-                                    if (written > 250L * 1024L * 1024L) {
-                                        error("Превышен допустимый размер APK")
-                                    }
-                                    digest.update(buf, 0, r)
-                                    fos.write(buf, 0, r)
+                        try {
+                            call.execute().use { resp ->
+                                if (resp.code in 300..399) {
+                                    val loc = resp.header("Location") ?: error("Пустой редирект")
+                                    nextRedirect = resp.request.url.resolve(loc)?.toString() ?: error("Неверный URL редиректа")
+                                    return@use
                                 }
+                                if (!resp.isSuccessful) error("Ошибка загрузки APK: HTTP ${resp.code}")
+                                val body = resp.body ?: error("Пустой ответ")
+                                val contentLen = body.contentLength()
+                                if (contentLen > 250L * 1024L * 1024L) error("Файл обновления слишком большой")
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                var written = 0L
+                                var lastEmitMs = 0L
+                                onProgress(ApkDownloadProgress(0L, contentLen, "Скачиваем обновление…"))
+                                FileOutputStream(outFile).use { fos ->
+                                    body.byteStream().use { inp ->
+                                        val buf = ByteArray(32 * 1024)
+                                        while (true) {
+                                            currentCoroutineContext().ensureActive()
+                                            val r = inp.read(buf)
+                                            if (r < 0) break
+                                            if (r == 0) continue
+                                            written += r
+                                            if (written > 250L * 1024L * 1024L) {
+                                                error("Превышен допустимый размер APK")
+                                            }
+                                            digest.update(buf, 0, r)
+                                            fos.write(buf, 0, r)
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastEmitMs >= 200L) {
+                                                lastEmitMs = now
+                                                onProgress(ApkDownloadProgress(written, contentLen, "Скачиваем обновление…"))
+                                            }
+                                        }
+                                    }
+                                    fos.fd.sync()
+                                }
+                                onProgress(ApkDownloadProgress(written, if (contentLen > 0L) contentLen else written, "Проверяем подпись и целостность…"))
+                                if (!expectedSha256.isNullOrBlank()) {
+                                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                                    if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                                        throw SecurityException("Несовпадение SHA-256 контрольной суммы APK")
+                                    }
+                                }
+                                if (!verifySameAppSignature(context, outFile)) {
+                                    throw SecurityException("Подпись APK не совпадает с установленным приложением")
+                                }
+                                downloaded = true
                             }
+                        } finally {
+                            cancelWatcher.cancel()
                         }
-                        if (!expectedSha256.isNullOrBlank()) {
-                            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                            if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                                return@withContext Result.failure(SecurityException("Несовпадение SHA-256 контрольной суммы APK"))
-                            }
-                        }
-                        if (!verifySameAppSignature(context, outFile)) {
-                            return@withContext Result.failure(SecurityException("Подпись APK не совпадает с установленным приложением"))
-                        }
-                        downloaded = true
                     }
                     if (downloaded) break
+                    current = nextRedirect ?: error("Неожиданный обрыв редиректа")
                 }
                 if (!downloaded || !outFile.isFile || outFile.length() < 100_000L) {
                     return@withContext Result.failure(IllegalStateException("Не удалось скачать корректный APK"))
                 }
                 keepFile = true
+                // Prune older APKs only AFTER the new APK is verified
+                updatesDir.listFiles()?.forEach { old ->
+                    if (old.isFile && old.name != outFile.name && old.name.endsWith(".apk", ignoreCase = true)) {
+                        runCatching { old.delete() }
+                    }
+                }
                 return@withContext Result.success(outFile)
             } finally {
                 if (!keepFile && outFile.exists()) {

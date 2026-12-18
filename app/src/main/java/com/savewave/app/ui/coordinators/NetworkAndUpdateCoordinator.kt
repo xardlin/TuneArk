@@ -6,6 +6,7 @@ import com.savewave.app.data.TrackStore
 import com.savewave.app.healer.HealWorker
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
+import com.savewave.app.network.ApkDownloadProgress
 import com.savewave.app.network.AppUpdater
 import com.savewave.app.network.DiagnosticsLog
 import com.savewave.app.network.NetworkDiagnostics
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
 
 /** Coordinates built-in VPN, proxy checks, network diagnostics, and app self-updates. */
 internal class NetworkAndUpdateCoordinator(
@@ -42,6 +44,13 @@ internal class NetworkAndUpdateCoordinator(
 
     private val _dismissedUpdateVersion = MutableStateFlow<String?>(null)
     val dismissedUpdateVersion: StateFlow<String?> = _dismissedUpdateVersion.asStateFlow()
+
+    private val _updateProgress = MutableStateFlow<ApkDownloadProgress?>(null)
+    val updateProgress: StateFlow<ApkDownloadProgress?> = _updateProgress.asStateFlow()
+
+    @Volatile
+    private var activeUpdateJob: kotlinx.coroutines.Job? = null
+    private val updateSeq = AtomicLong(0L)
 
     fun updateProxyConfig(proxy: ProxyConfig) {
         store.updateProxyConfig(proxy)
@@ -166,17 +175,59 @@ internal class NetworkAndUpdateCoordinator(
         }
     }
 
+    fun cancelUpdateDownload() {
+        updateSeq.incrementAndGet()
+        activeUpdateJob?.cancel()
+        activeUpdateJob = null
+        _updateProgress.value = null
+        onBanner("Загрузка обновления отменена")
+    }
+
     fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) {
         val info = _updateInfo.value ?: return
         val apkUrl = info.apkUrl ?: return
-        if (!app.isNetworkAllowed()) return
-        scope.launch {
-            HealWorker.cancelAll(app)
-            onBusy("Скачиваем APK v${info.version}…")
-            val res = AppUpdater.downloadAndVerifyApk(app, app.httpClient, apkUrl, info.expectedSha256)
-            onBusy(null)
-            res.onSuccess(onApkReady)
-                .onFailure { err -> onBanner("Ошибка обновления: ${err.message}") }
+        if (!app.isNetworkAllowed()) {
+            onBanner("Отключите оффлайн-режим для загрузки обновления")
+            return
         }
+        if (activeUpdateJob?.isActive == true) return
+        val seq = updateSeq.incrementAndGet()
+        val job = scope.launch {
+            try {
+                if (updateSeq.get() == seq) {
+                    _updateProgress.value = ApkDownloadProgress(0L, -1L, "Скачиваем v${info.version}…")
+                }
+                var res = AppUpdater.downloadAndVerifyApk(app, app.httpClient, apkUrl, info.expectedSha256) { prog ->
+                    if (updateSeq.get() == seq) _updateProgress.value = prog
+                }
+                val err = res.exceptionOrNull()
+                if (res.isFailure && err !is SecurityException &&
+                    com.savewave.app.vpn.BuiltInVpnManager.isNetworkOrBlockError(err) &&
+                    app.trackStore.state.value.proxy.mode == ProxyMode.BUILTIN_AUTO &&
+                    !app.vpnManager.isRunning()
+                ) {
+                    if (updateSeq.get() == seq) {
+                        _updateProgress.value = ApkDownloadProgress(0L, -1L, "Подключаем встроенный VPN и повторяем…")
+                    }
+                    if (app.vpnManager.ensureConnectedForAutoFallback()) {
+                        res = AppUpdater.downloadAndVerifyApk(app, app.httpClient, apkUrl, info.expectedSha256) { prog ->
+                            if (updateSeq.get() == seq) _updateProgress.value = prog
+                        }
+                    }
+                }
+                if (updateSeq.get() == seq) {
+                    res.onSuccess(onApkReady)
+                        .onFailure { e -> onBanner("Ошибка обновления: ${e.message}") }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } finally {
+                if (updateSeq.get() == seq) {
+                    _updateProgress.value = null
+                    activeUpdateJob = null
+                }
+            }
+        }
+        activeUpdateJob = job
     }
 }

@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.savewave.app.data.TrackStore
+import com.savewave.app.healer.HealWorker
 import com.savewave.app.healer.TrackMatcher
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.mix.LibraryInsightsEngine
@@ -115,6 +116,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedTrackIds by viewModel.selectedTrackIds.collectAsState()
     val batchStatus by viewModel.batchStatus.collectAsState()
+    val trackDownloadProgress by viewModel.trackDownloadProgress.collectAsState()
     val activeCoverBitmap by viewModel.coverBitmap.collectAsState()
     val artworkRevision by viewModel.artworkRevision.collectAsState()
     val isGeneratingMix by viewModel.isGeneratingMix.collectAsState()
@@ -189,6 +191,7 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     }
 
     var showClearDialog by remember { mutableStateOf(false) }
+    var showBatchDownloadDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showCustomThemeDialog by remember { mutableStateOf(false) }
@@ -271,38 +274,40 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
     }
 
     if (showClearDialog) {
-        val selectedName = db.playlists.firstOrNull { it.id == selectedId }?.name ?: "Плейлист"
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = {
-                Text(if (selectedId == null) "Очистить весь список?" else "Очистить список «$selectedName»?")
-            },
-            text = {
-                Text(
-                    if (selectedId == null) {
-                        "Будут удалены все треки (${playlistTracks.size}) и плейлисты (${db.playlists.size}), включая скачанные файлы."
-                    } else {
-                        "Плейлист, его треки (${playlistTracks.size}) и скачанные файлы будут удалены."
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearDialog = false
-                        viewModel.clearTracks(selectedId)
-                    }
-                ) {
-                    Text(
-                        text = if (selectedId == null) "Очистить" else "Удалить",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Отмена")
-                }
+        val currentViewLabel = when (grouping) {
+            LibraryGrouping.PLAYLISTS -> db.playlists.firstOrNull { it.id == selectedId }?.name ?: "Текущий список"
+            LibraryGrouping.FOLDERS -> selectedFolder ?: "Папка"
+            LibraryGrouping.ARTISTS -> selectedArtist ?: "Исполнитель"
+            LibraryGrouping.SMART -> selectedSmartKind.label
+            else -> "Текущий список"
+        }
+        val isSubset = playlistTracks.size < db.tracks.size
+        SelectiveCleanupDialog(
+            allTracks = db.tracks,
+            currentViewTracks = playlistTracks,
+            currentViewLabel = currentViewLabel,
+            isCurrentViewSubset = isSubset,
+            isAppOwnedFile = { path -> viewModel.isAppOwnedAudioPath(path) },
+            onDismiss = { showClearDialog = false },
+            onConfirm = { targetIds, deleteFilesOnly, pruneEmptyPlaylists ->
+                showClearDialog = false
+                viewModel.clearFilteredTracks(targetIds, deleteFilesOnly, pruneEmptyPlaylists)
+            }
+        )
+    }
+
+    val batchDownloadPool = remember(filteredTracks, playlistTracks, db.librarySort, db.librarySortAscending) {
+        val visibleEligible = filterDownloadableTracks(filteredTracks, onlyBlocked = false)
+        if (visibleEligible.isNotEmpty()) filteredTracks
+        else TrackStore.sortTracks(playlistTracks, db.librarySort, db.librarySortAscending)
+    }
+    if (showBatchDownloadDialog) {
+        BatchDownloadDialog(
+            sourceTracks = batchDownloadPool,
+            onDismiss = { showBatchDownloadDialog = false },
+            onConfirm = { chosenIds ->
+                showBatchDownloadDialog = false
+                viewModel.enqueueDownloadBatch(chosenIds, selectedId)
             }
         )
     }
@@ -677,8 +682,10 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                 .padding(vertical = 6.dp)
         ) {
             if (selectedTrackIds.isNotEmpty()) {
+                val visibleIds = remember(filteredTracks) { filteredTracks.map { it.id } }
+                val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedTrackIds }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -686,17 +693,27 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         "Выбрано: ${selectedTrackIds.size}",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(start = 4.dp)
+                    )
+                    CompactGlassChip(
+                        label = if (allVisibleSelected) "Снять" else "Все",
+                        selected = allVisibleSelected,
+                        onClick = {
+                            if (allVisibleSelected) viewModel.clearSelection()
+                            else viewModel.selectTracks(visibleIds)
+                        }
                     )
                     CompactGlassChip(
                         label = "Скачать",
                         selected = true,
-                        onClick = { viewModel.downloadSelected(selectedId) }
+                        onClick = { viewModel.downloadSelected(selectedId, visibleIds) }
                     )
-                    IconButton(onClick = { pendingBatchEditIds = selectedTrackIds.toList() }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { pendingBatchEditIds = selectedTrackIds.toList() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Пакетные теги", tint = MaterialTheme.colorScheme.primary)
                     }
-                    IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { pendingAssignIds = selectedTrackIds.toList() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "В плейлист", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
@@ -704,11 +721,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                             pendingDeleteIds = selectedTrackIds.toList()
                             pendingDeleteLabel = ""
                         },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
                     }
-                    IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { viewModel.clearSelection() }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Снять выделение")
                     }
                 }
@@ -739,7 +756,16 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         CompactGlassChip(
                             label = "Скачать ($notDownloadedCount)",
                             selected = true,
-                            onClick = { viewModel.startHealAndDownload(selectedId, includeAvailable = true) }
+                            onClick = {
+                                val eligible = filterDownloadableTracks(batchDownloadPool, onlyBlocked = false)
+                                if (eligible.size > 20) {
+                                    showBatchDownloadDialog = true
+                                } else if (eligible.isNotEmpty()) {
+                                    viewModel.enqueueDownloadBatch(eligible.map { it.id }, selectedId)
+                                } else {
+                                    viewModel.startHealAndDownload(selectedId, includeAvailable = true)
+                                }
+                            }
                         )
                     }
                     if (blockedCount > 0) {
@@ -769,9 +795,19 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
         if (batchStatus != null || healingCount > 0) {
             GlassCard(cornerRadius = 18.dp, highlight = true, contentPadding = 12.dp, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 val b = batchStatus
+                val activeDownloadCount = trackDownloadProgress.size.coerceAtLeast(healingCount)
+                val activeSample = trackDownloadProgress.entries.firstOrNull()
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    val headerText = if (b != null && b.totalCount > 0) {
+                        val pct = ((b.doneCount.toFloat() / b.totalCount.toFloat()).coerceIn(0f, 1f) * 100f).toInt()
+                        "Загрузка: ${b.doneCount} из ${b.totalCount} ($pct%)"
+                    } else if (activeSample != null && activeSample.value.percent != null) {
+                        "Скачивание трека: ${activeSample.value.percent}%"
+                    } else {
+                        "Загружается треков: $activeDownloadCount"
+                    }
                     Text(
-                        if (b != null) "Загрузка: ${b.doneCount} из ${b.totalCount}" else "Загружается треков: $healingCount",
+                        headerText,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -784,11 +820,42 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         progress = { (b.doneCount.toFloat() / b.totalCount.toFloat()).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     )
-                    if (b.currentTrack.isNotBlank()) {
-                        Text(b.currentTrack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    val detailLine = buildString {
+                        if (b.currentTrack.isNotBlank()) append(b.currentTrack)
+                        if (activeDownloadCount > 1) {
+                            if (isNotEmpty()) append(" • ")
+                            append("потоков: $activeDownloadCount")
+                        }
+                    }
+                    if (detailLine.isNotBlank()) {
+                        Text(
+                            detailLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    val frac = activeSample?.value?.resolvedFraction
+                    if (frac != null) {
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                    if (activeSample != null) {
+                        val p = activeSample.value
+                        Text(
+                            formatTrackDownloadProgressText(p.stage, p.bytesRead, p.totalBytes, p.percent),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -814,10 +881,11 @@ fun PlaylistsTab(viewModel: SaveWaveViewModel) {
                         selectionMode = selectionMode,
                         isLiked = isLiked,
                         artworkRevision = artworkRevision,
+                        downloadProgress = trackDownloadProgress[track.id],
                         viewModel = viewModel,
                         onToggleSelect = { viewModel.toggleTrackSelection(track.id) },
                         onToggleLike = { viewModel.toggleLikeTrack(track) },
-                        onPlay = { viewModel.playTracks(filteredTracks, track.id) },
+                        onPlay = { viewModel.playOrDownloadTrack(filteredTracks, track) },
                         onPlayNext = { viewModel.playNextTrack(track) },
                         onStartSimilarWave = { viewModel.startSimilarWave(track) },
                         onAddToPlaylist = { pendingAssignIds = listOf(track.id) },
@@ -957,6 +1025,7 @@ private fun TrackRowCard(
     selectionMode: Boolean,
     isLiked: Boolean,
     artworkRevision: Int,
+    downloadProgress: HealWorker.TrackDownloadProgress?,
     viewModel: SaveWaveViewModel,
     onToggleSelect: () -> Unit,
     onToggleLike: () -> Unit,
@@ -1014,7 +1083,19 @@ private fun TrackRowCard(
         TrackStatus.READY_OFFLINE -> null to Color(0xFF34D399)
         TrackStatus.BLOCKED_NEEDS_HEAL -> "Удалён — ждёт замены" to Color(0xFFFBBF24)
         TrackStatus.AVAILABLE_ORIGINAL -> "Не скачан" to MaterialTheme.colorScheme.onSurfaceVariant
-        TrackStatus.HEALING -> "Ищем и качаем…" to MaterialTheme.colorScheme.primary
+        TrackStatus.HEALING -> {
+            val label = if (downloadProgress != null) {
+                formatTrackDownloadProgressText(
+                    downloadProgress.stage,
+                    downloadProgress.bytesRead,
+                    downloadProgress.totalBytes,
+                    downloadProgress.percent
+                )
+            } else {
+                "Подготовка загрузки…"
+            }
+            label to MaterialTheme.colorScheme.primary
+        }
         TrackStatus.NEEDS_CONFIRMATION -> "Выберите совпадение" to MaterialTheme.colorScheme.secondary
         TrackStatus.UNRESOLVED -> "Ошибка: ${track.lastError ?: "не найдено"}" to MaterialTheme.colorScheme.error
         TrackStatus.METADATA_UNKNOWN -> "Не удалось определить" to MaterialTheme.colorScheme.error
@@ -1047,7 +1128,11 @@ private fun TrackRowCard(
         modifier = borderedMod
             .combinedClickable(
                 onClick = {
-                    if (selectionMode || (!track.isPlayableOffline && !track.isStreamableSubsonic)) onToggleSelect() else onPlay()
+                    when {
+                        selectionMode -> onToggleSelect()
+                        track.status == TrackStatus.HEALING || track.status == TrackStatus.METADATA_UNKNOWN -> Unit
+                        else -> onPlay()
+                    }
                 },
                 onLongClick = onToggleSelect
             )
@@ -1112,26 +1197,49 @@ private fun TrackRowCard(
                         )
                     }
                     if (statusLabel != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(top = 4.dp)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                         ) {
-                            if (track.status == TrackStatus.HEALING) {
-                                CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (track.status == TrackStatus.HEALING) {
+                                    CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
+                                }
+                                Text(
+                                    statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(statusColor.copy(alpha = 0.14f))
+                                        .border(1.dp, statusColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
                             }
-                            Text(
-                                statusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(statusColor.copy(alpha = 0.14f))
-                                    .border(1.dp, statusColor.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
+                            if (track.status == TrackStatus.HEALING) {
+                                val frac = downloadProgress?.resolvedFraction
+                                if (frac != null) {
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1139,9 +1247,14 @@ private fun TrackRowCard(
                     IconButton(onClick = onCancelDownload, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Остановить", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     }
-                } else if (track.isPlayableOffline) {
+                } else if (!selectionMode && track.status != TrackStatus.METADATA_UNKNOWN) {
                     IconButton(onClick = onPlay, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Слушать", modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = if (track.isPlayableOffline) "Слушать" else "Скачать и слушать",
+                            tint = if (track.isPlayableOffline) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
                 IconButton(onClick = onToggleLike, modifier = Modifier.size(32.dp)) {
@@ -1161,6 +1274,12 @@ private fun TrackRowCard(
                             text = { Text(if (isSelected) "Снять выбор" else "Выбрать") },
                             onClick = { showRowMenu = false; onToggleSelect() }
                         )
+                        if (!track.isPlayableOffline && track.status != TrackStatus.HEALING && track.status != TrackStatus.METADATA_UNKNOWN) {
+                            DropdownMenuItem(
+                                text = { Text("Скачать и включить") },
+                                onClick = { showRowMenu = false; onPlay() }
+                            )
+                        }
                         if (track.isPlayableOffline) {
                             DropdownMenuItem(
                                 text = { Text("Играть следующим") },

@@ -44,6 +44,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -60,6 +61,8 @@ class HealWorker(
         val includeAvailable = inputData.getBoolean(KEY_INCLUDE_AVAILABLE, true)
         val retryUnresolved = inputData.getBoolean(KEY_RETRY_UNRESOLVED, false)
         val useQueue = inputData.getBoolean(KEY_USE_QUEUE, false)
+        val cumulativeDone = inputData.getInt(KEY_CUMULATIVE_DONE, 0).coerceAtLeast(0)
+        val inputGrandTotal = inputData.getInt(KEY_GRAND_TOTAL, 0).coerceAtLeast(0)
         val app = applicationContext as SaveWaveApp
         val store = app.trackStore
         if (!app.isNetworkAllowed()) {
@@ -86,12 +89,14 @@ class HealWorker(
         val targets: List<TrackItem> = if (!singleTrackId.isNullOrBlank()) {
             store.state.value.tracks.filter { it.id == singleTrackId }
         } else if (useQueue) {
-            val queuedIds = store.peekHealQueue(MAX_BATCH_SIZE).toSet()
+            val queuedIds = store.peekHealQueue(MAX_BATCH_SIZE).distinct()
             if (queuedIds.isEmpty()) emptyList()
             else {
-                val allQueuedTracks = store.state.value.tracks.filter { it.id in queuedIds }
+                val byId = store.state.value.tracks.associateBy { it.id }
+                val allQueuedTracks = queuedIds.mapNotNull { byId[it] }
                 val active = allQueuedTracks.filter { !it.isPlayableOffline && it.status != TrackStatus.METADATA_UNKNOWN }
-                val skipIds = queuedIds - active.map { it.id }.toSet()
+                val activeIdSet = active.mapTo(HashSet()) { it.id }
+                val skipIds = queuedIds.filterNot { it in activeIdSet }
                 if (skipIds.isNotEmpty()) store.removeFromHealQueue(skipIds)
                 active
             }
@@ -106,26 +111,61 @@ class HealWorker(
             }.take(MAX_BATCH_SIZE)
         }
 
-        if (targets.isEmpty()) return Result.success()
+        if (targets.isEmpty()) {
+            if (!isStopped && singleTrackId.isNullOrBlank() && useQueue && store.remainingHealQueueCount() > 0) {
+                enqueueQueue(
+                    context = applicationContext,
+                    playlistId = playlistId,
+                    append = true,
+                    cumulativeDone = cumulativeDone,
+                    grandTotal = inputGrandTotal
+                )
+            }
+            return Result.success()
+        }
 
         val doneCount = AtomicInteger(0)
         val ytFailStreak = AtomicInteger(0)
         val currentLabel = AtomicReference("")
-        val totalCount = targets.size
-        val directSem = Semaphore(4)
-        val replaceSem = Semaphore(2)
-        _batchStatus.value = BatchDownloadStatus(doneCount = 0, totalCount = totalCount, currentTrack = "")
+        val inferredTotal = when {
+            !singleTrackId.isNullOrBlank() -> targets.size
+            useQueue -> (cumulativeDone + store.remainingHealQueueCount()).coerceAtLeast(cumulativeDone + targets.size)
+            else -> {
+                val allEligible = store.state.value.tracks.count { t ->
+                    (playlistId == null || t.playlistId == playlistId) &&
+                        !t.isPlayableOffline &&
+                        t.status != TrackStatus.NEEDS_CONFIRMATION &&
+                        t.status != TrackStatus.METADATA_UNKNOWN &&
+                        (retryUnresolved || t.status != TrackStatus.UNRESOLVED) &&
+                        (includeAvailable || !t.originalAvailable)
+                }
+                (cumulativeDone + allEligible).coerceAtLeast(cumulativeDone + targets.size)
+            }
+        }
+        val effectiveGrandTotal = maxOf(inputGrandTotal, inferredTotal)
+        val fastBatchMode = singleTrackId.isNullOrBlank() && effectiveGrandTotal > 10
+        val directSem = Semaphore(6)
+        val replaceSem = Semaphore(3)
+        _batchStatus.value = BatchDownloadStatus(
+            doneCount = cumulativeDone.coerceAtMost(effectiveGrandTotal),
+            totalCount = effectiveGrandTotal,
+            currentTrack = ""
+        )
 
         try {
             coroutineScope {
                 val ticker = launch {
                     while (isActive && !isStopped) {
-                        val done = doneCount.get()
+                        val done = (cumulativeDone + doneCount.get()).coerceAtMost(effectiveGrandTotal)
                         val label = currentLabel.get()
-                        _batchStatus.value = BatchDownloadStatus(doneCount = done, totalCount = totalCount, currentTrack = label)
-                        val msg = if (label.isNotBlank()) "($done/$totalCount) $label" else "Загружено $done из $totalCount…"
+                        _batchStatus.value = BatchDownloadStatus(
+                            doneCount = done,
+                            totalCount = effectiveGrandTotal,
+                            currentTrack = label
+                        )
+                        val msg = if (label.isNotBlank()) "($done/$effectiveGrandTotal) $label" else "Загружено $done из $effectiveGrandTotal…"
                         runCatching { setForeground(createForegroundInfo(msg)) }
-                        delay(700L)
+                        delay(500L)
                     }
                 }
 
@@ -140,7 +180,22 @@ class HealWorker(
                             ensureActive()
                             if (isStopped) return@withPermit
                             currentLabel.set("${track.artist} — ${track.title}")
-                            processTrack(track, store, app, healer, ymImporter, vkImporter, qualityMode, ymToken, ymCookie, vkToken, vkClientId, vkCookie, ytFailStreak)
+                            processTrack(
+                                track = track,
+                                store = store,
+                                app = app,
+                                healer = healer,
+                                ymImporter = ymImporter,
+                                vkImporter = vkImporter,
+                                qualityMode = qualityMode,
+                                ymToken = ymToken,
+                                ymCookie = ymCookie,
+                                vkToken = vkToken,
+                                vkClientId = vkClientId,
+                                vkCookie = vkCookie,
+                                ytFailStreak = ytFailStreak,
+                                fastBatchMode = fastBatchMode
+                            )
                             doneCount.incrementAndGet()
                         }
                     }
@@ -153,6 +208,8 @@ class HealWorker(
                             j.await()
                         } catch (_: CancellationException) {
                             if (isStopped) throw CancellationException("Worker cancelled")
+                        } catch (t: Throwable) {
+                            DiagnosticsLog.record("HEAL", "Ошибка задачи загрузки: ${t.message ?: t.javaClass.simpleName}")
                         }
                     }
                 } finally {
@@ -167,10 +224,17 @@ class HealWorker(
             store.flushNow(withBackup = true)
         }
 
+        val nextDone = (cumulativeDone + doneCount.get()).coerceAtMost(effectiveGrandTotal)
         if (!isStopped && singleTrackId.isNullOrBlank()) {
             if (useQueue) {
                 if (store.remainingHealQueueCount() > 0) {
-                    enqueueQueue(applicationContext, playlistId, append = true)
+                    enqueueQueue(
+                        context = applicationContext,
+                        playlistId = playlistId,
+                        append = true,
+                        cumulativeDone = nextDone,
+                        grandTotal = effectiveGrandTotal
+                    )
                 }
             } else {
                 val remaining = store.state.value.tracks.count { t ->
@@ -182,7 +246,15 @@ class HealWorker(
                         (includeAvailable || !t.originalAvailable)
                 }
                 if (remaining > 0) {
-                    enqueue(applicationContext, playlistId, includeAvailable, retryUnresolved = false, append = true)
+                    enqueue(
+                        context = applicationContext,
+                        playlistId = playlistId,
+                        includeAvailable = includeAvailable,
+                        retryUnresolved = false,
+                        append = true,
+                        cumulativeDone = nextDone,
+                        grandTotal = effectiveGrandTotal
+                    )
                 }
             }
         }
@@ -198,8 +270,10 @@ class HealWorker(
         sourceLabel: String,
         sourceUrl: String,
         confidence: Double,
-        alternatives: List<MatchCandidate> = track.pendingCandidates
+        alternatives: List<MatchCandidate> = track.pendingCandidates,
+        fastBatchMode: Boolean = false
     ): Boolean {
+        updateTrackProgress(track.id, TrackDownloadProgress(stage = "Теги", fraction = 1f))
         val integrity = AudioHealer.verifyAudioIntegrity(file)
         if (integrity.isFailure) {
             val reason = integrity.exceptionOrNull()?.message ?: "Повреждённый аудиофайл"
@@ -208,7 +282,15 @@ class HealWorker(
             return false
         }
         val albumFallback = store.state.value.playlists.firstOrNull { it.id == track.playlistId }?.name
-        AudioTagWriter.writeTagsAndArtIfSupported(applicationContext, file, ext, track, albumFallback, app.artworkLyricsRepo)
+        AudioTagWriter.writeTagsAndArtIfSupported(
+            context = applicationContext,
+            audioFile = file,
+            ext = ext,
+            track = track,
+            albumFallback = albumFallback,
+            artworkRepo = app.artworkLyricsRepo,
+            fastBatchMode = fastBatchMode
+        )
         val rgInfo = AudioTagWriter.readReplayGainInfo(file)
         val jobActive = currentCoroutineContext().isActive
         val kept = synchronized(commitCancelLock) {
@@ -241,7 +323,8 @@ class HealWorker(
         store: com.savewave.app.data.TrackStore,
         qualityMode: AudioQualityMode,
         ymToken: String,
-        ymCookie: String
+        ymCookie: String,
+        onProgress: ((Long, Long, Float?) -> Unit)? = null
     ): Pair<kotlin.Result<Pair<File, String>>, String> {
         if (cand.source == "Яндекс") {
             val ymId = cand.ymTrackId
@@ -249,7 +332,7 @@ class HealWorker(
                 val stream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                 if (stream != null) {
                     val label = if (stream.ext == "flac") "YM FLAC" else "YM ${stream.bitrateKbps}k"
-                    return healer.downloadGenericDirectAudio(stream.url, store.audioDir, track.id, forcedExt = stream.ext) to label
+                    return healer.downloadGenericDirectAudio(stream.url, store.audioDir, track.id, forcedExt = stream.ext, onProgress = onProgress) to label
                 }
             }
             return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Яндекс Музыка требует авторизацию или поток недоступен")) to "Яндекс"
@@ -257,11 +340,11 @@ class HealWorker(
         if (cand.source == "ВК") {
             val direct = cand.directStreamUrl
             if (!direct.isNullOrBlank() && AudioHealer.isAllowedVkStreamUrl(direct)) {
-                return healer.downloadDirectAudioFile(direct, store.audioDir, track.id) to "ВК"
+                return healer.downloadDirectAudioFile(direct, store.audioDir, track.id, onProgress = onProgress) to "ВК"
             }
             return kotlin.Result.failure<Pair<File, String>>(IllegalStateException("Нет прямой ссылки ВК")) to "ВК"
         }
-        return healer.downloadAudioToFile(cand.url, store.audioDir, track.id, qualityMode) to cand.source
+        return healer.downloadAudioToFile(cand.url, store.audioDir, track.id, qualityMode, onProgress = onProgress) to cand.source
     }
 
     private suspend fun processTrack(
@@ -277,12 +360,16 @@ class HealWorker(
         vkToken: String,
         vkClientId: String,
         vkCookie: String,
-        ytFailStreak: AtomicInteger
+        ytFailStreak: AtomicInteger,
+        fastBatchMode: Boolean
     ) {
         val prevStatus = track.status
         cancelledTrackIds.remove(track.id)
         if (!store.updateTrackIfPresent(track.id) { it.copy(status = TrackStatus.HEALING, lastError = null) }) {
             return
+        }
+        val onDlProgress: (Long, Long, Float?) -> Unit = { read, total, frac ->
+            updateTrackProgress(track.id, TrackDownloadProgress(stage = "Скачивание", bytesRead = read, totalBytes = total, fraction = frac))
         }
         var settled = false
         try {
@@ -292,11 +379,12 @@ class HealWorker(
                     (track.sourcePlatform == SourcePlatform.OPENSUBSONIC && com.savewave.app.subsonic.OpenSubsonicClient.isAllowedServerUrl(it))
             }
             if (!directUrl.isNullOrBlank()) {
+                updateTrackProgress(track.id, TrackDownloadProgress(stage = "Подключение"))
                 val dl = if (AudioHealer.isAllowedVkStreamUrl(directUrl)) {
-                    healer.downloadDirectAudioFile(directUrl, store.audioDir, track.id)
+                    healer.downloadDirectAudioFile(directUrl, store.audioDir, track.id, onProgress = onDlProgress)
                 } else {
                     val forcedExt = track.localExt?.takeIf { it.isNotBlank() } ?: "mp3"
-                    healer.downloadGenericDirectAudio(directUrl, store.audioDir, track.id, forcedExt = forcedExt)
+                    healer.downloadGenericDirectAudio(directUrl, store.audioDir, track.id, forcedExt = forcedExt, onProgress = onDlProgress)
                 }
                 var directOk = false
                 dl.onSuccess { (file, ext) ->
@@ -305,7 +393,7 @@ class HealWorker(
                         SourcePlatform.OPENSUBSONIC -> "Subsonic"
                         else -> "VK"
                     }
-                    if (commitDownloadedTrack(file, ext, track, store, app, label, directUrl, 1.0)) {
+                    if (commitDownloadedTrack(file, ext, track, store, app, label, directUrl, 1.0, fastBatchMode = fastBatchMode)) {
                         settled = true
                         directOk = true
                     }
@@ -321,13 +409,14 @@ class HealWorker(
             if (track.sourcePlatform == SourcePlatform.YANDEX_MUSIC && track.originalAvailable &&
                 !ymId.isNullOrBlank() && (ymToken.isNotBlank() || ymCookie.isNotBlank())
             ) {
+                updateTrackProgress(track.id, TrackDownloadProgress(stage = "Подключение"))
                 val ymStream = ymImporter.resolveDirectStream(ymId, ymToken, ymCookie, qualityMode)
                 if (ymStream != null) {
-                    val dl = healer.downloadGenericDirectAudio(ymStream.url, store.audioDir, track.id, forcedExt = ymStream.ext)
+                    val dl = healer.downloadGenericDirectAudio(ymStream.url, store.audioDir, track.id, forcedExt = ymStream.ext, onProgress = onDlProgress)
                     var ymOk = false
                     dl.onSuccess { (file, ext) ->
                         val label = if (ext == "flac") "YM FLAC" else "YM ${ymStream.bitrateKbps}k"
-                        if (commitDownloadedTrack(file, ext, track, store, app, label, ymStream.url, 1.0)) {
+                        if (commitDownloadedTrack(file, ext, track, store, app, label, ymStream.url, 1.0, fastBatchMode = fastBatchMode)) {
                             settled = true
                             ymOk = true
                         }
@@ -339,6 +428,7 @@ class HealWorker(
             val approvedCand = track.pendingCandidates.firstOrNull { it.url == track.healedUrl }
             val approvedUrl = track.healedUrl
             if (!approvedUrl.isNullOrBlank()) {
+                updateTrackProgress(track.id, TrackDownloadProgress(stage = "Подключение"))
                 val syntheticCand = approvedCand ?: MatchCandidate(
                     source = track.healedSource ?: track.sourcePlatform.name,
                     title = track.title,
@@ -350,16 +440,16 @@ class HealWorker(
                     ymTrackId = track.ymTrackId,
                     directStreamUrl = track.directStreamUrl
                 )
-                var (dl, label) = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
+                var (dl, label) = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie, onDlProgress)
                 if (dl.isFailure && !isStopped && BuiltInVpnManager.isNetworkOrBlockError(dl.exceptionOrNull()) &&
                     tryEngageAutoVpn(app)
                 ) {
-                    val retry = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
+                    val retry = downloadCandidate(syntheticCand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie, onDlProgress)
                     dl = retry.first
                     label = retry.second
                 }
                 dl.onSuccess { (file, ext) ->
-                    if (commitDownloadedTrack(file, ext, track, store, app, label, approvedUrl, track.matchConfidence.coerceAtLeast(0.8))) {
+                    if (commitDownloadedTrack(file, ext, track, store, app, label, approvedUrl, track.matchConfidence.coerceAtLeast(0.8), fastBatchMode = fastBatchMode)) {
                         settled = true
                     }
                 }.onFailure { err ->
@@ -384,6 +474,7 @@ class HealWorker(
                 } else null
 
             for (vpnPass in 0..1) {
+                updateTrackProgress(track.id, TrackDownloadProgress(stage = "Поиск"))
                 val preferSc = ytFailStreak.get() >= 3
                 var needAutoVpnRetry = false
                 when (val res = healer.findReplacements(track, preferSoundCloud = preferSc, ymHasAuth = ymHasAuth, extraSearch = vkSearchFn)) {
@@ -395,10 +486,11 @@ class HealWorker(
                         for (cand in attempts) {
                             if (isStopped) return
                             if (cand.source in failedSources && attempts.any { it.source !in failedSources }) continue
-                            val (dl, dlLabel) = downloadCandidate(cand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie)
+                            updateTrackProgress(track.id, TrackDownloadProgress(stage = "Подключение"))
+                            val (dl, dlLabel) = downloadCandidate(cand, track, healer, ymImporter, store, qualityMode, ymToken, ymCookie, onDlProgress)
                             var downloaded = false
                             dl.onSuccess { (file, ext) ->
-                                if (commitDownloadedTrack(file, ext, track, store, app, dlLabel, cand.url, cand.confidence, res.alternatives)) {
+                                if (commitDownloadedTrack(file, ext, track, store, app, dlLabel, cand.url, cand.confidence, res.alternatives, fastBatchMode = fastBatchMode)) {
                                     if (cand.source == "YouTube") ytFailStreak.set(0)
                                     settled = true
                                     downloaded = true
@@ -456,6 +548,7 @@ class HealWorker(
                 if (!needAutoVpnRetry || isStopped) break
             }
         } finally {
+            clearTrackProgress(track.id)
             if (!settled) {
                 store.updateTrackIfPresent(track.id) { cur ->
                     if (cur.status == TrackStatus.HEALING) cur.copy(status = prevStatus) else cur
@@ -504,6 +597,20 @@ class HealWorker(
         val currentTrack: String
     )
 
+    data class TrackDownloadProgress(
+        val stage: String,
+        val bytesRead: Long = 0L,
+        val totalBytes: Long = -1L,
+        val fraction: Float? = null
+    ) {
+        val resolvedFraction: Float?
+            get() = (fraction ?: if (totalBytes > 0L) bytesRead.toFloat() / totalBytes.toFloat() else null)
+                ?.coerceIn(0f, 1f)
+
+        val percent: Int?
+            get() = resolvedFraction?.times(100f)?.toInt()
+    }
+
     companion object {
         private const val CHANNEL_ID = "savewave_heal_sync"
         private const val NOTIF_ID = 4102
@@ -514,12 +621,28 @@ class HealWorker(
         const val KEY_INCLUDE_AVAILABLE = "include_available"
         const val KEY_RETRY_UNRESOLVED = "retry_unresolved"
         const val KEY_USE_QUEUE = "use_queue"
+        const val KEY_CUMULATIVE_DONE = "cumulative_done"
+        const val KEY_GRAND_TOTAL = "grand_total"
 
         private val commitCancelLock = Any()
         private val cancelledTrackIds = ConcurrentHashMap.newKeySet<String>()
         private val activeTrackJobs = ConcurrentHashMap<String, Job>()
         private val _batchStatus = MutableStateFlow<BatchDownloadStatus?>(null)
         val batchStatus: StateFlow<BatchDownloadStatus?> = _batchStatus.asStateFlow()
+        private val _trackProgress = MutableStateFlow<Map<String, TrackDownloadProgress>>(emptyMap())
+        val trackProgress: StateFlow<Map<String, TrackDownloadProgress>> = _trackProgress.asStateFlow()
+
+        fun updateTrackProgress(trackId: String, progress: TrackDownloadProgress) {
+            _trackProgress.update { it + (trackId to progress) }
+        }
+
+        fun clearTrackProgress(trackId: String) {
+            _trackProgress.update { if (trackId in it) it - trackId else it }
+        }
+
+        fun clearAllTrackProgress() {
+            _trackProgress.value = emptyMap()
+        }
 
         fun isMeteredConnection(context: Context): Boolean {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -556,13 +679,17 @@ class HealWorker(
             playlistId: String?,
             includeAvailable: Boolean = true,
             retryUnresolved: Boolean = true,
-            append: Boolean = false
+            append: Boolean = false,
+            cumulativeDone: Int = 0,
+            grandTotal: Int = 0
         ) {
             val data = Data.Builder()
                 .putString(KEY_PLAYLIST_ID, playlistId)
                 .putBoolean(KEY_INCLUDE_AVAILABLE, includeAvailable)
                 .putBoolean(KEY_RETRY_UNRESOLVED, retryUnresolved)
                 .putBoolean(KEY_USE_QUEUE, false)
+                .putInt(KEY_CUMULATIVE_DONE, cumulativeDone.coerceAtLeast(0))
+                .putInt(KEY_GRAND_TOTAL, grandTotal.coerceAtLeast(0))
                 .build()
             val req = OneTimeWorkRequestBuilder<HealWorker>()
                 .addTag(HEAL_WORK_TAG)
@@ -576,11 +703,15 @@ class HealWorker(
         fun enqueueQueue(
             context: Context,
             playlistId: String?,
-            append: Boolean = false
+            append: Boolean = false,
+            cumulativeDone: Int = 0,
+            grandTotal: Int = 0
         ) {
             val data = Data.Builder()
                 .putString(KEY_PLAYLIST_ID, playlistId)
                 .putBoolean(KEY_USE_QUEUE, true)
+                .putInt(KEY_CUMULATIVE_DONE, cumulativeDone.coerceAtLeast(0))
+                .putInt(KEY_GRAND_TOTAL, grandTotal.coerceAtLeast(0))
                 .build()
             val req = OneTimeWorkRequestBuilder<HealWorker>()
                 .addTag(HEAL_WORK_TAG)
@@ -594,6 +725,8 @@ class HealWorker(
         fun cancel(context: Context, playlistId: String?) {
             val wm = WorkManager.getInstance(context)
             if (playlistId == null) {
+                _batchStatus.value = null
+                _trackProgress.value = emptyMap()
                 wm.cancelAllWorkByTag(HEAL_WORK_TAG)
             } else {
                 wm.cancelUniqueWork("savewave_heal_$playlistId")
@@ -602,6 +735,7 @@ class HealWorker(
 
         fun cancelAll(context: Context) {
             _batchStatus.value = null
+            _trackProgress.value = emptyMap()
             WorkManager.getInstance(context).cancelAllWorkByTag(HEAL_WORK_TAG)
         }
     }
