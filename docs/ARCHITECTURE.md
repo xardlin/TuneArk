@@ -6,8 +6,11 @@
 Платформонезависимое ядро без зависимостей от `android.*`/`androidx.*`, используемое Android (`:app`) и будущим Desktop-клиентом (`:desktop`):
 - `model/TrackModels.kt` — модели треков, плейлистов, профилей EQ, настроек прокси и DTO резервного копирования.
 - `audio/ReplayGainDsp.kt` — peak-aware ReplayGain DSP (PCM 16-bit / Float32, плавный ramp ~10 мс, soft-clipping).
-- `crypto/BackupCrypto.kt` — опциональное шифрование бэкапов AES-256-GCM (PBKDF2-HMAC-SHA256, метаданные в AAD).
-- `sync/` (`LanSyncCrypto`, `LanSyncProtocol`, `LanSyncServer`, `LanSyncClient`, `LanDiscovery`) — зашифрованный LAN Wi-Fi Sync (ECDH P-256 + HKDF-SHA256 + PIN-HMAC + AES-256-GCM фреймы поверх raw TCP + UDP discovery).
+- `crypto/BackupCrypto.kt` — опциональное шифрование бэкапов AES-256-GCM (PBKDF2-HMAC-SHA256, метаданные в AAD, лимит 20 МБ).
+- `sync/` (`LanSyncCrypto`, `LanSyncProtocol`, `LanSyncServer`, `LanSyncClient`, `LanDiscovery`, `CloudSyncVault`, `CloudSyncClient`, `LibraryMergeEngine`) — зашифрованный LAN Wi-Fi Sync (ECDH P-256 + HKDF-SHA256 + PIN-HMAC + AES-256-GCM) и zero-knowledge E2EE синхронизация аккаунта (TuneArk Sync API + WebDAV E2EE + tombstones + `If-Match` CAS).
+- `cast/` (`LanMediaStreamServer`, `DlnaCastClient`, `GoogleCastV2Client`) — универсальная LAN-трансляция на ТВ/колонки по DLNA/UPnP и Google Cast v2 (Range-206 HTTP с ротируемым токеном сессии, XXE-защищённый парсер XML, mDNS + TLS:8009 Protobuf).
+- `remote/` (`LanWebRemoteServer`, `LanWebRemoteHtml`) — LAN Web Remote / браузерный плеер с PIN, HMAC-кукой и CSRF/DNS-rebinding защитой (также покрывает AirPlay через Safari на iPhone/Mac).
+- `subsonic/OpenSubsonicClient.kt` — клиент OpenSubsonic / Navidrome (API v1.16.1, token-auth).
 - `player/PlaybackEngine.kt` & `time/Clock.kt` — платформонезависимые интерфейсы плеера и часов.
 - `importer/`, `healer/TrackMatcher.kt`, `mix/`, `network/` (`UrlSafety`, `SafeHttpTransfer`, `ScrobbleManager`, `OkHttpDownloader`, `DiagnosticsManager`), `station/StationProtocol.kt`, `vpn/XrayConfigSanitizer.kt`, `data/AtomicFiles.kt`.
 
@@ -42,4 +45,4 @@
    - При проксировании через встроенный Xray `XrayConfigSanitizer` вставляет первоочередное `blackhole`-правило для `0.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `::1/128`, RFC1918, link-local и ULA диапазонов.
 3. **Изоляция секретов для GitHub:**
    - Подписки (`vpn.subscriptionUrl`), локальный `vpn_seed.json`, ключи подписи `.jks`/`.keystore` и `local.properties` исключены через `.gitignore`.
-   - Пользовательские токены/cookie ВК, ЯМ и пароль WebDAV хранятся в `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`).
+   - Пользовательские токены/cookie ВК, ЯМ, OpenSubsonic, облачный `vaultKey` и пароль WebDAV хранятся в `EncryptedSharedPreferences` (`AES256_GCM` / `AES256_SIV`), а шаблон self-hosted sync-бэкенда вынесен в `cloud/tuneark-sync-server/`.

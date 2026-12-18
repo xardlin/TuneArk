@@ -22,6 +22,10 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.savewave.app.BuildConfig
 import com.savewave.app.SaveWaveApp
+import com.savewave.app.cast.LanCastConnStatus
+import com.savewave.app.cast.LanCastCoordinator
+import com.savewave.app.cast.LanCastDevice
+import com.savewave.app.cast.LanCastState
 import com.savewave.app.export.ExportManager
 import com.savewave.app.healer.AudioHealer
 import com.savewave.app.healer.CrossSearchResult
@@ -41,7 +45,14 @@ import com.savewave.app.media.LyricLine
 import com.savewave.app.model.*
 import com.savewave.app.network.NetworkDiagnosticsReport
 import com.savewave.app.network.ReleaseUpdateInfo
+import com.savewave.app.player.PlaybackEngineState
 import com.savewave.app.player.SaveWaveMediaService
+import com.savewave.app.remote.LanWebRemoteServer
+import com.savewave.app.remote.LanWebRemoteStatus
+import com.savewave.app.remote.RemoteTrackDto
+import com.savewave.app.subsonic.OpenSubsonicClient
+import com.savewave.app.sync.CloudSyncClient
+import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.app.station.DiscoveredStation
 import com.savewave.app.station.StationCastUiState
 import com.savewave.app.station.StationConnStatus
@@ -139,6 +150,7 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     private val ytDownloader = YoutubeMediaDownloader(app.httpClient)
     private val shazamRecognizer = ShazamRecognizer(app.httpClient)
     private val exporter = ExportManager(app, app.httpClient)
+    private val subsonicClient = OpenSubsonicClient(app.httpClient)
     private val customBgStorage = CustomBackgroundStorage(app.filesDir)
 
     private val stationCast = StationCastCoordinator(
@@ -146,6 +158,12 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         scope = viewModelScope,
         onBanner = { _bannerMessage.value = it }
     )
+    private val lanCast = LanCastCoordinator(
+        app = app,
+        scope = viewModelScope,
+        onBanner = { _bannerMessage.value = it }
+    )
+    private val cloudClient = CloudSyncClient(app.httpClient)
     private val networkUpdate = NetworkAndUpdateCoordinator(
         app = app,
         store = store,
@@ -244,8 +262,60 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     val batchStatus: StateFlow<HealWorker.BatchDownloadStatus?> = HealWorker.batchStatus
     val eqState: StateFlow<SaveWaveMediaService.EqUiState> = SaveWaveMediaService.eqState
     val stopAfterCurrent: StateFlow<Boolean> = SaveWaveMediaService.stopAfterCurrent
+    private val _webRemoteStatus = MutableStateFlow(LanWebRemoteStatus())
+    val webRemoteStatus: StateFlow<LanWebRemoteStatus> = _webRemoteStatus.asStateFlow()
+
+    private val webRemoteServer = LanWebRemoteServer(
+        stateProvider = {
+            val p = _playerState.value
+            PlaybackEngineState(
+                currentTrackId = p.currentTrackId,
+                title = p.title,
+                artist = p.artist,
+                isPlaying = p.isPlaying,
+                positionMs = p.positionMs,
+                durationMs = p.durationMs,
+                shuffleEnabled = p.shuffleEnabled,
+                repeatAll = p.repeatAll,
+                playbackSpeed = p.playbackSpeed,
+                playbackPitch = p.playbackPitch
+            )
+        },
+        tracksProvider = {
+            store.state.value.tracks
+                .filter { it.isPlayableOffline && !it.localPath.isNullOrBlank() && !it.localPath!!.startsWith("content://") }
+                .map { RemoteTrackDto(it.id, it.artist, it.title, it.durationSec) }
+        },
+        trackFileProvider = { tid ->
+            val p = store.state.value.tracks.firstOrNull { it.id == tid }?.localPath
+            p?.takeIf { it.isNotBlank() && !it.startsWith("content://") }?.let { File(it) }?.takeIf { it.isFile }
+        },
+        allowedRootsProvider = { listOf(store.audioDir) },
+        onControlCommand = { action, trackId ->
+            viewModelScope.launch {
+                when (action) {
+                    "toggle" -> togglePlayPause()
+                    "play" -> if (!_playerState.value.isPlaying) togglePlayPause()
+                    "pause" -> if (_playerState.value.isPlaying) togglePlayPause()
+                    "next" -> skipNext()
+                    "prev" -> skipPrev()
+                    "playTrack" -> {
+                        val tr = trackId?.let { id -> store.state.value.tracks.firstOrNull { it.id == id } }
+                        if (tr != null) playTracks(listOf(tr), startTrackId = tr.id)
+                    }
+                }
+            }
+        },
+        onStatusChanged = { st -> _webRemoteStatus.value = st }
+    )
+
     val stationCastState: StateFlow<StationCastUiState> = stationCast.state
+    val lanCastState: StateFlow<LanCastState> = lanCast.state
     val lanSyncState: StateFlow<LanSyncUiState> = lanSync.uiState
+    private val _cloudSyncBusy = MutableStateFlow(false)
+    val cloudSyncBusy: StateFlow<Boolean> = _cloudSyncBusy.asStateFlow()
+    private val _cloudRecoveryKeyToDisplay = MutableStateFlow<String?>(null)
+    val cloudRecoveryKeyToDisplay: StateFlow<String?> = _cloudRecoveryKeyToDisplay.asStateFlow()
     val diagnosticsLogs: StateFlow<List<String>> = networkUpdate.diagnosticsLogs
     val diagnosticsReport: StateFlow<NetworkDiagnosticsReport?> = networkUpdate.diagnosticsReport
     val updateInfo: StateFlow<ReleaseUpdateInfo?> = networkUpdate.updateInfo
@@ -901,7 +971,8 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun playTracks(tracks: List<TrackItem>, startTrackId: String? = null) {
-        val playableTracks = tracks.filter { it.isPlayableOffline }
+        val allowStream = app.isNetworkAllowed()
+        val playableTracks = tracks.filter { it.isPlayableOffline || (allowStream && it.isStreamableSubsonic) }
         if (playableTracks.isEmpty()) {
             _bannerMessage.value = "Сначала скачайте треки для оффлайна"
             return
@@ -912,6 +983,11 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         if (stationCastState.value.status == StationConnStatus.CONNECTED) {
             controller?.pause()
             app.stationCastManager.playQueue(playableTracks, startIndex)
+            return
+        }
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) {
+            controller?.pause()
+            lanCast.playQueue(playableTracks, startIndex)
             return
         }
         val mediaItems = playableTracks.mapNotNull { SaveWaveMediaService.toPlayableMediaItem(it) }
@@ -937,6 +1013,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
         if (stCast.status == StationConnStatus.CONNECTED) {
             if (stCast.playerState.status == "playing") app.stationCastManager.sendPause()
             else app.stationCastManager.sendPlay()
+            return
+        }
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) {
+            lanCast.togglePlayPause()
             return
         }
         runWithController { mc ->
@@ -969,6 +1049,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             app.stationCastManager.sendNext()
             return
         }
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) {
+            lanCast.next()
+            return
+        }
         controller?.let {
             if (it.hasNextMediaItem()) it.seekToNextMediaItem()
             syncPlayerUi()
@@ -980,6 +1064,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
             app.stationCastManager.sendPrev()
             return
         }
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) {
+            lanCast.prev()
+            return
+        }
         controller?.let {
             if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem()
             syncPlayerUi()
@@ -989,6 +1077,10 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun seekTo(positionMs: Long) {
         if (stationCastState.value.status == StationConnStatus.CONNECTED) {
             app.stationCastManager.sendSeekSec((positionMs / 1000L).coerceAtLeast(0L))
+            return
+        }
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) {
+            lanCast.seekMs(positionMs)
             return
         }
         controller?.seekTo(positionMs.coerceAtLeast(0L))
@@ -1713,13 +1805,29 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
 
     fun discoverStations() = stationCast.discover()
 
-    fun connectStation(station: DiscoveredStation) = stationCast.connect(
-        station = station,
-        tracks = store.state.value.tracks,
-        currentTrackId = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId,
-        selectedPlaylistId = _selectedPlaylistId.value,
-        onPauseLocalPlayer = { controller?.pause() }
-    )
+    fun connectStation(station: DiscoveredStation) {
+        if (lanCastState.value.status == LanCastConnStatus.CONNECTED) lanCast.disconnect()
+        stationCast.connect(
+            station = station,
+            tracks = store.state.value.tracks,
+            currentTrackId = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId,
+            selectedPlaylistId = _selectedPlaylistId.value,
+            onPauseLocalPlayer = { controller?.pause() }
+        )
+    }
+
+    fun discoverLanCast() = lanCast.discover()
+
+    fun connectLanCast(device: LanCastDevice) {
+        if (stationCastState.value.status == StationConnStatus.CONNECTED) stationCast.disconnect()
+        val pid = _selectedPlaylistId.value
+        val curTracks = store.state.value.tracks.filter { pid == null || it.playlistId == pid }
+        val activeTid = _playerState.value.currentTrackId ?: store.state.value.playback.currentTrackId
+        lanCast.connect(device, curTracks, activeTid) { controller?.pause() }
+    }
+
+    fun disconnectLanCast() = lanCast.disconnect()
+    fun setLanCastVolume(volume01: Float) = lanCast.setVolume(volume01)
 
     fun resetStationPinAndConnect(station: DiscoveredStation) =
         stationCast.resetPinAndConnect(station) { controller?.pause() }
@@ -1736,11 +1844,185 @@ class SaveWaveViewModel(application: Application) : AndroidViewModel(application
     fun rotateLanSyncPin() = lanSync.rotatePin()
     fun syncFromLanPeer(host: String, port: Int, pin: String) = lanSync.syncFromPeer(host, port, pin)
 
+    fun startWebRemote() {
+        val st = webRemoteServer.start()
+        _webRemoteStatus.value = st
+        _bannerMessage.value = "Web Remote: ${st.url} (PIN ${st.pin})"
+    }
+
+    fun stopWebRemote() {
+        webRemoteServer.stop()
+        _webRemoteStatus.value = webRemoteServer.currentStatus()
+    }
+
+    fun testOpenSubsonic(serverUrl: String, username: String, password: String) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим"
+            return
+        }
+        val cfg = OpenSubsonicConfig(serverUrl.trim(), username.trim())
+        val effectivePass = password.ifBlank { store.getOpenSubsonicPassword() }
+        store.updateOpenSubsonicConfig(cfg, password.takeIf { it.isNotBlank() })
+        viewModelScope.launch {
+            _busyMessage.value = "Проверяем OpenSubsonic / Navidrome…"
+            val res = subsonicClient.ping(cfg, effectivePass)
+            _busyMessage.value = null
+            res.onSuccess { info -> _bannerMessage.value = "Подключено: $info" }
+                .onFailure { err -> _bannerMessage.value = "OpenSubsonic: ${err.message}" }
+        }
+    }
+
+    fun importOpenSubsonicPlaylists(serverUrl: String, username: String, password: String) {
+        if (!app.isNetworkAllowed()) {
+            _bannerMessage.value = "Отключите оффлайн-режим"
+            return
+        }
+        val cfg = OpenSubsonicConfig(serverUrl.trim(), username.trim())
+        val effectivePass = password.ifBlank { store.getOpenSubsonicPassword() }
+        store.updateOpenSubsonicConfig(cfg, password.takeIf { it.isNotBlank() })
+        viewModelScope.launch {
+            _busyMessage.value = "Загружаем плейлисты OpenSubsonic…"
+            val res = subsonicClient.getPlaylists(cfg, effectivePass)
+            res.onSuccess { playlists ->
+                var importedPlaylists = 0
+                var importedTracks = 0
+                for (pl in playlists.take(25)) {
+                    subsonicClient.getPlaylistTracks(cfg, effectivePass, pl.id).onSuccess { (entry, tracks) ->
+                        if (tracks.isNotEmpty()) {
+                            withContext(Dispatchers.IO) { store.upsertPlaylistAndTracks(entry, tracks) }
+                            importedPlaylists++
+                            importedTracks += tracks.size
+                        }
+                    }
+                }
+                _busyMessage.value = null
+                _bannerMessage.value = "OpenSubsonic: импортировано $importedPlaylists плейлистов ($importedTracks треков)"
+            }.onFailure { err ->
+                _busyMessage.value = null
+                _bannerMessage.value = "Ошибка OpenSubsonic: ${err.message}"
+            }
+        }
+    }
+
+    fun registerCloudAccount(serverUrl: String, username: String, password: String) {
+        if (!app.isNetworkAllowed()) { _bannerMessage.value = "Отключите оффлайн-режим"; return }
+        if (_cloudSyncBusy.value) return
+        _cloudSyncBusy.value = true
+        viewModelScope.launch {
+            val chars = password.toCharArray()
+            try {
+                val res = cloudClient.registerRest(serverUrl, username, chars)
+                res.onSuccess { reg ->
+                    store.saveCloudSecrets(authToken = reg.authToken, vaultKeyB64 = reg.vaultKeyB64, recoveryKey = reg.recoveryKey)
+                    store.updateCloudAccountConfig(reg.config)
+                    _cloudRecoveryKeyToDisplay.value = reg.recoveryKey
+                    syncCloudNow()
+                }.onFailure { _bannerMessage.value = "Регистрация: ${it.message}" }
+            } finally {
+                chars.fill('\u0000')
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun loginCloudAccount(serverUrl: String, username: String, password: String, recoveryKey: String = "") {
+        if (!app.isNetworkAllowed()) { _bannerMessage.value = "Отключите оффлайн-режим"; return }
+        if (_cloudSyncBusy.value) return
+        _cloudSyncBusy.value = true
+        viewModelScope.launch {
+            val chars = password.toCharArray()
+            try {
+                val res = cloudClient.loginRest(serverUrl, username, chars, recoveryKey.takeIf { it.isNotBlank() })
+                res.onSuccess { login ->
+                    store.saveCloudSecrets(authToken = login.authToken, vaultKeyB64 = login.vaultKeyB64)
+                    store.updateCloudAccountConfig(login.config)
+                    syncCloudNow()
+                }.onFailure { _bannerMessage.value = "Вход: ${it.message}" }
+            } finally {
+                chars.fill('\u0000')
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun setupWebDavE2eeSync(
+        webDavUrl: String,
+        username: String,
+        webDavPassword: String,
+        remoteFolder: String,
+        vaultPassphrase: String,
+        recoveryKey: String = ""
+    ) {
+        if (!app.isNetworkAllowed()) { _bannerMessage.value = "Отключите оффлайн-режим"; return }
+        if (_cloudSyncBusy.value) return
+        _cloudSyncBusy.value = true
+        val effPass = webDavPassword.ifBlank { store.getWebDavPassword() }
+        val chars = vaultPassphrase.toCharArray()
+        viewModelScope.launch {
+            try {
+                store.updateWebDavConfig(WebDavConfig(webDavUrl.trim(), username.trim(), remoteFolder.trim().ifBlank { "TuneArkVault" }), effPass.takeIf { it.isNotBlank() })
+                val res = cloudClient.setupWebDavE2ee(webDavUrl, username, effPass, remoteFolder, chars, recoveryKey.takeIf { it.isNotBlank() })
+                res.onSuccess { reg ->
+                    store.saveCloudSecrets(vaultKeyB64 = reg.vaultKeyB64, recoveryKey = reg.recoveryKey.takeIf { it.isNotBlank() })
+                    store.updateCloudAccountConfig(reg.config)
+                    if (reg.recoveryKey.isNotBlank()) _cloudRecoveryKeyToDisplay.value = reg.recoveryKey
+                    syncCloudNow()
+                }.onFailure { _bannerMessage.value = "WebDAV E2EE: ${it.message}" }
+            } finally {
+                chars.fill('\u0000')
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun syncCloudNow() {
+        if (!app.isNetworkAllowed()) { _bannerMessage.value = "Отключите оффлайн-режим"; return }
+        viewModelScope.launch {
+            _cloudSyncBusy.value = true
+            try {
+                val cfg = store.state.value.cloudAccount
+                val audioFiles = withContext(Dispatchers.IO) { store.audioDir.listFiles()?.filter { it.isFile }.orEmpty() }
+                val res = cloudClient.syncNow(
+                    localState = store.state.value,
+                    config = cfg,
+                    authToken = store.getCloudAuthToken(),
+                    vaultKeyB64 = store.getCloudVaultKeyB64(),
+                    webDavPassword = store.getWebDavPassword(),
+                    matchLocalFile = { b ->
+                        audioFiles.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { f ->
+                            LocalAudioFileMatch(f.absolutePath, f.extension.lowercase())
+                        }
+                    }
+                )
+                res.onSuccess { out ->
+                    withContext(Dispatchers.IO) { store.applyCloudSyncedState(out.mergedState, out.updatedConfig) }
+                    _bannerMessage.value = "Облако E2EE (rev ${out.revision}): +${out.syncResult.added} новых, ${out.syncResult.kept} обновл."
+                }.onFailure { err ->
+                    _bannerMessage.value = "Облачная синхронизация: ${err.message}"
+                }
+            } finally {
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun dismissRecoveryKeyDialog() {
+        _cloudRecoveryKeyToDisplay.value = null
+    }
+
+    fun logoutCloudAccount() {
+        store.saveCloudSecrets(clearAll = true)
+        store.updateCloudAccountConfig(CloudAccountConfig())
+        _bannerMessage.value = "Облачный аккаунт отключён от этого устройства"
+    }
+
     override fun onCleared() {
         val pendingUndo = _pendingUndoTracks.value
         if (pendingUndo.isNotEmpty()) {
             store.cleanupOrphanAudioPathsAsync(pendingUndo.mapNotNull { it.localPath })
         }
+        webRemoteServer.stop()
+        lanCast.close()
         lanSync.close()
         shazamYoutube.close()
         dailyMixLib.close()

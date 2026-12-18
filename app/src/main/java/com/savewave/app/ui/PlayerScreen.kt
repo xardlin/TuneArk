@@ -84,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -110,6 +111,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.savewave.app.cast.LanCastConnStatus
+import com.savewave.app.cast.LanCastDevice
+import com.savewave.app.cast.LanCastState
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.player.SaveWaveMediaService
 import com.savewave.app.station.DiscoveredStation
@@ -133,10 +137,13 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     val eqState by viewModel.eqState.collectAsState()
     val stopAfterCurrent by viewModel.stopAfterCurrent.collectAsState()
     val stationCast by viewModel.stationCastState.collectAsState()
+    val lanCast by viewModel.lanCastState.collectAsState()
     val db by viewModel.dbState.collectAsState()
     val lyricsOptions by viewModel.lyricsOptions.collectAsState()
     val isSearchingLyricsOptions by viewModel.isSearchingLyricsOptions.collectAsState()
     val isStationConnected = stationCast.status == StationConnStatus.CONNECTED
+    val isLanCastConnected = lanCast.status == LanCastConnStatus.CONNECTED
+    val isAnyCastConnected = isStationConnected || isLanCastConnected
 
     var viewMode by rememberSaveable { mutableStateOf(PlayerViewMode.COVER) }
     var dragPosMs by remember { mutableStateOf<Float?>(null) }
@@ -149,8 +156,8 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     var showLyricsEditor by remember { mutableStateOf(false) }
 
     val castActiveTrack = stationCast.activeQueue.getOrNull(stationCast.activeIndex)
-    val effectivePlayer = if (isStationConnected) {
-        player.copy(
+    val effectivePlayer = when {
+        isStationConnected -> player.copy(
             isPlaying = stationCast.playerState.status == "playing",
             title = castActiveTrack?.title ?: stationCast.playerState.title.ifBlank { player.title },
             artist = castActiveTrack?.artist ?: stationCast.playerState.artist.ifBlank { player.artist },
@@ -158,7 +165,16 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             positionMs = (stationCast.playerState.progressSec * 1000.0).toLong().coerceAtLeast(0L),
             durationMs = (stationCast.playerState.durationSec * 1000.0).toLong().coerceAtLeast((castActiveTrack?.durationSec ?: 0L) * 1000L)
         )
-    } else player
+        isLanCastConnected -> player.copy(
+            isPlaying = lanCast.isPlaying,
+            title = lanCast.currentTitle.ifBlank { player.title },
+            artist = lanCast.currentArtist.ifBlank { player.artist },
+            sourceLabel = "${lanCast.connectedDevice?.protocol?.label ?: "LAN"}: ${lanCast.connectedDevice?.name ?: "Устройство"}",
+            positionMs = lanCast.positionMs,
+            durationMs = lanCast.durationMs.coerceAtLeast(player.durationMs)
+        )
+        else -> player
+    }
 
     val durationFloat = effectivePlayer.durationMs.coerceAtLeast(1L).toFloat()
     val displayPosMs = (dragPosMs?.roundToLong() ?: effectivePlayer.positionMs).coerceIn(0L, effectivePlayer.durationMs.coerceAtLeast(0L))
@@ -239,12 +255,17 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
                 onClick = { viewModel.setCarModeVisible(true) }
             )
             PlayerGlassPill(
-                text = if (isStationConnected) "Станция" else "Колонка",
-                icon = if (isStationConnected) Icons.Default.CastConnected else Icons.Default.Cast,
-                selected = isStationConnected,
+                text = when {
+                    isStationConnected -> "Станция"
+                    isLanCastConnected -> lanCast.connectedDevice?.name?.take(10) ?: "Трансляция"
+                    else -> "Колонка"
+                },
+                icon = if (isAnyCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                selected = isAnyCastConnected,
                 onClick = {
                     showStationDialog = true
                     if (!isStationConnected) viewModel.discoverStations()
+                    if (!isLanCastConnected) viewModel.discoverLanCast()
                 }
             )
         }
@@ -474,6 +495,7 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
     if (showStationDialog) {
         StationCastDialog(
             castState = stationCast,
+            lanCastState = lanCast,
             hasYandexToken = viewModel.getYmToken().isNotBlank(),
             hasLocalTrack = player.currentTrackId != null,
             onLoginYandex = { showYandexOAuth = true },
@@ -485,6 +507,10 @@ fun PlayerTab(viewModel: SaveWaveViewModel) {
             onVolumeChange = { v -> viewModel.setStationVolume(v) },
             onSwitchBluetooth = { viewModel.switchStationToBluetooth() },
             onDisconnect = { viewModel.disconnectStation() },
+            onDiscoverLanCast = { viewModel.discoverLanCast() },
+            onConnectLanCast = { dev -> viewModel.connectLanCast(dev) },
+            onLanCastVolume = { v -> viewModel.setLanCastVolume(v) },
+            onDisconnectLanCast = { viewModel.disconnectLanCast() },
             onDismiss = { showStationDialog = false }
         )
     }
@@ -1271,6 +1297,7 @@ private fun SpeedPitchDialog(
 @Composable
 private fun StationCastDialog(
     castState: StationCastUiState,
+    lanCastState: LanCastState,
     hasYandexToken: Boolean,
     hasLocalTrack: Boolean,
     onLoginYandex: () -> Unit,
@@ -1282,14 +1309,25 @@ private fun StationCastDialog(
     onVolumeChange: (Double) -> Unit,
     onSwitchBluetooth: () -> Unit,
     onDisconnect: () -> Unit,
+    onDiscoverLanCast: () -> Unit,
+    onConnectLanCast: (LanCastDevice) -> Unit,
+    onLanCastVolume: (Float) -> Unit,
+    onDisconnectLanCast: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var volSlider by remember(castState.playerState.volume) { mutableStateOf(castState.playerState.volume.toFloat().coerceIn(0f, 1f)) }
+    var lanVolSlider by remember(lanCastState.volume01) { mutableStateOf(lanCastState.volume01.coerceIn(0f, 1f)) }
+    var castTab by rememberSaveable { mutableIntStateOf(if (lanCastState.status == LanCastConnStatus.CONNECTED) 1 else 0) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Яндекс Станция (без взлома и HA)") },
+        title = { Text("Трансляция в Wi-Fi") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(selected = castTab == 0, onClick = { castTab = 0 }, label = { Text("Яндекс Станция") }, modifier = Modifier.weight(1f))
+                    FilterChip(selected = castTab == 1, onClick = { castTab = 1 }, label = { Text("DLNA / Cast / ТВ") }, modifier = Modifier.weight(1f))
+                }
+                if (castTab == 0) {
                 if (!hasYandexToken) {
                     Text(
                         "Войдите в Яндекс-аккаунт (к которому привязана Станция), чтобы получить локальный ключ Glagol.",
@@ -1371,6 +1409,47 @@ private fun StationCastDialog(
                             Text(if (isSel) "✓ ${st.name} (${st.lanIp})" else "${st.name} • ${st.platform.ifBlank { "Glagol" }} (${st.lanIp})")
                         }
                     }
+                }
+                } else {
+                    OutlinedButton(
+                        onClick = onDiscoverLanCast,
+                        enabled = lanCastState.status != LanCastConnStatus.DISCOVERING,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (lanCastState.status == LanCastConnStatus.DISCOVERING) "Ищем DLNA и Google Cast…" else "Найти ТВ / колонки в Wi-Fi")
+                    }
+                    lanCastState.lastError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    val lanDev = lanCastState.connectedDevice
+                    if (lanDev != null && lanCastState.status == LanCastConnStatus.CONNECTED) {
+                        Text(
+                            "Подключено: ${lanDev.name} (${lanDev.protocol.label})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text("Громкость: ${(lanVolSlider * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = lanVolSlider,
+                            onValueChange = { lanVolSlider = it },
+                            onValueChangeFinished = { onLanCastVolume(lanVolSlider) }
+                        )
+                        OutlinedButton(onClick = onDisconnectLanCast, modifier = Modifier.fillMaxWidth()) {
+                            Text("Отключиться", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    lanCastState.devices.forEach { dev ->
+                        val isSel = lanDev?.id == dev.id && lanCastState.status == LanCastConnStatus.CONNECTED
+                        OutlinedButton(onClick = { onConnectLanCast(dev) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isSel) "✓ ${dev.name} (${dev.protocol.label})" else "${dev.name} • ${dev.protocol.label} (${dev.host})")
+                        }
+                    }
+                    Text(
+                        "Для Apple TV / HomePod / AirPlay 2 откройте Web Remote на вкладке «Ещё» в Safari на iPhone/Mac и направьте звук в AirPlay через Пункт управления.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         },

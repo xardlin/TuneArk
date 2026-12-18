@@ -31,17 +31,40 @@ private const val DESKTOP_FOG_SKSL = """
 uniform float2 iResolution;
 uniform float iTime;
 
+float orbField(float2 wp, float2 center, float2 invRadii, float sharpness) {
+    float2 d = (wp - center) * invRadii;
+    return exp(-dot(d, d) * sharpness);
+}
+
 half4 main(float2 fragCoord) {
-    float2 uv = fragCoord / max(iResolution, float2(1.0, 1.0));
-    float t = iTime * 0.25;
-    float w1 = sin(uv.x * 3.2 + t) * cos(uv.y * 2.6 - t * 0.8);
-    float w2 = cos((uv.x + uv.y) * 2.4 + t * 0.6);
-    float blend = clamp(0.5 + 0.35 * w1 + 0.15 * w2, 0.0, 1.0);
-    half3 base = half3(0.035, 0.055, 0.105);
-    half3 cyanGlow = half3(0.06, 0.26, 0.42);
-    half3 indigoGlow = half3(0.14, 0.10, 0.32);
-    half3 col = mix(base, mix(cyanGlow, indigoGlow, blend), half(0.55));
-    return half4(col, 1.0);
+    float2 safeRes = max(iResolution, float2(1.0, 1.0));
+    float2 uv = fragCoord / safeRes;
+    float aspect = safeRes.x / safeRes.y;
+
+    float sy = clamp(uv.y, 0.0, 1.0);
+    float3 bg = mix(mix(float3(0.027, 0.031, 0.078), float3(0.055, 0.075, 0.157), sy), float3(0.027, 0.086, 0.133), sy);
+
+    float t = iTime * 0.16;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+    float2 wp = p + 0.034 * float2(
+        sin(p.y * 3.1 + t) + 0.5 * cos(p.x * 2.3 - t),
+        cos(p.x * 2.9 - t) + 0.5 * sin(p.y * 2.1 + t)
+    );
+
+    float xSpan = max(aspect * 0.34, 0.22);
+    float g1 = orbField(wp, float2(-xSpan + 0.07 * cos(t), -0.24 + 0.07 * sin(2.0 * t)), float2(1.15, 0.88), 5.4);
+    float g2 = orbField(wp, float2( xSpan + 0.07 * sin(2.0 * t + 1.1), 0.22 + 0.07 * cos(3.0 * t)), float2(0.95, 1.05), 5.8);
+    float g3 = orbField(wp, float2( 0.72 * xSpan + 0.06 * cos(3.0 * t + 2.2), -0.18 + 0.06 * sin(4.0 * t)), float2(1.10, 1.00), 6.6);
+    float g4 = orbField(wp, float2(-0.78 * xSpan + 0.06 * sin(t + 4.1), 0.24 + 0.06 * cos(3.0 * t + 1.0)), float2(1.00, 0.92), 6.8);
+
+    float3 c1 = float3(0.486, 0.227, 0.929); // violet
+    float3 c2 = float3(0.024, 0.714, 0.831); // cyan
+    float3 c3 = float3(0.925, 0.282, 0.600); // magenta
+    float3 glow = c1 * (g1 * 0.42) + c2 * (g2 * 0.36) + c3 * (g3 * 0.26) + mix(c1, c2, 0.5) * (g4 * 0.22);
+    glow = glow / (1.0 + 0.28 * glow);
+
+    float3 col = 1.0 - (1.0 - bg) * (1.0 - clamp(glow, float3(0.0), float3(0.80)));
+    return half4(half3(col), 1.0);
 }
 """
 

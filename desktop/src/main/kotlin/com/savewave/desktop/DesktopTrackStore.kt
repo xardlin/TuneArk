@@ -3,7 +3,7 @@ package com.savewave.desktop
 import com.savewave.app.data.AtomicFiles
 import com.savewave.app.mix.DailyMixEngine
 import com.savewave.app.model.AppDatabaseState
-import com.savewave.app.model.BackupTrackDto
+import com.savewave.app.model.CloudAccountConfig
 import com.savewave.app.model.PlaylistEntry
 import com.savewave.app.model.SourcePlatform
 import com.savewave.app.model.SyncResult
@@ -11,6 +11,8 @@ import com.savewave.app.model.TrackItem
 import com.savewave.app.model.TrackStatus
 import com.savewave.app.model.TuneArkBackupDto
 import com.savewave.app.sync.LanSyncManifestMeta
+import com.savewave.app.sync.LibraryMergeEngine
+import com.savewave.app.sync.LocalAudioFileMatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,8 +44,17 @@ class DesktopTrackStore(
     }
 
     val stateFile = File(dataDir, "savewave_state.json")
+    val secretsFile = File(dataDir, "savewave_secrets.json")
     val audioDir = File(dataDir, "audio").apply { mkdirs() }
     private val lock = Any()
+
+    @kotlinx.serialization.Serializable
+    data class DesktopSecrets(
+        val cloudAuthToken: String = "",
+        val cloudVaultKeyB64: String = "",
+        val cloudRecoveryKey: String = "",
+        val webDavPassword: String = ""
+    )
 
     private val _state = MutableStateFlow(loadInitial())
     val state: StateFlow<AppDatabaseState> = _state.asStateFlow()
@@ -124,10 +135,54 @@ class DesktopTrackStore(
 
     fun toggleLike(track: TrackItem) {
         val key = DailyMixEngine.trackKey(track.artist, track.title)
+        if (key.isBlank()) return
+        val now = System.currentTimeMillis()
         synchronized(lock) {
             val cur = _state.value
-            val nextKeys = if (key in cur.likedTrackKeys) cur.likedTrackKeys - key else cur.likedTrackKeys + key
-            persistLocked(cur.copy(likedTrackKeys = nextKeys))
+            val next = if (key in cur.likedTrackKeys) {
+                cur.copy(
+                    likedTrackKeys = cur.likedTrackKeys - key,
+                    unlikedTrackKeys = LibraryMergeEngine.mergeMapsMax(cur.unlikedTrackKeys, mapOf(key to now), now)
+                )
+            } else {
+                cur.copy(
+                    likedTrackKeys = cur.likedTrackKeys + key,
+                    likedTrackTimestamps = cur.likedTrackTimestamps + (key to now),
+                    unlikedTrackKeys = cur.unlikedTrackKeys - key
+                )
+            }
+            persistLocked(next)
+        }
+    }
+
+    fun updateCloudAccountConfig(config: CloudAccountConfig) {
+        synchronized(lock) {
+            persistLocked(_state.value.copy(cloudAccount = config))
+        }
+    }
+
+    fun applyCloudSyncedState(merged: AppDatabaseState, cloudAccount: CloudAccountConfig) {
+        synchronized(lock) {
+            persistLocked(merged.copy(cloudAccount = cloudAccount))
+        }
+    }
+
+    fun loadSecrets(): DesktopSecrets {
+        if (!secretsFile.isFile) return DesktopSecrets()
+        return runCatching { json.decodeFromString<DesktopSecrets>(secretsFile.readText(Charsets.UTF_8)) }
+            .getOrDefault(DesktopSecrets())
+    }
+
+    fun saveSecrets(transform: (DesktopSecrets) -> DesktopSecrets) {
+        synchronized(lock) {
+            val next = transform(loadSecrets())
+            AtomicFiles.writeTextAtomic(secretsFile, json.encodeToString(next))
+            runCatching {
+                secretsFile.setReadable(false, false)
+                secretsFile.setReadable(true, true)
+                secretsFile.setWritable(false, false)
+                secretsFile.setWritable(true, true)
+            }
         }
     }
 
@@ -143,136 +198,25 @@ class DesktopTrackStore(
         }
     }
 
-    fun exportBackupJson(): String {
-        val cur = _state.value
-        val dto = TuneArkBackupDto(
-            qualityMode = cur.qualityMode,
-            exportTemplate = cur.exportTemplate,
-            amoledTheme = cur.amoledTheme,
-            themeId = cur.effectiveTheme,
-            customTheme = cur.customTheme,
-            skipSilence = cur.skipSilence,
-            crossfadeSec = cur.crossfadeSec,
-            replayGainEnabled = cur.replayGainEnabled,
-            autoResumeBluetooth = cur.autoResumeBluetooth,
-            wifiOnlyDownloads = cur.wifiOnlyDownloads,
-            likedTrackKeys = cur.likedTrackKeys,
-            playlists = cur.playlists,
-            tracks = cur.tracks.map { t ->
-                BackupTrackDto(
-                    id = t.id,
-                    playlistId = t.playlistId,
-                    artist = t.artist,
-                    title = t.title,
-                    albumName = t.albumName,
-                    ymTrackId = t.ymTrackId,
-                    durationSec = t.durationSec,
-                    sourcePlatform = t.sourcePlatform,
-                    originalAvailable = t.originalAvailable,
-                    coverUrl = t.coverUrl,
-                    healedSource = t.healedSource,
-                    healedUrl = t.healedUrl,
-                    matchConfidence = t.matchConfidence,
-                    lyricsOffsetMs = t.lyricsOffsetMs,
-                    replayGainDb = t.replayGainDb,
-                    replayGainPeak = t.replayGainPeak,
-                    userEdited = t.userEdited,
-                    folderName = t.folderName,
-                    addedAtEpochMs = t.addedAtEpochMs,
-                    clipStartMs = t.clipStartMs,
-                    clipEndMs = t.clipEndMs,
-                    playCount = t.playCount,
-                    totalListenedMs = t.totalListenedMs,
-                    lastPlayedAtMs = t.lastPlayedAtMs
-                )
-            }
-        )
-        return json.encodeToString(dto)
-    }
+    fun exportBackupJson(): String = json.encodeToString(LibraryMergeEngine.toBackupDto(_state.value))
 
     fun importBackupJson(rawJson: String, mergeOnly: Boolean = true): Result<SyncResult> = runCatching {
         val dto = json.decodeFromString<TuneArkBackupDto>(rawJson)
         val existingFiles = audioDir.listFiles()?.filter { it.isFile }.orEmpty()
-        val deduped = dto.tracks.distinctBy { it.id }
         synchronized(lock) {
             val cur = _state.value
-            val incomingById = deduped.associateBy { it.id }
-            val existingById = cur.tracks.associateBy { it.id }
-            val mergedPlaylists = if (mergeOnly) {
-                (cur.playlists + dto.playlists).distinctBy { it.id }
-            } else {
-                (dto.playlists + cur.playlists).distinctBy { it.id }
-            }
-            var added = 0
-            var kept = 0
-            val updatedExisting = cur.tracks.map { prev ->
-                val b = incomingById[prev.id]
-                if (b != null) {
-                    kept++
-                    prev.copy(
-                        healedSource = prev.healedSource ?: b.healedSource,
-                        healedUrl = prev.healedUrl ?: b.healedUrl,
-                        matchConfidence = maxOf(prev.matchConfidence, b.matchConfidence),
-                        playCount = maxOf(prev.playCount, b.playCount),
-                        totalListenedMs = maxOf(prev.totalListenedMs, b.totalListenedMs),
-                        lastPlayedAtMs = maxOf(prev.lastPlayedAtMs, b.lastPlayedAtMs),
-                        replayGainDb = prev.replayGainDb ?: b.replayGainDb,
-                        replayGainPeak = prev.replayGainPeak ?: b.replayGainPeak
-                    )
-                } else prev
-            }
-            val newTracks = deduped.mapNotNull { b ->
-                if (b.id in existingById) null
-                else {
-                    added++
-                    val matched = existingFiles.firstOrNull { it.nameWithoutExtension.contains(b.id) }
-                    TrackItem(
-                        id = b.id,
-                        playlistId = b.playlistId,
-                        artist = b.artist,
-                        title = b.title,
-                        albumName = b.albumName,
-                        ymTrackId = b.ymTrackId,
-                        durationSec = b.durationSec,
-                        sourcePlatform = b.sourcePlatform,
-                        originalAvailable = b.originalAvailable,
-                        coverUrl = b.coverUrl,
-                        status = if (matched != null) TrackStatus.READY_OFFLINE else TrackStatus.BLOCKED_NEEDS_HEAL,
-                        healedSource = b.healedSource,
-                        healedUrl = b.healedUrl,
-                        matchConfidence = b.matchConfidence,
-                        localPath = matched?.absolutePath,
-                        localExt = matched?.extension?.lowercase(),
-                        lyricsOffsetMs = b.lyricsOffsetMs,
-                        replayGainDb = b.replayGainDb,
-                        replayGainPeak = b.replayGainPeak,
-                        userEdited = b.userEdited,
-                        folderName = b.folderName,
-                        addedAtEpochMs = b.addedAtEpochMs,
-                        playCount = b.playCount,
-                        totalListenedMs = b.totalListenedMs,
-                        lastPlayedAtMs = b.lastPlayedAtMs
-                    )
+            val merged = LibraryMergeEngine.merge(
+                local = cur,
+                remote = dto,
+                mergeOnly = mergeOnly,
+                matchLocalFile = { b ->
+                    existingFiles.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { f ->
+                        LocalAudioFileMatch(f.absolutePath, f.extension.lowercase())
+                    }
                 }
-            }
-            val next = if (mergeOnly) {
-                cur.copy(
-                    playlists = mergedPlaylists,
-                    tracks = updatedExisting + newTracks,
-                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys
-                )
-            } else {
-                cur.copy(
-                    playlists = mergedPlaylists,
-                    tracks = updatedExisting + newTracks,
-                    likedTrackKeys = cur.likedTrackKeys + dto.likedTrackKeys,
-                    skipSilence = dto.skipSilence,
-                    crossfadeSec = dto.crossfadeSec,
-                    replayGainEnabled = dto.replayGainEnabled
-                )
-            }
-            persistLocked(next)
-            SyncResult(added = added, kept = kept)
+            )
+            persistLocked(merged.nextState)
+            merged.syncResult
         }
     }
 

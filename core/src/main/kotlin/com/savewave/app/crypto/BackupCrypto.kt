@@ -35,6 +35,7 @@ object BackupCrypto {
     const val IV_BYTES = 12
     const val KEY_BITS = 256
     const val GCM_TAG_BITS = 128
+    const val MAX_PLAINTEXT_UTF8_BYTES = 20_000_000
     const val MAX_CIPHERTEXT_B64_CHARS = 28_000_000
 
     private val secureRandom = SecureRandom()
@@ -49,7 +50,13 @@ object BackupCrypto {
         val head = trimmed.take(512)
         if (!head.contains(FORMAT_V1)) return false
         return runCatching {
-            json.decodeFromString<EncryptedBackupEnvelope>(trimmed).format == FORMAT_V1
+            val env = json.decodeFromString<EncryptedBackupEnvelope>(trimmed)
+            env.format == FORMAT_V1 &&
+                env.kdf == KDF_PBKDF2_SHA256 &&
+                env.iterations in MIN_ITERATIONS..MAX_ITERATIONS &&
+                env.saltB64.isNotBlank() &&
+                env.ivB64.isNotBlank() &&
+                env.ciphertextB64.length >= 24
         }.getOrDefault(false)
     }
 
@@ -60,6 +67,10 @@ object BackupCrypto {
     ): String {
         require(passphrase.isNotEmpty()) { "Пароль не должен быть пустым" }
         require(iterations in MIN_ITERATIONS..MAX_ITERATIONS) { "Недопустимое число итераций KDF" }
+        val plainBytes = plaintextJson.toByteArray(Charsets.UTF_8)
+        require(plainBytes.size <= MAX_PLAINTEXT_UTF8_BYTES) {
+            "Размер бэкапа превышает допустимый лимит (${MAX_PLAINTEXT_UTF8_BYTES / 1_000_000} МБ)"
+        }
 
         val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
@@ -73,14 +84,16 @@ object BackupCrypto {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(aad)
-            val ct = cipher.doFinal(plaintextJson.toByteArray(Charsets.UTF_8))
+            val ct = cipher.doFinal(plainBytes)
+            val ctB64 = Base64.getEncoder().encodeToString(ct)
+            require(ctB64.length <= MAX_CIPHERTEXT_B64_CHARS) { "Размер шифротекста превышает допустимый лимит" }
             val env = EncryptedBackupEnvelope(
                 format = FORMAT_V1,
                 kdf = KDF_PBKDF2_SHA256,
                 iterations = iterations,
                 saltB64 = saltB64,
                 ivB64 = ivB64,
-                ciphertextB64 = Base64.getEncoder().encodeToString(ct)
+                ciphertextB64 = ctB64
             )
             return json.encodeToString(env)
         } finally {

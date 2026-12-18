@@ -9,6 +9,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.savewave.app.cast.LanMediaStreamServer
+import com.savewave.app.remote.LanWebRemoteServer
+import com.savewave.app.remote.LanWebRemoteStatus
+import com.savewave.app.remote.RemoteTrackDto
 import com.savewave.app.sync.LanDiscovery
 import com.savewave.app.sync.LanServerStatus
 import com.savewave.app.sync.LanSyncServer
@@ -17,6 +21,7 @@ import com.savewave.desktop.media.SystemMediaBridge
 import com.savewave.desktop.ui.TuneArkDesktopApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.net.InetAddress
 
 fun main() = application {
@@ -34,10 +39,43 @@ fun main() = application {
             onStatusChanged = { st -> serverStatusFlow.value = st }
         )
     }
+    val webRemoteStatusFlow = remember { MutableStateFlow(LanWebRemoteStatus()) }
+    val castMediaServer = remember { LanMediaStreamServer() }
+    val webRemoteServer = remember {
+        LanWebRemoteServer(
+            stateProvider = { engine.state.value },
+            tracksProvider = {
+                store.state.value.tracks
+                    .filter { it.isPlayableOffline && !it.localPath.isNullOrBlank() }
+                    .map { RemoteTrackDto(it.id, it.artist, it.title, it.durationSec) }
+            },
+            trackFileProvider = { tid -> store.resolveLocalFile(tid) },
+            allowedRootsProvider = {
+                (listOf(store.audioDir) + store.state.value.tracks.mapNotNull { it.localPath?.let { p -> File(p).parentFile } }).distinct()
+            },
+            onControlCommand = { action, trackId ->
+                when (action) {
+                    "toggle" -> engine.togglePlayPause()
+                    "play" -> if (!engine.state.value.isPlaying) engine.togglePlayPause()
+                    "pause" -> engine.pause()
+                    "next" -> engine.next()
+                    "prev" -> engine.previous()
+                    "playTrack" -> {
+                        val list = store.state.value.tracks.filter { it.isPlayableOffline }
+                        val idx = list.indexOfFirst { it.id == trackId }
+                        if (idx >= 0) engine.playQueue(list, idx)
+                    }
+                }
+            },
+            onStatusChanged = { st -> webRemoteStatusFlow.value = st }
+        )
+    }
     var volume01 by remember { mutableFloatStateOf(1.0f) }
 
     Window(
         onCloseRequest = {
+            castMediaServer.stop()
+            webRemoteServer.stop()
             discovery.stopAll()
             lanServer.stop()
             engine.release()
@@ -63,6 +101,9 @@ fun main() = application {
             discovery = discovery,
             lanServer = lanServer,
             serverStatusFlow = serverStatusFlow,
+            webRemoteServer = webRemoteServer,
+            webRemoteStatusFlow = webRemoteStatusFlow,
+            castMediaServer = castMediaServer,
             volume01 = volume01,
             onVolumeChange = { v ->
                 volume01 = v

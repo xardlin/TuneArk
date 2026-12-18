@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,15 +36,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.savewave.app.cast.DlnaCastClient
+import com.savewave.app.cast.FileCastMediaSource
+import com.savewave.app.cast.GoogleCastV2Client
+import com.savewave.app.cast.LanCastDevice
+import com.savewave.app.cast.LanCastProtocol
+import com.savewave.app.cast.LanCastTrackRef
+import com.savewave.app.cast.LanMediaStreamServer
+import com.savewave.app.cast.MdnsCastDiscovery
 import com.savewave.app.crypto.BackupCrypto
 import com.savewave.app.data.AtomicFiles
+import com.savewave.app.model.CloudAccountConfig
+import com.savewave.app.remote.LanWebRemoteServer
+import com.savewave.app.remote.LanWebRemoteStatus
+import com.savewave.app.sync.CloudSyncClient
 import com.savewave.app.sync.LanDiscovery
 import com.savewave.app.sync.LanServerStatus
 import com.savewave.app.sync.LanSyncClient
 import com.savewave.app.sync.LanSyncServer
+import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +73,9 @@ fun TuneArkDesktopApp(
     discovery: LanDiscovery,
     lanServer: LanSyncServer,
     serverStatusFlow: StateFlow<LanServerStatus>,
+    webRemoteServer: LanWebRemoteServer,
+    webRemoteStatusFlow: StateFlow<LanWebRemoteStatus>,
+    castMediaServer: LanMediaStreamServer,
     volume01: Float,
     onVolumeChange: (Float) -> Unit
 ) {
@@ -66,11 +85,22 @@ fun TuneArkDesktopApp(
     val player by engine.state.collectAsState()
     val peers by discovery.peers.collectAsState()
     val serverStatus by serverStatusFlow.collectAsState()
+    val webRemoteStatus by webRemoteStatusFlow.collectAsState()
 
     var tabIndex by remember { mutableIntStateOf(0) }
     var isSyncing by remember { mutableStateOf(false) }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var castDevices by remember { mutableStateOf<List<LanCastDevice>>(emptyList()) }
+    var activeCastDevice by remember { mutableStateOf<LanCastDevice?>(null) }
+    val cloudClient = remember { CloudSyncClient() }
+    val dlnaClient = remember { DlnaCastClient() }
+    val googleCastClient = remember { GoogleCastV2Client() }
     var eqBands by remember { mutableStateOf(listOf(0f, 0f, 0f, 0f, 0f)) }
     val localIp = remember { LanDiscovery.findLocalLanIpv4() }
+
+    DisposableEffect(Unit) {
+        onDispose { googleCastClient.disconnect() }
+    }
 
     LaunchedEffect(db.replayGainEnabled) {
         engine.setReplayGainEnabled(db.replayGainEnabled)
@@ -125,6 +155,7 @@ fun TuneArkDesktopApp(
                             1 -> DesktopInsightsTab(db)
                             2 -> DesktopLanSyncTab(
                                 serverStatus = serverStatus,
+                                webRemoteStatus = webRemoteStatus,
                                 localIp = localIp,
                                 peers = peers,
                                 isSyncing = isSyncing,
@@ -144,6 +175,11 @@ fun TuneArkDesktopApp(
                                     val st = lanServer.rotatePin()
                                     scope.launch { snackbar.showSnackbar("Новый PIN: ${st.pin}") }
                                 },
+                                onStartWebRemote = {
+                                    val st = webRemoteServer.start()
+                                    scope.launch { snackbar.showSnackbar("Web Remote: ${st.url} (PIN ${st.pin})") }
+                                },
+                                onStopWebRemote = { webRemoteServer.stop() },
                                 onSyncPeer = { host, port, pin ->
                                     if (isSyncing) return@DesktopLanSyncTab
                                     isSyncing = true
@@ -172,6 +208,127 @@ fun TuneArkDesktopApp(
                                         } finally {
                                             isSyncing = false
                                         }
+                                    }
+                                },
+                                cloudAccount = db.cloudAccount,
+                                cloudBusy = cloudBusy,
+                                castDevices = castDevices,
+                                activeCastDevice = activeCastDevice,
+                                onRegisterCloud = { url, user, pass ->
+                                    if (cloudBusy) return@DesktopLanSyncTab
+                                    cloudBusy = true
+                                    scope.launch {
+                                        val chars = pass.toCharArray()
+                                        try {
+                                            cloudClient.registerRest(url, user, chars).onSuccess { reg ->
+                                                store.saveSecrets { it.copy(cloudAuthToken = reg.authToken, cloudVaultKeyB64 = reg.vaultKeyB64, cloudRecoveryKey = reg.recoveryKey) }
+                                                store.updateCloudAccountConfig(reg.config)
+                                                snackbar.showSnackbar("Аккаунт создан! Recovery Key: ${reg.recoveryKey}")
+                                            }.onFailure { snackbar.showSnackbar("Регистрация: ${it.message}") }
+                                        } finally { chars.fill('\u0000'); cloudBusy = false }
+                                    }
+                                },
+                                onLoginCloud = { url, user, pass ->
+                                    if (cloudBusy) return@DesktopLanSyncTab
+                                    cloudBusy = true
+                                    scope.launch {
+                                        val chars = pass.toCharArray()
+                                        try {
+                                            cloudClient.loginRest(url, user, chars).onSuccess { lg ->
+                                                store.saveSecrets { it.copy(cloudAuthToken = lg.authToken, cloudVaultKeyB64 = lg.vaultKeyB64) }
+                                                store.updateCloudAccountConfig(lg.config)
+                                                val files = withContext(Dispatchers.IO) { store.audioDir.listFiles()?.filter { it.isFile }.orEmpty() }
+                                                val sec = store.loadSecrets()
+                                                cloudClient.syncNow(
+                                                    localState = store.state.value, config = lg.config,
+                                                    authToken = sec.cloudAuthToken, vaultKeyB64 = sec.cloudVaultKeyB64,
+                                                    matchLocalFile = { b -> files.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { LocalAudioFileMatch(it.absolutePath, it.extension.lowercase()) } }
+                                                ).onSuccess { out ->
+                                                    store.applyCloudSyncedState(out.mergedState, out.updatedConfig)
+                                                    snackbar.showSnackbar("Синхронизировано (rev ${out.revision}): +${out.syncResult.added}")
+                                                }.onFailure { snackbar.showSnackbar("Синк: ${it.message}") }
+                                            }.onFailure { snackbar.showSnackbar("Вход: ${it.message}") }
+                                        } finally { chars.fill('\u0000'); cloudBusy = false }
+                                    }
+                                },
+                                onSetupWebDavCloud = { url, user, davPass, folder, pass ->
+                                    if (cloudBusy) return@DesktopLanSyncTab
+                                    cloudBusy = true
+                                    scope.launch {
+                                        val chars = pass.toCharArray()
+                                        try {
+                                            val effDavPass = davPass.ifBlank { store.loadSecrets().webDavPassword }
+                                            if (davPass.isNotBlank()) store.saveSecrets { it.copy(webDavPassword = davPass) }
+                                            cloudClient.setupWebDavE2ee(url, user, effDavPass, folder, chars).onSuccess { reg ->
+                                                store.saveSecrets { it.copy(cloudVaultKeyB64 = reg.vaultKeyB64, cloudRecoveryKey = reg.recoveryKey.ifBlank { it.cloudRecoveryKey }) }
+                                                store.updateCloudAccountConfig(reg.config)
+                                                val msg = if (reg.recoveryKey.isNotBlank()) "WebDAV E2EE готов. Recovery: ${reg.recoveryKey}" else "WebDAV E2EE подключён"
+                                                snackbar.showSnackbar(msg)
+                                            }.onFailure { snackbar.showSnackbar("WebDAV E2EE: ${it.message}") }
+                                        } finally { chars.fill('\u0000'); cloudBusy = false }
+                                    }
+                                },
+                                onSyncCloudNow = {
+                                    if (cloudBusy) return@DesktopLanSyncTab
+                                    cloudBusy = true
+                                    scope.launch {
+                                        try {
+                                            val sec = store.loadSecrets()
+                                            val files = withContext(Dispatchers.IO) { store.audioDir.listFiles()?.filter { it.isFile }.orEmpty() }
+                                            cloudClient.syncNow(
+                                                localState = store.state.value, config = store.state.value.cloudAccount,
+                                                authToken = sec.cloudAuthToken, vaultKeyB64 = sec.cloudVaultKeyB64, webDavPassword = sec.webDavPassword,
+                                                matchLocalFile = { b -> files.firstOrNull { it.nameWithoutExtension.contains(b.id) }?.let { LocalAudioFileMatch(it.absolutePath, it.extension.lowercase()) } }
+                                            ).onSuccess { out ->
+                                                store.applyCloudSyncedState(out.mergedState, out.updatedConfig)
+                                                snackbar.showSnackbar("Облако rev ${out.revision}: +${out.syncResult.added} новых")
+                                            }.onFailure { snackbar.showSnackbar("Синк: ${it.message}") }
+                                        } finally { cloudBusy = false }
+                                    }
+                                },
+                                onLogoutCloud = {
+                                    store.saveSecrets { it.copy(cloudAuthToken = "", cloudVaultKeyB64 = "", cloudRecoveryKey = "") }
+                                    store.updateCloudAccountConfig(CloudAccountConfig())
+                                },
+                                onDiscoverCast = {
+                                    scope.launch {
+                                        val list = coroutineScope {
+                                            val a = async { dlnaClient.discoverDevices(2200) }
+                                            val b = async { MdnsCastDiscovery.discover(2200) }
+                                            (a.await() + b.await()).distinctBy { it.id }
+                                        }
+                                        castDevices = list
+                                        snackbar.showSnackbar("Найдено устройств трансляции: ${list.size}")
+                                    }
+                                },
+                                onPlayOnCast = { dev ->
+                                    scope.launch {
+                                        val track = player.currentTrackId?.let { id -> store.state.value.tracks.firstOrNull { it.id == id } }
+                                            ?: store.state.value.tracks.firstOrNull { it.isPlayableOffline }
+                                        val f = track?.localPath?.let { File(it) }?.takeIf { it.isFile }
+                                        val ip = localIp ?: LanDiscovery.findLocalLanIpv4()
+                                        if (track == null || f == null || ip == null) {
+                                            snackbar.showSnackbar("Нет локального трека или Wi-Fi сети для трансляции")
+                                            return@launch
+                                        }
+                                        val url = castMediaServer.registerSingleTrack(ip, track.id, FileCastMediaSource(f)) ?: return@launch
+                                        val ref = LanCastTrackRef(track.id, track.title, track.artist, track.albumName, track.durationSec)
+                                        engine.pause()
+                                        val res = if (dev.protocol == LanCastProtocol.DLNA) {
+                                            dlnaClient.playMedia(dev, url, ref)
+                                        } else {
+                                            googleCastClient.connect(dev).fold(onSuccess = { googleCastClient.loadAndPlay(url, ref) }, onFailure = { Result.failure(it) })
+                                        }
+                                        res.onSuccess { activeCastDevice = dev; snackbar.showSnackbar("Трансляция на ${dev.name}") }
+                                            .onFailure { snackbar.showSnackbar("Cast: ${it.message}") }
+                                    }
+                                },
+                                onStopCast = {
+                                    val dev = activeCastDevice ?: return@DesktopLanSyncTab
+                                    castMediaServer.clearSession()
+                                    scope.launch {
+                                        if (dev.protocol == LanCastProtocol.DLNA) dlnaClient.stop(dev) else googleCastClient.disconnect()
+                                        activeCastDevice = null
                                     }
                                 }
                             )

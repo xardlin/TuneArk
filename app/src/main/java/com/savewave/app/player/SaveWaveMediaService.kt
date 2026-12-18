@@ -1033,13 +1033,21 @@ class SaveWaveMediaService : MediaLibraryService() {
         }
 
         fun toPlayableMediaItem(track: TrackItem): MediaItem? {
-            val path = track.localPath ?: return null
-            val mediaUri = if (path.startsWith("content://")) {
-                Uri.parse(path)
+            val path = track.localPath
+            val mediaUri = if (!path.isNullOrBlank()) {
+                if (path.startsWith("content://")) {
+                    Uri.parse(path)
+                } else {
+                    val file = File(path)
+                    if (!file.isFile || file.length() <= 0L) return null
+                    Uri.fromFile(file)
+                }
+            } else if (track.isStreamableSubsonic) {
+                val streamUrl = track.directStreamUrl ?: return null
+                if (!com.savewave.app.subsonic.OpenSubsonicClient.isAllowedServerUrl(streamUrl)) return null
+                Uri.parse(streamUrl)
             } else {
-                val file = File(path)
-                if (!file.isFile || file.length() <= 0L) return null
-                Uri.fromFile(file)
+                return null
             }
             val extras = Bundle().apply {
                 putString("playlistId", track.playlistId)

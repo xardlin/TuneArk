@@ -1047,7 +1047,7 @@ private fun TrackRowCard(
         modifier = borderedMod
             .combinedClickable(
                 onClick = {
-                    if (selectionMode || !track.isPlayableOffline) onToggleSelect() else onPlay()
+                    if (selectionMode || (!track.isPlayableOffline && !track.isStreamableSubsonic)) onToggleSelect() else onPlay()
                 },
                 onLongClick = onToggleSelect
             )

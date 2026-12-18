@@ -23,6 +23,7 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("net.java.dev.jna:jna:5.15.0")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
 
@@ -37,8 +38,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "TuneArk"
-            // jpackage requires MAJOR > 0 for MSI/DMG installers (corresponds to app v0.9.0)
-            packageVersion = "1.0.9"
+            packageVersion = "1.0.0"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 

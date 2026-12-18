@@ -19,7 +19,8 @@ enum class SourcePlatform {
     CUE,
     LOCAL_FILE,
     M3U,
-    MANUAL
+    MANUAL,
+    OPENSUBSONIC
 }
 
 @Serializable
@@ -120,10 +121,14 @@ data class TrackItem(
     val clipEndMs: Long? = null,
     val playCount: Int = 0,
     val totalListenedMs: Long = 0L,
-    val lastPlayedAtMs: Long = 0L
+    val lastPlayedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 ) {
     val isPlayableOffline: Boolean
         get() = status == TrackStatus.READY_OFFLINE && !localPath.isNullOrBlank()
+
+    val isStreamableSubsonic: Boolean
+        get() = sourcePlatform == SourcePlatform.OPENSUBSONIC && !directStreamUrl.isNullOrBlank()
 
     val isVirtualClip: Boolean
         get() = clipStartMs != null || clipEndMs != null
@@ -136,7 +141,8 @@ data class PlaylistEntry(
     val sourcePlatform: SourcePlatform,
     val sourceUrl: String = "",
     val createdAtMs: Long = System.currentTimeMillis(),
-    val lastSyncedMs: Long = System.currentTimeMillis()
+    val lastSyncedMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = 0L
 )
 
 @Serializable
@@ -144,6 +150,32 @@ data class WebDavConfig(
     val baseUrl: String = "https://webdav.yandex.ru",
     val username: String = "",
     val remoteFolder: String = "TuneArk"
+)
+
+@Serializable
+data class OpenSubsonicConfig(
+    val serverUrl: String = "",
+    val username: String = ""
+)
+
+@Serializable
+enum class CloudSyncTransportMode(val label: String) {
+    REST_SERVER("TuneArk Sync API (HTTPS)"),
+    WEBDAV_E2EE("WebDAV / Яндекс.Диск (E2EE)")
+}
+
+@Serializable
+data class CloudAccountConfig(
+    val enabled: Boolean = false,
+    val transportMode: CloudSyncTransportMode = CloudSyncTransportMode.REST_SERVER,
+    val serverUrl: String = "",
+    val username: String = "",
+    val vaultId: String = "",
+    val remoteFolder: String = "TuneArkVault",
+    val autoSyncOnWifi: Boolean = true,
+    val highestAcceptedRevision: Long = 0L,
+    val lastSyncAtMs: Long = 0L,
+    val lastEtag: String = ""
 )
 
 @Serializable
@@ -175,6 +207,11 @@ data class AppDatabaseState(
     val tracks: List<TrackItem> = emptyList(),
     val healQueueIds: List<String> = emptyList(),
     val webDav: WebDavConfig = WebDavConfig(),
+    val openSubsonic: OpenSubsonicConfig = OpenSubsonicConfig(),
+    val cloudAccount: CloudAccountConfig = CloudAccountConfig(),
+    val deletedTrackIds: Map<String, Long> = emptyMap(),
+    val deletedPlaylistIds: Map<String, Long> = emptyMap(),
+    val unlikedTrackKeys: Map<String, Long> = emptyMap(),
     val playback: PlaybackSnapshot = PlaybackSnapshot(),
     val qualityMode: AudioQualityMode = AudioQualityMode.MAX_QUALITY,
     val exportTemplate: ExportFolderTemplate = ExportFolderTemplate.BY_PLAYLIST,
@@ -195,6 +232,7 @@ data class AppDatabaseState(
     val dailyMix: DailyMixState = DailyMixState(),
     val likedPlaylistId: String? = null,
     val likedTrackKeys: Set<String> = emptySet(),
+    val likedTrackTimestamps: Map<String, Long> = emptyMap(),
     val fogSpeed: Float = 0.35f,
     val fogIntensity: Float = 0.70f,
     val subtleAnimations: Boolean = true,
@@ -421,7 +459,8 @@ data class BackupTrackDto(
     val clipEndMs: Long? = null,
     val playCount: Int = 0,
     val totalListenedMs: Long = 0L,
-    val lastPlayedAtMs: Long = 0L
+    val lastPlayedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 )
 
 @Serializable
@@ -449,5 +488,9 @@ data class TuneArkBackupDto(
     val customBgFogOverlay: Boolean = true,
     val defaultEq: EqProfileConfig? = null,
     val bluetoothEqProfiles: Map<String, EqProfileConfig> = emptyMap(),
-    val dynamicCoverFog: Boolean = true
+    val dynamicCoverFog: Boolean = true,
+    val deletedTrackIds: Map<String, Long> = emptyMap(),
+    val deletedPlaylistIds: Map<String, Long> = emptyMap(),
+    val unlikedTrackKeys: Map<String, Long> = emptyMap(),
+    val likedTrackTimestamps: Map<String, Long> = emptyMap()
 )

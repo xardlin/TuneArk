@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -24,7 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.savewave.app.cast.LanCastDevice
 import com.savewave.app.model.AppDatabaseState
+import com.savewave.app.model.CloudAccountConfig
+import com.savewave.app.model.CloudSyncTransportMode
+import com.savewave.app.remote.LanWebRemoteStatus
 import com.savewave.app.sync.LanPeerInfo
 import com.savewave.app.sync.LanServerStatus
 import com.savewave.desktop.media.SystemMediaBridge
@@ -34,13 +39,28 @@ import javax.swing.JFileChooser
 @Composable
 fun DesktopLanSyncTab(
     serverStatus: LanServerStatus,
+    webRemoteStatus: LanWebRemoteStatus,
     localIp: String?,
     peers: List<LanPeerInfo>,
     isSyncing: Boolean,
+    cloudAccount: CloudAccountConfig,
+    cloudBusy: Boolean,
+    castDevices: List<LanCastDevice>,
+    activeCastDevice: LanCastDevice?,
     onStartHost: () -> Unit,
     onStopHost: () -> Unit,
     onRotatePin: () -> Unit,
-    onSyncPeer: (String, Int, String) -> Unit
+    onStartWebRemote: () -> Unit,
+    onStopWebRemote: () -> Unit,
+    onSyncPeer: (String, Int, String) -> Unit,
+    onRegisterCloud: (String, String, String) -> Unit,
+    onLoginCloud: (String, String, String) -> Unit,
+    onSetupWebDavCloud: (String, String, String, String, String) -> Unit,
+    onSyncCloudNow: () -> Unit,
+    onLogoutCloud: () -> Unit,
+    onDiscoverCast: () -> Unit,
+    onPlayOnCast: (LanCastDevice) -> Unit,
+    onStopCast: () -> Unit
 ) {
     var manualHost by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
@@ -124,6 +144,116 @@ fun DesktopLanSyncTab(
                     onClick = { onSyncPeer(manualHost.trim(), manualPort.toInt(), syncPin) },
                     shape = RoundedCornerShape(14.dp)
                 ) { Text(if (isSyncing) "Синхронизация…" else "Принять библиотеку") }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Web Remote (браузер / iPhone)", style = MaterialTheme.typography.titleMedium)
+                if (webRemoteStatus.running) {
+                    Text(
+                        "Открыт: ${webRemoteStatus.url} • PIN: ${webRemoteStatus.pin}",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedButton(onClick = onStopWebRemote, shape = RoundedCornerShape(14.dp)) {
+                        Text("Остановить Web Remote")
+                    }
+                } else {
+                    Button(onClick = onStartWebRemote, shape = RoundedCornerShape(14.dp)) {
+                        Text("Запустить Web Remote")
+                    }
+                }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("DLNA / Google Cast (трансляция в Wi-Fi)", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDiscoverCast, shape = RoundedCornerShape(14.dp)) { Text("Найти ТВ / колонки") }
+                    if (activeCastDevice != null) {
+                        OutlinedButton(onClick = onStopCast, shape = RoundedCornerShape(14.dp)) {
+                            Text("Стоп (${activeCastDevice.name})")
+                        }
+                    }
+                }
+                castDevices.forEach { dev ->
+                    OutlinedButton(
+                        onClick = { onPlayOnCast(dev) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Играть текущий трек на: ${dev.name} (${dev.protocol.label})") }
+                }
+            }
+        }
+
+        DesktopGlassCard(modifier = Modifier.fillMaxWidth()) {
+            var mode by remember(cloudAccount.transportMode) { mutableStateOf(cloudAccount.transportMode) }
+            var cUrl by remember(cloudAccount.serverUrl) {
+                mutableStateOf(cloudAccount.serverUrl.ifBlank { if (mode == CloudSyncTransportMode.WEBDAV_E2EE) "https://webdav.yandex.ru" else "" })
+            }
+            var cUser by remember(cloudAccount.username) { mutableStateOf(cloudAccount.username) }
+            var cPass by remember { mutableStateOf("") }
+            var davPass by remember { mutableStateOf("") }
+            var cFolder by remember(cloudAccount.remoteFolder) { mutableStateOf(cloudAccount.remoteFolder) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Облачный аккаунт (E2EE синхронизация)", style = MaterialTheme.typography.titleMedium)
+                if (cloudAccount.enabled && cloudAccount.vaultId.isNotBlank()) {
+                    Text(
+                        "Подключён: ${cloudAccount.username} • rev ${cloudAccount.highestAcceptedRevision}",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !cloudBusy, onClick = onSyncCloudNow, shape = RoundedCornerShape(14.dp)) {
+                            Text(if (cloudBusy) "Синк…" else "Синхронизировать")
+                        }
+                        OutlinedButton(onClick = onLogoutCloud, shape = RoundedCornerShape(14.dp)) { Text("Выйти") }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CloudSyncTransportMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = mode == m,
+                                onClick = {
+                                    mode = m
+                                    if (m == CloudSyncTransportMode.WEBDAV_E2EE && cUrl.isBlank()) cUrl = "https://webdav.yandex.ru"
+                                },
+                                label = { Text(m.label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = cUrl, onValueChange = { cUrl = it }, label = { Text("URL сервера / WebDAV") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(value = cUser, onValueChange = { cUser = it }, label = { Text("Логин") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = cPass, onValueChange = { cPass = it }, label = { Text("Пароль E2EE (≥8)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    if (mode == CloudSyncTransportMode.WEBDAV_E2EE) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(value = davPass, onValueChange = { davPass = it }, label = { Text("Пароль приложения WebDAV") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = cFolder, onValueChange = { cFolder = it }, label = { Text("Папка") }, singleLine = true, modifier = Modifier.weight(0.7f))
+                        }
+                        Button(
+                            enabled = !cloudBusy && cUrl.isNotBlank() && cUser.isNotBlank() && cPass.length >= 8,
+                            onClick = { onSetupWebDavCloud(cUrl, cUser, davPass, cFolder, cPass) },
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Подключить WebDAV E2EE") }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !cloudBusy && cUrl.isNotBlank() && cUser.isNotBlank() && cPass.length >= 8,
+                                onClick = { onRegisterCloud(cUrl, cUser, cPass) },
+                                shape = RoundedCornerShape(14.dp)
+                            ) { Text("Регистрация") }
+                            OutlinedButton(
+                                enabled = !cloudBusy && cUrl.isNotBlank() && cUser.isNotBlank() && cPass.isNotEmpty(),
+                                onClick = { onLoginCloud(cUrl, cUser, cPass) },
+                                shape = RoundedCornerShape(14.dp)
+                            ) { Text("Войти") }
+                        }
+                    }
+                }
             }
         }
     }

@@ -473,54 +473,9 @@ uniform float3 uGlow1;
 uniform float3 uGlow2;
 uniform float3 uGlow3;
 
-float2 hashGrad(float2 p) {
-    p = fract(p * float2(127.1, 311.7));
-    p += dot(p, p + float2(34.5, 12.3));
-    float a = fract(p.x * p.y) * 6.2831853;
-    return float2(cos(a), sin(a));
-}
-
-float smoother5(float edge0, float edge1, float x) {
-    float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
-
-// 2D Simplex noise with isotropic radial quartic kernel.
-float snoise2D(float2 v) {
-    const float K1 = 0.366025404;
-    const float K2 = 0.211324865;
-    float2 i = floor(v + dot(v, float2(K1)));
-    float2 x0 = v - i + dot(i, float2(K2));
-    float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
-    float2 x1 = x0 - i1 + float2(K2);
-    float2 x2 = x0 - 1.0 + float2(2.0 * K2);
-
-    float3 m = max(float3(0.5) - float3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), float3(0.0));
-    m = m * m;
-    m = m * m;
-
-    float3 g = float3(
-        dot(hashGrad(i), x0),
-        dot(hashGrad(i + i1), x1),
-        dot(hashGrad(i + float2(1.0)), x2)
-    );
-    return clamp(36.0 * dot(m, g) * 0.5 + 0.5, 0.0, 1.0);
-}
-
-// 3 low-frequency silky octaves with soft gain -> organic atmospheric clouding.
-float fbm3(float2 p) {
-    float2x2 rot = float2x2(0.80, -0.60, 0.60, 0.80);
-    float sum = 0.0;
-    float amp = 0.56;
-    float norm = 0.0;
-    float2 q = p;
-    for (int i = 0; i < 3; i++) {
-        sum += amp * snoise2D(q);
-        norm += amp;
-        q = rot * (q * 1.85) + float2(11.3, 7.7);
-        amp *= 0.42;
-    }
-    return sum / norm;
+float orbField(float2 wp, float2 center, float2 invRadii, float sharpness) {
+    float2 d = (wp - center) * invRadii;
+    return exp(-dot(d, d) * sharpness);
 }
 
 half4 main(float2 fragCoord) {
@@ -528,59 +483,48 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / safeSize;
     float aspect = safeSize.x / safeSize.y;
 
-    // C-infinity quadratic Bezier vertical blend (no derivative kink at uv.y == 0.5).
     float sy = clamp(uv.y, 0.0, 1.0);
     float3 bg = mix(mix(uBgTop, uBgMid, sy), mix(uBgMid, uBgBot, sy), sy);
 
     float t = uPhase * 6.2831853;
-    float2 drift1 = float2(cos(t) + 0.35 * sin(2.0 * t + 0.7), sin(t) + 0.35 * cos(2.0 * t - 0.5)) * 0.16;
-    float2 drift2 = float2(cos(t + 2.094395), sin(t + 2.094395)) * 0.13;
-    float2 drift3 = float2(cos(t + 4.188790), sin(t + 4.188790)) * 0.10;
-
-    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 1.35 + float2(1.8, 2.2);
-    float2 q = float2(
-        fbm3(p + drift1),
-        fbm3(p + float2(4.7, 1.9) - drift1)
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+    float2 wp = p + 0.036 * float2(
+        sin(p.y * 3.1 + t) + 0.5 * cos(p.x * 2.3 - t),
+        cos(p.x * 2.9 - t) + 0.5 * sin(p.y * 2.1 + t)
     );
-    float2 r = float2(
-        fbm3(p + 0.46 * (q - 0.5) + float2(2.1, 5.4) + drift2),
-        fbm3(p + 0.46 * (q - 0.5) + float2(7.3, 3.1) - drift2)
-    );
-    float dens = fbm3(p + 0.30 * (r - 0.5) + drift3);
 
-    float mist = smoother5(0.14, 0.88, dens);
-    float wisp = smoother5(0.24, 0.94, 0.55 * r.x + 0.45 * dens);
+    float xSpan = max(aspect * 0.34, 0.20);
+    float g1 = orbField(wp, float2(-xSpan + 0.07 * cos(t), -0.24 + 0.07 * sin(2.0 * t)), float2(1.15, 0.88), 5.4);
+    float g2 = orbField(wp, float2( xSpan + 0.07 * sin(2.0 * t + 1.1), 0.22 + 0.07 * cos(3.0 * t)), float2(0.95, 1.05), 5.8);
+    float g3 = orbField(wp, float2( 0.72 * xSpan + 0.06 * cos(3.0 * t + 2.2), -0.18 + 0.06 * sin(4.0 * t)), float2(1.10, 1.00), 6.6);
+    float g4 = orbField(wp, float2(-0.78 * xSpan + 0.06 * sin(t + 4.1), 0.24 + 0.06 * cos(3.0 * t + 1.0)), float2(1.00, 0.92), 6.8);
 
-    float m1 = smoother5(0.16, 0.84, q.x);
-    float m2 = smoother5(0.18, 0.86, r.y);
-    float3 fogColor = mix(mix(uGlow1, uGlow2, m1), uGlow3, m2 * 0.62);
+    float alpha = clamp(uAlphaScale, 0.0, 1.6);
+    float3 orbMix = uGlow1 * (g1 * 0.44) + uGlow2 * (g2 * 0.38) + uGlow3 * (g3 * 0.28) + mix(uGlow1, uGlow2, 0.5) * (g4 * 0.22);
+    float3 scaledGlow = orbMix * alpha;
+    float3 tonedGlow = scaledGlow / (1.0 + 0.28 * scaledGlow);
 
-    float2 vuv = (uv - 0.5) * float2(aspect, 1.0);
-    float vig = smoother5(1.15, 0.0, length(vuv)) * 0.32 + 0.68;
-
-    float alpha = clamp(uAlphaScale, 0.0, 1.8);
     if (uOverlayOnly > 0.5) {
-        float hazeA = clamp((0.30 * mist + 0.12 * wisp) * alpha * vig, 0.0, 0.44);
-        float3 premulRgb = clamp(fogColor, float3(0.0), float3(1.0)) * hazeA;
-        return half4(half3(premulRgb), hazeA);
+        float peak = clamp((g1 * 0.32 + g2 * 0.28 + g3 * 0.20 + g4 * 0.16) * alpha, 0.0, 0.46);
+        float3 normCol = tonedGlow / max(max(tonedGlow.r, max(tonedGlow.g, tonedGlow.b)), 0.001);
+        float3 premulRgb = clamp(normCol, float3(0.0), float3(1.0)) * peak;
+        return half4(half3(premulRgb), peak);
     }
 
-    float3 pearl = mix(fogColor, bg, 0.36);
-    float lightK = clamp((0.05 + 0.20 * mist + 0.07 * wisp) * alpha * 1.18, 0.0, 0.30);
-    float3 lightRgb = mix(bg, pearl, lightK * vig);
+    float3 darkRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow, float3(0.0), float3(0.82)));
+    float3 amoledRgb = 1.0 - (1.0 - bg) * (1.0 - clamp(tonedGlow * 0.42, float3(0.0), float3(0.42)));
 
-    float3 amoledHaze = fogColor * (0.08 * mist + 0.03 * wisp) * alpha;
-    float3 amoledRgb = bg + amoledHaze * vig * (1.0 - bg * 0.70);
-
-    float3 darkFog = fogColor * (0.28 * mist + 0.12 * wisp) * alpha * vig;
-    float3 darkRgb = bg + darkFog * (1.0 - bg * 0.82);
+    float lumaGlow = clamp(max(tonedGlow.r, max(tonedGlow.g, tonedGlow.b)), 0.0, 0.38);
+    float3 pastelTarget = mix(bg, clamp(tonedGlow * 1.15 + 0.65, float3(0.0), float3(1.0)), 0.35);
+    float3 lightRgb = mix(bg, pastelTarget, lumaGlow);
 
     float3 nonLightRgb = mix(darkRgb, amoledRgb, clamp(uAmoled, 0.0, 1.0));
     float3 finalRgb = mix(nonLightRgb, lightRgb, clamp(uIsLight, 0.0, 1.0));
 
-    // Interleaved Gradient Noise dithering prevents 8-bit OLED gradient banding.
+    float peakCh = max(finalRgb.r, max(finalRgb.g, finalRgb.b));
+    float ditherMask = clamp((peakCh - 0.015) / 0.065, 0.0, 1.0);
     float ign = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
-    finalRgb = clamp(finalRgb + (ign - 0.5) * (1.5 / 255.0), float3(0.0), float3(1.0));
+    finalRgb = clamp(finalRgb + (ign - 0.5) * (1.2 / 255.0) * ditherMask, float3(0.0), float3(1.0));
     return half4(half3(finalRgb), 1.0);
 }
 """
@@ -689,7 +633,7 @@ private fun Modifier.livingFogShader(
     }
     val targetGlow1 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow1, dynamicGlowTint.first, blendFactor) else pal.glow1
     val targetGlow2 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow2, dynamicGlowTint.second, blendFactor) else pal.glow2
-    val targetGlow3 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow3, dynamicGlowTint.first, blendFactor * 0.55f) else pal.glow3
+    val targetGlow3 = pal.glow3
     val animTopState = animateColorAsState(top, tween(650), label = "fogBgTop")
     val animMidState = animateColorAsState(mid, tween(650), label = "fogBgMid")
     val animBotState = animateColorAsState(bot, tween(650), label = "fogBgBot")
@@ -747,21 +691,21 @@ private fun Modifier.livingFogFallback(
     }
     val g1 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow1, dynamicGlowTint.first, blendFactor) else pal.glow1
     val g2 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow2, dynamicGlowTint.second, blendFactor) else pal.glow2
-    val g3 = if (dynamicGlowTint != null && blendFactor > 0f) lerp(pal.glow3, dynamicGlowTint.first, blendFactor * 0.55f) else pal.glow3
-    val a1 = (0.16f * effectiveScale).coerceAtMost(0.26f)
-    val a2 = (0.13f * effectiveScale).coerceAtMost(0.22f)
-    val a3 = (0.10f * effectiveScale).coerceAtMost(0.16f)
+    val g3 = pal.glow3
+    val a1 = (0.24f * effectiveScale).coerceAtMost(0.36f)
+    val a2 = (0.20f * effectiveScale).coerceAtMost(0.30f)
+    val a3 = (0.15f * effectiveScale).coerceAtMost(0.24f)
     val c1 = gaussianStops(g1, a1)
     val c2 = gaussianStops(g2, a2)
     val c3 = gaussianStops(g3, a3)
     onDrawBehind {
         val t = (phaseState?.value ?: 0f) * TWO_PI_F
-        val p1 = Offset(size.width * (0.20f + 0.04f * cos(t)), size.height * (0.22f + 0.04f * sin(t)))
-        val p2 = Offset(size.width * (0.80f + 0.04f * cos(t + TWO_PI_F / 3f)), size.height * (0.74f + 0.04f * sin(t + TWO_PI_F / 3f)))
-        val p3 = Offset(size.width * (0.68f + 0.04f * cos(t + TWO_PI_F * 2f / 3f)), size.height * (0.30f + 0.04f * sin(t + TWO_PI_F * 2f / 3f)))
-        val r1 = size.maxDimension * 0.95f
-        val r2 = size.maxDimension * 0.90f
-        val r3 = size.maxDimension * 0.78f
+        val p1 = Offset(size.width * (0.22f + 0.06f * cos(t)), size.height * (0.22f + 0.06f * sin(2f * t)))
+        val p2 = Offset(size.width * (0.78f + 0.06f * sin(2f * t + 1.1f)), size.height * (0.74f + 0.06f * cos(3f * t)))
+        val p3 = Offset(size.width * (0.68f + 0.05f * cos(3f * t + 2.2f)), size.height * (0.28f + 0.05f * sin(4f * t)))
+        val r1 = size.minDimension * 0.72f
+        val r2 = size.minDimension * 0.68f
+        val r3 = size.minDimension * 0.58f
         drawCircle(brush = Brush.radialGradient(c1, center = p1, radius = r1), radius = r1, center = p1)
         drawCircle(brush = Brush.radialGradient(c2, center = p2, radius = r2), radius = r2, center = p2)
         drawCircle(brush = Brush.radialGradient(c3, center = p3, radius = r3), radius = r3, center = p3)

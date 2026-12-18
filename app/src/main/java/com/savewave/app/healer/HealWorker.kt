@@ -288,17 +288,23 @@ class HealWorker(
         try {
             val directUrl = track.directStreamUrl?.takeIf {
                 AudioHealer.isAllowedVkStreamUrl(it) ||
-                    (track.sourcePlatform == SourcePlatform.BANDCAMP && AudioHealer.isSafePublicHttpsUrl(it, false))
+                    (track.sourcePlatform == SourcePlatform.BANDCAMP && AudioHealer.isSafePublicHttpsUrl(it, false)) ||
+                    (track.sourcePlatform == SourcePlatform.OPENSUBSONIC && com.savewave.app.subsonic.OpenSubsonicClient.isAllowedServerUrl(it))
             }
             if (!directUrl.isNullOrBlank()) {
                 val dl = if (AudioHealer.isAllowedVkStreamUrl(directUrl)) {
                     healer.downloadDirectAudioFile(directUrl, store.audioDir, track.id)
                 } else {
-                    healer.downloadGenericDirectAudio(directUrl, store.audioDir, track.id, forcedExt = "mp3")
+                    val forcedExt = track.localExt?.takeIf { it.isNotBlank() } ?: "mp3"
+                    healer.downloadGenericDirectAudio(directUrl, store.audioDir, track.id, forcedExt = forcedExt)
                 }
                 var directOk = false
                 dl.onSuccess { (file, ext) ->
-                    val label = if (track.sourcePlatform == SourcePlatform.BANDCAMP) "Bandcamp" else "VK"
+                    val label = when (track.sourcePlatform) {
+                        SourcePlatform.BANDCAMP -> "Bandcamp"
+                        SourcePlatform.OPENSUBSONIC -> "Subsonic"
+                        else -> "VK"
+                    }
                     if (commitDownloadedTrack(file, ext, track, store, app, label, directUrl, 1.0)) {
                         settled = true
                         directOk = true

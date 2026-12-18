@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.savewave.app.BuildConfig
 import com.savewave.app.model.AudioQualityMode
+import com.savewave.app.model.CloudSyncTransportMode
 import com.savewave.app.model.ExportFolderTemplate
 import com.savewave.app.model.ProxyConfig
 import com.savewave.app.model.ProxyMode
@@ -69,6 +70,9 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val updateInfo by viewModel.updateInfo.collectAsState()
     val storage by viewModel.storageBreakdown.collectAsState()
     val lanSync by viewModel.lanSyncState.collectAsState()
+    val webRemote by viewModel.webRemoteStatus.collectAsState()
+    val cloudBusy by viewModel.cloudSyncBusy.collectAsState()
+    val recoveryKeyToShow by viewModel.cloudRecoveryKeyToDisplay.collectAsState()
     LaunchedEffect(Unit) {
         viewModel.refreshStorageBreakdown()
         viewModel.startLanDiscovery()
@@ -151,6 +155,10 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
     val (davUser, setDavUser) = rememberSaveable(db.webDav.username) { mutableStateOf(db.webDav.username) }
     var davPass by remember { mutableStateOf("") }
     val (davFolder, setDavFolder) = rememberSaveable(db.webDav.remoteFolder) { mutableStateOf(db.webDav.remoteFolder) }
+
+    val (subUrl, setSubUrl) = rememberSaveable(db.openSubsonic.serverUrl) { mutableStateOf(db.openSubsonic.serverUrl) }
+    val (subUser, setSubUser) = rememberSaveable(db.openSubsonic.username) { mutableStateOf(db.openSubsonic.username) }
+    var subPass by remember { mutableStateOf("") }
 
     val (proxyHost, setProxyHost) = rememberSaveable(db.proxy.host) { mutableStateOf(db.proxy.host) }
     val (proxyPortText, setProxyPortText) = rememberSaveable(db.proxy.port) { mutableStateOf(db.proxy.port.toString()) }
@@ -724,6 +732,141 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
+            val cloudCfg = db.cloudAccount
+            var cloudMode by rememberSaveable(cloudCfg.transportMode) { mutableStateOf(cloudCfg.transportMode) }
+            var cloudUrl by rememberSaveable(cloudCfg.serverUrl) {
+                mutableStateOf(
+                    cloudCfg.serverUrl.ifBlank {
+                        if (cloudCfg.transportMode == CloudSyncTransportMode.WEBDAV_E2EE) "https://webdav.yandex.ru" else ""
+                    }
+                )
+            }
+            var cloudUser by rememberSaveable(cloudCfg.username) { mutableStateOf(cloudCfg.username) }
+            var cloudPass by remember { mutableStateOf("") }
+            var cloudFolder by rememberSaveable(cloudCfg.remoteFolder) { mutableStateOf(cloudCfg.remoteFolder) }
+            var davCredPass by remember { mutableStateOf("") }
+            var recoveryInput by remember { mutableStateOf("") }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Облачный аккаунт (E2EE синхронизация)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Синхронизация плейлистов, лайков, статистики и удалений между телефоном и ПК. Списки шифруются на устройстве (AES-256-GCM), сервер ключей не знает.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (cloudCfg.enabled && cloudCfg.vaultId.isNotBlank()) {
+                    Text(
+                        "Аккаунт: ${cloudCfg.username} (${cloudCfg.transportMode.label}) • rev ${cloudCfg.highestAcceptedRevision}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = !cloudBusy,
+                            onClick = { viewModel.syncCloudNow() },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (cloudBusy) "Синк…" else "Синхронизировать") }
+                        OutlinedButton(
+                            onClick = { viewModel.logoutCloudAccount() },
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Выйти") }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        CloudSyncTransportMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = cloudMode == m,
+                                onClick = {
+                                    cloudMode = m
+                                    if (m == CloudSyncTransportMode.WEBDAV_E2EE && cloudUrl.isBlank()) {
+                                        cloudUrl = "https://webdav.yandex.ru"
+                                    }
+                                },
+                                label = { Text(if (m == CloudSyncTransportMode.REST_SERVER) "Sync API" else "Яндекс.Диск E2EE") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = cloudUrl,
+                        onValueChange = { cloudUrl = it },
+                        label = { Text(if (cloudMode == CloudSyncTransportMode.REST_SERVER) "URL сервера (https://...)" else "WebDAV URL (https://webdav.yandex.ru)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = cloudUser,
+                            onValueChange = { cloudUser = it },
+                            label = { Text("Логин") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = cloudPass,
+                            onValueChange = { cloudPass = it },
+                            label = { Text("Пароль E2EE (≥8 симв.)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (cloudMode == CloudSyncTransportMode.WEBDAV_E2EE) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = davCredPass,
+                                onValueChange = { davCredPass = it },
+                                label = { Text("Пароль приложения WebDAV") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = cloudFolder,
+                                onValueChange = { cloudFolder = it },
+                                label = { Text("Папка") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.7f)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = recoveryInput,
+                        onValueChange = { recoveryInput = it },
+                        label = { Text("Recovery Key (только при восстановлении)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (cloudMode == CloudSyncTransportMode.REST_SERVER) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                enabled = !cloudBusy && cloudUrl.isNotBlank() && cloudUser.isNotBlank() && cloudPass.length >= 8,
+                                onClick = { viewModel.registerCloudAccount(cloudUrl, cloudUser, cloudPass) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Регистрация") }
+                            OutlinedButton(
+                                enabled = !cloudBusy && cloudUrl.isNotBlank() && cloudUser.isNotBlank() && (cloudPass.isNotEmpty() || recoveryInput.isNotBlank()),
+                                onClick = { viewModel.loginCloudAccount(cloudUrl, cloudUser, cloudPass, recoveryInput) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Войти") }
+                        }
+                    } else {
+                        Button(
+                            enabled = !cloudBusy && cloudUrl.isNotBlank() && cloudUser.isNotBlank() && cloudPass.length >= 8,
+                            onClick = { viewModel.setupWebDavE2eeSync(cloudUrl, cloudUser, davCredPass, cloudFolder, cloudPass, recoveryInput) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (cloudBusy) "Подключение…" else "Подключить и синхронизировать WebDAV E2EE") }
+                    }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
             var manualHost by rememberSaveable { mutableStateOf("") }
             var manualPort by rememberSaveable { mutableStateOf("") }
             var syncPin by remember { mutableStateOf("") }
@@ -811,6 +954,86 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
                         onClick = { viewModel.syncFromLanPeer(manualHost, manualPort.toInt(), syncPin) },
                         shape = RoundedCornerShape(14.dp)
                     ) { Text(if (lanSync.isSyncing) "Синк…" else "Принять") }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Web Remote (браузер / iPhone)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Откройте плеер в любом браузере в локальной Wi-Fi сети для управления воспроизведением или прослушивания треков.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (webRemote.running) {
+                    Text(
+                        "Открыт: ${webRemote.url} • PIN: ${webRemote.pin}" +
+                            if (webRemote.lockedOut) " (заблокирован)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.stopWebRemote() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Остановить Web Remote") }
+                } else {
+                    Button(
+                        onClick = { viewModel.startWebRemote() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Запустить Web Remote") }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("OpenSubsonic / Navidrome", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Подключите свой сервер Navidrome / Airsonic / Jellyfin-Subsonic (рекомендуется HTTPS; для LAN HTTP используйте reverse-proxy или локальный IP).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = subUrl,
+                    onValueChange = setSubUrl,
+                    label = { Text("URL сервера (https://music.example.com)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = subUser,
+                        onValueChange = setSubUser,
+                        label = { Text("Логин") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = subPass,
+                        onValueChange = { subPass = it },
+                        label = { Text("Пароль") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        enabled = subUrl.isNotBlank() && subUser.isNotBlank(),
+                        onClick = { viewModel.testOpenSubsonic(subUrl, subUser, subPass) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Проверить") }
+                    Button(
+                        enabled = subUrl.isNotBlank() && subUser.isNotBlank(),
+                        onClick = { viewModel.importOpenSubsonicPlaylists(subUrl, subUser, subPass) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Импорт плейлистов") }
                 }
             }
         }
@@ -938,6 +1161,30 @@ fun ExportCloudTab(viewModel: SaveWaveViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.dismissEncryptedBackupPrompt() }) { Text("Отмена") }
+            }
+        )
+    }
+
+    recoveryKeyToShow?.let { recKey ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissRecoveryKeyDialog() },
+            title = { Text("Сохраните Recovery Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Этот ключ позволяет восстановить зашифрованную библиотеку при утере пароля. Запишите или сохраните его в менеджере паролей — мы больше не сможем его показать.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        recKey,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.dismissRecoveryKeyDialog() }) { Text("Я сохранил ключ") }
             }
         )
     }
