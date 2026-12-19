@@ -2,7 +2,8 @@ package com.savewave.app.cast
 
 enum class LanCastProtocol(val label: String) {
     DLNA("DLNA / UPnP"),
-    GOOGLE_CAST("Google Cast")
+    GOOGLE_CAST("Google Cast"),
+    YANDEX_STATION("Яндекс Станция")
 }
 
 data class LanCastDevice(

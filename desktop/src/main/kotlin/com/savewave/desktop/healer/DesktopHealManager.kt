@@ -338,11 +338,8 @@ class DesktopHealManager(
                     else -> track.healedSource ?: "Онлайн"
                 }
                 currentCoroutineContext().ensureActive()
-                var directRes = healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
-                if (directRes.isFailure && directRes.exceptionOrNull()?.let { DownloadErrorClassifier.classify(it, directSrc).isTransient } == true) {
-                    delay(700L)
-                    directRes = healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
-                }
+                // CoreAudioHealer already owns bounded extraction retry; fail fast to fallback sources instead of doubling latency.
+                val directRes = healer.downloadAudioToFile(directCandUrl, destDir, track.id, qualityMode, onProgress = onDlProgress)
                 directRes.onSuccess { (file, ext) ->
                     if (DesktopTagWriter.verifyAudioFile(file).isSuccess) {
                         downloaded = Triple(file, ext, directSrc)
@@ -455,8 +452,8 @@ class DesktopHealManager(
         }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
             .build()
     }
 }

@@ -1,6 +1,10 @@
 package com.savewave.app.cast
 
+import com.savewave.app.station.DiscoveredStation
 import com.savewave.app.sync.LanSyncProtocol
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +34,8 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
@@ -161,36 +167,22 @@ object MdnsCastDiscovery {
     private const val MDNS_ADDR = "224.0.0.251"
     private const val MDNS_PORT = 5353
     private const val SERVICE = "_googlecast._tcp.local"
+    private const val YANDEX_SERVICE = "_yandexio._tcp.local"
+
+    data class MdnsBrowseResult(
+        val srvTargets: Map<String, Pair<String, Int>>,
+        val txtProps: Map<String, Map<String, String>>,
+        val hostIps: Map<String, String>
+    )
 
     suspend fun discover(timeoutMs: Int = 2200): List<LanCastDevice> = withContext(Dispatchers.IO) {
-        val srvTargets = LinkedHashMap<String, Pair<String, Int>>() // instance -> (targetHost, port)
-        val txtProps = LinkedHashMap<String, Map<String, String>>() // instance -> TXT map
-        val hostIps = LinkedHashMap<String, String>() // host.local -> ipv4
-
-        runCatching {
-            DatagramSocket().use { sock ->
-                sock.soTimeout = 450
-                val query = buildPtrQuery(SERVICE)
-                sock.send(DatagramPacket(query, query.size, InetAddress.getByName(MDNS_ADDR), MDNS_PORT))
-                val buf = ByteArray(8192)
-                val deadline = System.currentTimeMillis() + timeoutMs
-                while (System.currentTimeMillis() < deadline) {
-                    val pkt = DatagramPacket(buf, buf.size)
-                    try { sock.receive(pkt) } catch (_: Throwable) { continue }
-                    val senderIp = (pkt.address as? Inet4Address)?.hostAddress ?: continue
-                    if (!LanSyncProtocol.isLanIpv4(senderIp)) continue
-                    val raw = pkt.data.copyOfRange(pkt.offset, pkt.offset + pkt.length)
-                    parseMdnsResponse(raw, senderIp, srvTargets, txtProps, hostIps)
-                }
-            }
-        }
-
+        val browse = browseService(SERVICE, timeoutMs)
         val out = LinkedHashMap<String, LanCastDevice>()
-        for ((inst, targetPort) in srvTargets) {
+        for ((inst, targetPort) in browse.srvTargets) {
             val (targetHost, port) = targetPort
-            val ip = hostIps[targetHost.lowercase()] ?: continue
+            val ip = browse.hostIps[targetHost.lowercase()] ?: continue
             if (!LanSyncProtocol.isLanIpv4(ip) || port !in 1..65535) continue
-            val txt = txtProps[inst].orEmpty()
+            val txt = browse.txtProps[inst].orEmpty()
             val fn = txt["fn"]?.takeIf { it.isNotBlank() } ?: inst.substringBefore("._googlecast").ifBlank { "Chromecast ($ip)" }
             val md = txt["md"].orEmpty()
             val id = txt["id"]?.takeIf { it.isNotBlank() } ?: "$ip:$port"
@@ -199,7 +191,146 @@ object MdnsCastDiscovery {
         out.values.toList()
     }
 
-    internal fun buildPtrQuery(service: String): ByteArray {
+    suspend fun discoverYandexStations(timeoutMs: Int = 3000): List<DiscoveredStation> = withContext(Dispatchers.IO) {
+        val browse = browseService(YANDEX_SERVICE, timeoutMs)
+        val out = LinkedHashMap<String, DiscoveredStation>()
+        for ((inst, targetPort) in browse.srvTargets) {
+            val (targetHost, srvPort) = targetPort
+            val ip = browse.hostIps[targetHost.lowercase()] ?: continue
+            if (!LanSyncProtocol.isLanIpv4(ip)) continue
+            val txt = browse.txtProps[inst].orEmpty()
+            val devId = txt["deviceId"]?.trim()?.takeIf { it.isNotBlank() }
+                ?: inst.substringBefore("._yandexio").removePrefix("YandexIOReceiver-").trim()
+            if (devId.isBlank()) continue
+            val platform = txt["platform"]?.trim().orEmpty()
+            val port = if (srvPort in 1..65535) srvPort else 1961
+            out.putIfAbsent(
+                devId,
+                DiscoveredStation(
+                    deviceId = devId,
+                    name = "Станция ${devId.takeLast(6)}",
+                    platform = platform,
+                    lanIp = ip,
+                    port = port
+                )
+            )
+        }
+        out.values.toList()
+    }
+
+    private fun enumerateMdnsInterfaces(): List<Pair<NetworkInterface, Inet4Address>> {
+        val out = ArrayList<Pair<NetworkInterface, Inet4Address>>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp || nif.isLoopback || nif.isVirtual || !nif.supportsMulticast()) continue
+                val n = nif.name.lowercase()
+                if (n.contains("utun") || n.startsWith("tun") || n.startsWith("tap") || n.startsWith("ppp") ||
+                    n.startsWith("wg") || n.startsWith("docker") || n.startsWith("veth")
+                ) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (a is Inet4Address && !a.isLoopbackAddress && LanSyncProtocol.isLanIpv4(a.hostAddress)) {
+                        out += nif to a
+                        break
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    suspend fun browseService(service: String, timeoutMs: Int = 2200): MdnsBrowseResult = withContext(Dispatchers.IO) {
+        val srvTargets = LinkedHashMap<String, Pair<String, Int>>()
+        val txtProps = LinkedHashMap<String, Map<String, String>>()
+        val hostIps = LinkedHashMap<String, String>()
+        val lock = Any()
+        val ifaces = enumerateMdnsInterfaces()
+        val group = InetAddress.getByName(MDNS_ADDR)
+        val groupSockAddr = InetSocketAddress(group, MDNS_PORT)
+        val queryQu = buildPtrQuery(service, unicastResponse = true)
+        val queryQm = buildPtrQuery(service, unicastResponse = false)
+        val effectiveTimeout = timeoutMs.coerceIn(800, 6000)
+
+        fun browseOnInterface(nif: NetworkInterface?, localAddr: Inet4Address?) {
+            // 1. Ephemeral socket sending QU query (receives unicast replies directly, critical on macOS)
+            val quSock = runCatching {
+                if (localAddr != null) DatagramSocket(0, localAddr) else DatagramSocket()
+            }.getOrNull()
+            // 2. Multicast socket joined to 224.0.0.251:5353 (catches responders that reply via multicast)
+            val mcSock = runCatching {
+                MulticastSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(MDNS_PORT))
+                    if (nif != null) {
+                        runCatching { networkInterface = nif }
+                        runCatching { joinGroup(groupSockAddr, nif) }
+                    } else {
+                        runCatching { joinGroup(groupSockAddr, null) }
+                    }
+                    soTimeout = 350
+                }
+            }.getOrNull()
+            try {
+                quSock?.use { sock ->
+                    sock.soTimeout = 350
+                    runCatching { sock.send(DatagramPacket(queryQu, queryQu.size, group, MDNS_PORT)) }
+                    runCatching { mcSock?.send(DatagramPacket(queryQm, queryQm.size, group, MDNS_PORT)) }
+                    val buf = ByteArray(8192)
+                    val deadline = System.currentTimeMillis() + effectiveTimeout
+                    var resent = false
+                    while (System.currentTimeMillis() < deadline) {
+                        if (!resent && deadline - System.currentTimeMillis() < effectiveTimeout / 2) {
+                            resent = true
+                            runCatching { sock.send(DatagramPacket(queryQu, queryQu.size, group, MDNS_PORT)) }
+                        }
+                        val pkt = DatagramPacket(buf, buf.size)
+                        try {
+                            sock.receive(pkt)
+                            val senderIp = (pkt.address as? Inet4Address)?.hostAddress
+                            if (senderIp != null && LanSyncProtocol.isLanIpv4(senderIp)) {
+                                val raw = pkt.data.copyOfRange(pkt.offset, pkt.offset + pkt.length)
+                                synchronized(lock) { parseMdnsResponse(raw, senderIp, srvTargets, txtProps, hostIps) }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                        if (mcSock != null) {
+                            val mcPkt = DatagramPacket(buf, buf.size)
+                            try {
+                                mcSock.receive(mcPkt)
+                                val senderIp = (mcPkt.address as? Inet4Address)?.hostAddress
+                                if (senderIp != null && LanSyncProtocol.isLanIpv4(senderIp)) {
+                                    val raw = mcPkt.data.copyOfRange(mcPkt.offset, mcPkt.offset + mcPkt.length)
+                                    synchronized(lock) { parseMdnsResponse(raw, senderIp, srvTargets, txtProps, hostIps) }
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (mcSock != null) {
+                    if (nif != null) runCatching { mcSock.leaveGroup(groupSockAddr, nif) }
+                    runCatching { mcSock.close() }
+                }
+            }
+        }
+
+        if (ifaces.isEmpty()) {
+            browseOnInterface(null, null)
+        } else {
+            coroutineScope {
+                ifaces.map { (nif, addr) ->
+                    async(Dispatchers.IO) { browseOnInterface(nif, addr) }
+                }.awaitAll()
+            }
+        }
+        MdnsBrowseResult(srvTargets, txtProps, hostIps)
+    }
+
+    internal fun buildPtrQuery(service: String, unicastResponse: Boolean = true): ByteArray {
         val out = ByteArrayOutputStream(64)
         out.write(byteArrayOf(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0))
         service.trimEnd('.').split('.').forEach { lbl ->
@@ -208,7 +339,9 @@ object MdnsCastDiscovery {
             out.write(b, 0, b.size.coerceAtMost(63))
         }
         out.write(0)
-        out.write(byteArrayOf(0, 12, 0, 1)) // QTYPE=PTR(12), QCLASS=IN(1)
+        // QTYPE=PTR(12), QCLASS=IN(1) with optional QU bit (0x8000) for unicast response
+        val qClassHi = if (unicastResponse) 0x80.toByte() else 0x00.toByte()
+        out.write(byteArrayOf(0, 12, qClassHi, 1))
         return out.toByteArray()
     }
 

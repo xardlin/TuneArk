@@ -60,7 +60,7 @@ fun main() {
     }
     val dataDir = DesktopTrackStore.defaultDataDir()
     val logSink = DiagnosticsLog.attachFileSink(File(dataDir, "logs"))
-    val appVer = System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } ?: "1.7.0"
+    val appVer = System.getProperty("jpackage.app-version")?.takeIf { it.isNotBlank() } ?: "1.7.1"
     CrashHandlerInstaller.install(logSink) {
         "App: TuneArk Desktop v$appVer | OS: ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}) | JVM: ${System.getProperty("java.version")}"
     }

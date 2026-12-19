@@ -43,7 +43,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("appResources"))
             packageName = "TuneArk"
-            packageVersion = "1.7.0"
+            packageVersion = "1.7.1"
             description = "TuneArk — Offline Music Player, Library Restorer & LAN Sync"
             vendor = "TuneArk"
 
@@ -69,6 +69,17 @@ compose.desktop {
             macOS {
                 bundleID = "com.savewave.desktop"
                 iconFile.set(project.file("src/main/resources/icons/tuneark.icns"))
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>NSLocalNetworkUsageDescription</key>
+                        <string>TuneArk использует локальную сеть для поиска Яндекс Станций, колонок Google Cast/DLNA и синхронизации библиотеки.</string>
+                        <key>NSBonjourServices</key>
+                        <array>
+                            <string>_yandexio._tcp</string>
+                            <string>_googlecast._tcp</string>
+                        </array>
+                    """.trimIndent()
+                }
             }
             linux {
                 packageName = "tuneark"

@@ -84,6 +84,7 @@ import com.savewave.app.sync.LanSyncServer
 import com.savewave.app.sync.LocalAudioFileMatch
 import com.savewave.desktop.DesktopTrackStore
 import com.savewave.desktop.audio.LibMpvPlaybackEngine
+import com.savewave.desktop.cast.DesktopYandexStationCastManager
 import com.savewave.desktop.healer.DesktopHealManager
 import com.savewave.desktop.importer.DesktopCdpAuthBridge
 import com.savewave.desktop.importer.DesktopPlaylistImporter
@@ -148,9 +149,11 @@ fun TuneArkDesktopApp(
     var cloudBusy by remember { mutableStateOf(false) }
     var castDevices by remember { mutableStateOf<List<LanCastDevice>>(emptyList()) }
     var activeCastDevice by remember { mutableStateOf<LanCastDevice?>(null) }
+    var isDiscoveringCast by remember { mutableStateOf(false) }
     val cloudClient = remember { CloudSyncClient() }
     val dlnaClient = remember { DlnaCastClient() }
     val googleCastClient = remember { GoogleCastV2Client() }
+    val yandexStationClient = remember { DesktopYandexStationCastManager(store, castMediaServer) }
     val artworkLyricsRepo = remember { DesktopArtworkAndLyrics(store.dataDir) }
     val healManager = remember { DesktopHealManager(store, artworkLyricsRepo) }
     val healQueueState by healManager.queueState.collectAsState()
@@ -174,7 +177,7 @@ fun TuneArkDesktopApp(
     var currentArtwork by remember { mutableStateOf<DesktopArtworkData?>(null) }
     var currentLyrics by remember { mutableStateOf(DesktopLyricsResult()) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val currentAppVersion = "1.7.0"
+    val currentAppVersion = "1.7.1"
     val audioDir by store.audioDirState.collectAsState()
     val diagnosticsLogs by DiagnosticsLog.logs.collectAsState()
     var migratingAudioDir by remember { mutableStateOf(false) }
@@ -251,8 +254,92 @@ fun TuneArkDesktopApp(
             authJob?.cancel()
             onlineSearchJob?.cancel()
             healManager.dispose()
+            yandexStationClient.stopAndDisconnect()
             googleCastClient.disconnect()
             artworkLyricsRepo.close()
+        }
+    }
+
+    val discoverCastDevices: () -> Unit = {
+        if (!isDiscoveringCast) {
+            isDiscoveringCast = true
+            scope.launch {
+                try {
+                    val list = coroutineScope {
+                        val ys = async { yandexStationClient.discoverStations(3000) }
+                        val dlna = async { dlnaClient.discoverDevices(2200) }
+                        val gc = async { MdnsCastDiscovery.discover(2200) }
+                        (ys.await() + gc.await() + dlna.await()).distinctBy { it.id }
+                    }
+                    castDevices = list
+                    val active = activeCastDevice
+                    if (active != null && list.none { it.id == active.id }) {
+                        castDevices = list + active
+                    }
+                    val ysCount = list.count { it.protocol == LanCastProtocol.YANDEX_STATION }
+                    snackbar.showSnackbar(
+                        if (ysCount > 0) "Найдено колонок: ${list.size} (Яндекс Станций: $ysCount)"
+                        else "Найдено устройств трансляции: ${list.size}"
+                    )
+                } finally {
+                    isDiscoveringCast = false
+                }
+            }
+        }
+    }
+
+    val playOnCastDevice: (LanCastDevice) -> Unit = { dev ->
+        scope.launch {
+            val track = player.currentTrackId?.let { id -> store.state.value.tracks.firstOrNull { it.id == id } }
+                ?: store.state.value.tracks.firstOrNull { it.isPlayableOffline }
+            val f = track?.localPath?.let { File(it) }?.takeIf { it.isFile }
+            val ip = LanDiscovery.findLanIpv4ForPeer(dev.host) ?: localIp ?: LanDiscovery.findLocalLanIpv4()
+            if (track == null || f == null || ip == null) {
+                snackbar.showSnackbar("Нет локального трека или Wi-Fi сети для трансляции")
+                return@launch
+            }
+            val prev = activeCastDevice
+            if (prev != null && prev.id != dev.id) {
+                when (prev.protocol) {
+                    LanCastProtocol.DLNA -> dlnaClient.stop(prev)
+                    LanCastProtocol.GOOGLE_CAST -> googleCastClient.disconnect()
+                    LanCastProtocol.YANDEX_STATION -> yandexStationClient.stopAndDisconnect()
+                }
+            }
+            val ref = LanCastTrackRef(track.id, track.title, track.artist, track.albumName, track.durationSec, ext = f.extension.lowercase().ifBlank { "mp3" })
+            engine.pause()
+            val res = when (dev.protocol) {
+                LanCastProtocol.YANDEX_STATION -> yandexStationClient.playFile(dev, f, ref)
+                LanCastProtocol.DLNA -> {
+                    val url = castMediaServer.registerSingleTrack(ip, track.id, FileCastMediaSource(f)) ?: return@launch
+                    dlnaClient.playMedia(dev, url, ref)
+                }
+                LanCastProtocol.GOOGLE_CAST -> {
+                    val url = castMediaServer.registerSingleTrack(ip, track.id, FileCastMediaSource(f)) ?: return@launch
+                    googleCastClient.connect(dev).fold(onSuccess = { googleCastClient.loadAndPlay(url, ref) }, onFailure = { Result.failure(it) })
+                }
+            }
+            res.onSuccess {
+                activeCastDevice = dev
+                snackbar.showSnackbar("Трансляция на ${dev.name}")
+            }.onFailure {
+                snackbar.showSnackbar("${dev.protocol.label}: ${it.message}")
+            }
+        }
+    }
+
+    val stopCastPlayback: () -> Unit = {
+        val dev = activeCastDevice
+        if (dev != null) {
+            castMediaServer.clearSession()
+            scope.launch {
+                when (dev.protocol) {
+                    LanCastProtocol.DLNA -> dlnaClient.stop(dev)
+                    LanCastProtocol.GOOGLE_CAST -> googleCastClient.disconnect()
+                    LanCastProtocol.YANDEX_STATION -> yandexStationClient.stopAndDisconnect()
+                }
+                activeCastDevice = null
+            }
         }
     }
 
@@ -887,47 +974,9 @@ fun TuneArkDesktopApp(
                                     store.saveSecrets { it.copy(cloudAuthToken = "", cloudVaultKeyB64 = "", cloudRecoveryKey = "") }
                                     store.updateCloudAccountConfig(CloudAccountConfig())
                                 },
-                                onDiscoverCast = {
-                                    scope.launch {
-                                        val list = coroutineScope {
-                                            val a = async { dlnaClient.discoverDevices(2200) }
-                                            val b = async { MdnsCastDiscovery.discover(2200) }
-                                            (a.await() + b.await()).distinctBy { it.id }
-                                        }
-                                        castDevices = list
-                                        snackbar.showSnackbar("Найдено устройств трансляции: ${list.size}")
-                                    }
-                                },
-                                onPlayOnCast = { dev ->
-                                    scope.launch {
-                                        val track = player.currentTrackId?.let { id -> store.state.value.tracks.firstOrNull { it.id == id } }
-                                            ?: store.state.value.tracks.firstOrNull { it.isPlayableOffline }
-                                        val f = track?.localPath?.let { File(it) }?.takeIf { it.isFile }
-                                        val ip = localIp ?: LanDiscovery.findLocalLanIpv4()
-                                        if (track == null || f == null || ip == null) {
-                                            snackbar.showSnackbar("Нет локального трека или Wi-Fi сети для трансляции")
-                                            return@launch
-                                        }
-                                        val url = castMediaServer.registerSingleTrack(ip, track.id, FileCastMediaSource(f)) ?: return@launch
-                                        val ref = LanCastTrackRef(track.id, track.title, track.artist, track.albumName, track.durationSec)
-                                        engine.pause()
-                                        val res = if (dev.protocol == LanCastProtocol.DLNA) {
-                                            dlnaClient.playMedia(dev, url, ref)
-                                        } else {
-                                            googleCastClient.connect(dev).fold(onSuccess = { googleCastClient.loadAndPlay(url, ref) }, onFailure = { Result.failure(it) })
-                                        }
-                                        res.onSuccess { activeCastDevice = dev; snackbar.showSnackbar("Трансляция на ${dev.name}") }
-                                            .onFailure { snackbar.showSnackbar("Cast: ${it.message}") }
-                                    }
-                                },
-                                onStopCast = {
-                                    val dev = activeCastDevice ?: return@DesktopLanSyncTab
-                                    castMediaServer.clearSession()
-                                    scope.launch {
-                                        if (dev.protocol == LanCastProtocol.DLNA) dlnaClient.stop(dev) else googleCastClient.disconnect()
-                                        activeCastDevice = null
-                                    }
-                                }
+                                onDiscoverCast = discoverCastDevices,
+                                onPlayOnCast = playOnCastDevice,
+                                onStopCast = stopCastPlayback
                             )
                             DesktopNavSection.SETTINGS -> DesktopBackupAndSettingsTab(
                                 db = db,
@@ -1196,7 +1245,13 @@ fun TuneArkDesktopApp(
                     inspectorTab = t
                     inspectorOpen = true
                 },
-                onToggleInspector = { inspectorOpen = !inspectorOpen }
+                onToggleInspector = { inspectorOpen = !inspectorOpen },
+                castDevices = castDevices,
+                activeCastDevice = activeCastDevice,
+                isDiscoveringCast = isDiscoveringCast,
+                onDiscoverCast = discoverCastDevices,
+                onPlayOnCast = playOnCastDevice,
+                onStopCast = stopCastPlayback
             )
         }
 

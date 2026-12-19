@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,6 +40,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicLong
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
@@ -413,8 +417,12 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                 "Отклонён небезопасный адрес источника"
             }
             destDir.mkdirs()
+            val extractDeadlineMs = System.currentTimeMillis() + 26_000L
             for (extractAttempt in 0..1) {
-                val info = withTimeoutOrNull(38_000L) {
+                val remainingMs = (extractDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (extractAttempt > 0 && remainingMs < 8_000L) break
+                val attemptTimeoutMs = minOf(16_000L, remainingMs.coerceAtLeast(8_000L))
+                val info = withTimeoutOrNull(attemptTimeoutMs) {
                     runInterruptible { StreamInfo.getInfo(candidateUrl) }
                 } ?: throw IOException("Таймаут извлечения аудиопотока")
                 currentCoroutineContext().ensureActive()
@@ -437,6 +445,16 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
                         Result.success(downloadHlsPlaylist(streamUrl, destDir, trackId, currentCoroutineContext(), onProgress))
                     } else {
                         val ext = detectExtension(chosen)
+                        if (isGoogleVideoUrl(streamUrl)) {
+                            val ranged = try {
+                                tryDownloadGoogleVideoRanged(streamUrl, destDir, trackId, ext, currentCoroutineContext(), onProgress)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (ranged != null) return@withContext Result.success(ranged)
+                        }
                         Result.success(downloadValidatedUrl(streamUrl, destDir, trackId, ext, vkHostsOnly = false, minBytes = 4096L, ctx = currentCoroutineContext(), onProgress = onProgress))
                     }
                 } catch (forbidden: HttpForbiddenException) {
@@ -501,6 +519,122 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         readTimeoutSec = readTimeoutSec,
         callTimeoutSec = callTimeoutSec
     )
+
+    /**
+     * Guarded parallel HTTP Range downloader for large googlevideo.com progressive audio streams.
+     * Uses only the standard Range header (never mutating signed URL query parameters), verifies
+     * HTTP 206 + Content-Range + total length, and writes positionally via FileChannel.
+     * Returns null when Range is unsupported or too small so caller falls back to single GET.
+     */
+    private suspend fun tryDownloadGoogleVideoRanged(
+        streamUrl: String,
+        destDir: File,
+        trackId: String,
+        ext: String,
+        ctx: CoroutineContext,
+        onProgress: ((bytesRead: Long, totalBytes: Long, fractionHint: Float?) -> Unit)? = null
+    ): Pair<File, String>? {
+        val safeClient = buildSafeTransferClient(
+            initialUrl = streamUrl,
+            connectTimeoutSec = 10L,
+            readTimeoutSec = 18L,
+            callTimeoutSec = 0L
+        )
+        val ua = userAgentForStreamUrl(streamUrl)
+        val extraHeaders = extraHeadersForStreamUrl(streamUrl)
+
+        val probeReq = Request.Builder()
+            .url(streamUrl)
+            .header("User-Agent", ua)
+            .header("Range", "bytes=0-0")
+            .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
+            .build()
+        val (totalLen, etag) = safeClient.newCall(probeReq).execute().use { resp ->
+            if (resp.code != 206) return null
+            val cr = parseContentRange(resp.header("Content-Range")) ?: return null
+            if (cr.start != 0L || cr.total < 2L * 1024L * 1024L || cr.total > MAX_AUDIO_BYTES) return null
+            cr.total to resp.header("ETag").orEmpty().trim()
+        }
+
+        val chunkSize = 2L * 1024L * 1024L
+        val ranges = ArrayList<Pair<Long, Long>>()
+        var offset = 0L
+        while (offset < totalLen) {
+            val end = minOf(offset + chunkSize - 1L, totalLen - 1L)
+            ranges += offset to end
+            offset = end + 1L
+        }
+        if (ranges.size < 2) return null
+
+        val safeId = safeTrackFileId(trackId)
+        val canonicalRoot = destDir.canonicalFile
+        val finalFile = File(canonicalRoot, "$safeId.$ext")
+        val partFile = File(canonicalRoot, "$safeId.$ext.${UUID.randomUUID()}.part")
+        require(finalFile.canonicalPath.startsWith(canonicalRoot.canonicalPath + File.separator)) {
+            "Некорректный путь сохранения"
+        }
+
+        try {
+            val doneBytes = AtomicLong(0L)
+            val lastEmitMs = AtomicLong(0L)
+            onProgress?.invoke(0L, totalLen, 0f)
+            RandomAccessFile(partFile, "rw").use { raf ->
+                raf.setLength(totalLen)
+                val channel = raf.channel
+                val batches = ranges.chunked(3)
+                for (batch in batches) {
+                    if (!ctx.isActive) throw CancellationException("Range download cancelled")
+                    coroutineScope {
+                        batch.map { (start, end) ->
+                            async(Dispatchers.IO) {
+                                val expected = (end - start + 1L).toInt()
+                                val req = Request.Builder()
+                                    .url(streamUrl)
+                                    .header("User-Agent", ua)
+                                    .header("Range", "bytes=$start-$end")
+                                    .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
+                                    .build()
+                                safeClient.newCall(req).execute().use { resp ->
+                                    if (resp.code != 206) error("Range expected 206, got ${resp.code}")
+                                    val cr = parseContentRange(resp.header("Content-Range")) ?: error("Missing Content-Range")
+                                    val respEtag = resp.header("ETag").orEmpty().trim()
+                                    if (cr.start != start || cr.end != end || cr.total != totalLen) {
+                                        error("Content-Range mismatch")
+                                    }
+                                    if (etag.isNotBlank() && respEtag.isNotBlank() && etag != respEtag) {
+                                        error("ETag changed mid-download")
+                                    }
+                                    val bytes = resp.body?.bytes() ?: error("Empty range body")
+                                    if (bytes.size != expected) error("Short range read: ${bytes.size}/$expected")
+                                    val bb = ByteBuffer.wrap(bytes)
+                                    var pos = start
+                                    while (bb.hasRemaining()) {
+                                        pos += channel.write(bb, pos)
+                                    }
+                                    val totalNow = doneBytes.addAndGet(bytes.size.toLong())
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastEmitMs.get()
+                                    if (onProgress != null && (now - prev >= 150L || totalNow >= totalLen) && lastEmitMs.compareAndSet(prev, now)) {
+                                        onProgress(totalNow, totalLen, (totalNow.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f))
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                channel.force(true)
+            }
+            if (partFile.length() != totalLen) error("Incomplete ranged download")
+            runCatching {
+                Files.move(partFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            }.getOrElse {
+                Files.move(partFile.toPath(), finalFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            return finalFile to ext
+        } finally {
+            if (partFile.exists()) partFile.delete()
+        }
+    }
 
     private suspend fun downloadValidatedUrl(
         initialUrl: String,
@@ -623,7 +757,7 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         error("Превышен лимит редиректов")
     }
 
-    private fun downloadHlsPlaylist(
+    private suspend fun downloadHlsPlaylist(
         initialM3u8Url: String,
         destDir: File,
         trackId: String,
@@ -675,30 +809,36 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             onProgress?.invoke(0L, -1L, 0f)
             val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
             FileOutputStream(partFile).use { out ->
-                val buf = ByteArray(16 * 1024)
-                urlsToFetch.forEachIndexed { segIdx, segUrl ->
+                val batches = urlsToFetch.chunked(4)
+                var segIdx = 0
+                for (batch in batches) {
                     if (!ctx.isActive) throw CancellationException("HLS download cancelled")
                     if (System.currentTimeMillis() > deadlineMs) throw IOException("Превышено общее время загрузки HLS")
-                    require(isSafePublicHttpsUrl(segUrl, vkHostsOnly = false)) { "Небезопасный URL сегмента HLS" }
-                    val req = Request.Builder().url(segUrl).header("User-Agent", "TuneArk/1.0").build()
-                    safeClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) error("Ошибка сегмента HLS (HTTP ${resp.code})")
-                        val stream = resp.body?.byteStream() ?: error("Пустой сегмент HLS")
-                        while (true) {
-                            if (!ctx.isActive) throw CancellationException("HLS download cancelled")
-                            val r = stream.read(buf)
-                            if (r < 0) break
-                            if (r > 0) {
-                                written += r
-                                if (written > MAX_AUDIO_BYTES) error("Превышен лимит размера аудио")
-                                out.write(buf, 0, r)
+                    val fetched = coroutineScope {
+                        batch.map { segUrl ->
+                            async(Dispatchers.IO) {
+                                if (!ctx.isActive) throw CancellationException("HLS download cancelled")
+                                require(isSafePublicHttpsUrl(segUrl, vkHostsOnly = false)) { "Небезопасный URL сегмента HLS" }
+                                val req = Request.Builder().url(segUrl).header("User-Agent", "TuneArk/1.0").build()
+                                safeClient.newCall(req).execute().use { resp ->
+                                    if (!resp.isSuccessful) error("Ошибка сегмента HLS (HTTP ${resp.code})")
+                                    val bytes = resp.body?.bytes() ?: error("Пустой сегмент HLS")
+                                    if (bytes.size > 16 * 1024 * 1024) error("Сегмент HLS слишком большой")
+                                    bytes
+                                }
                             }
-                        }
+                        }.awaitAll()
+                    }
+                    for (segBytes in fetched) {
+                        written += segBytes.size
+                        if (written > MAX_AUDIO_BYTES) error("Превышен лимит размера аудио")
+                        out.write(segBytes)
+                        segIdx++
                     }
                     val now = System.currentTimeMillis()
-                    if (onProgress != null && (now - lastEmitMs >= 150L || segIdx + 1 == totalSegs)) {
+                    if (onProgress != null && (now - lastEmitMs >= 150L || segIdx >= totalSegs)) {
                         lastEmitMs = now
-                        onProgress(written, -1L, ((segIdx + 1).toFloat() / totalSegs.toFloat()).coerceIn(0f, 1f))
+                        onProgress(written, -1L, (segIdx.toFloat() / totalSegs.toFloat()).coerceIn(0f, 1f))
                     }
                 }
                 out.fd.sync()
@@ -760,7 +900,7 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
             onProgress?.invoke(0L, expectedLen, if (expectedLen > 0L) 0f else null)
             val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
             FileOutputStream(partFile).use { output ->
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(64 * 1024)
                 while (true) {
                     if (!ctx.isActive) throw CancellationException("Download cancelled")
                     if (System.currentTimeMillis() > deadlineMs) throw IOException("Превышено общее время загрузки файла")
@@ -900,7 +1040,7 @@ open class CoreAudioHealer(private val client: OkHttpClient) {
         onProgress?.invoke(finalWritten, expectedTotal, if (expectedTotal > 0L) (finalWritten.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 1f) else null)
         val deadlineMs = System.currentTimeMillis() + MAX_STREAM_WALL_MS
         FileOutputStream(resumeFile, append).use { output ->
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(64 * 1024)
             var total = finalWritten
             while (true) {
                 if (!ctx.isActive) throw CancellationException("Download cancelled")

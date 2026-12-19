@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -38,14 +42,21 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -69,10 +81,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.savewave.app.cast.LanCastDevice
+import com.savewave.app.cast.LanCastProtocol
 import com.savewave.app.media.LrcParser
 import com.savewave.app.player.PlaybackEngineState
 import com.savewave.desktop.media.DesktopLyricsResult
@@ -96,6 +112,12 @@ fun DesktopBottomPlayerDock(
     onVolumeChange: (Float) -> Unit,
     onSelectInspectorTab: (Int) -> Unit,
     onToggleInspector: () -> Unit,
+    castDevices: List<LanCastDevice> = emptyList(),
+    activeCastDevice: LanCastDevice? = null,
+    isDiscoveringCast: Boolean = false,
+    onDiscoverCast: () -> Unit = {},
+    onPlayOnCast: (LanCastDevice) -> Unit = {},
+    onStopCast: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val pal = LocalDesktopPalette.current
@@ -242,6 +264,141 @@ fun DesktopBottomPlayerDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End
             ) {
+                var speakersMenuOpen by remember { mutableStateOf(false) }
+                Box {
+                    DesktopTooltip(
+                        if (activeCastDevice != null) "Колонки: ${activeCastDevice.name}" else "Колонки (Яндекс Станция, Cast, DLNA)"
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val nextOpen = !speakersMenuOpen
+                                speakersMenuOpen = nextOpen
+                                if (nextOpen && castDevices.isEmpty() && !isDiscoveringCast) {
+                                    onDiscoverCast()
+                                }
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                if (activeCastDevice != null) Icons.Default.CastConnected else Icons.Default.Speaker,
+                                contentDescription = "Колонки",
+                                tint = if (activeCastDevice != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = speakersMenuOpen,
+                        onDismissRequest = { speakersMenuOpen = false },
+                        modifier = Modifier.widthIn(min = 260.dp, max = 320.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Колонки",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(
+                                onClick = { onDiscoverCast() },
+                                enabled = !isDiscoveringCast
+                            ) {
+                                if (isDiscoveringCast) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Поиск…")
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Обновить")
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        Column(
+                            modifier = Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())
+                        ) {
+                            if (castDevices.isEmpty()) {
+                                Text(
+                                    if (isDiscoveringCast) "Ищем Яндекс Станции, Cast и DLNA…"
+                                    else "Устройства не найдены.\nПроверьте общую Wi-Fi сеть и доступ «Локальная сеть».",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            } else {
+                                val groups = listOf(
+                                    LanCastProtocol.YANDEX_STATION to "Яндекс Станции",
+                                    LanCastProtocol.GOOGLE_CAST to "Google Cast",
+                                    LanCastProtocol.DLNA to "DLNA / UPnP"
+                                )
+                                groups.forEach { (proto, header) ->
+                                    val items = castDevices.filter { it.protocol == proto }
+                                    if (items.isNotEmpty()) {
+                                        Text(
+                                            header,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        )
+                                        items.forEach { dev ->
+                                            val isActive = activeCastDevice?.id == dev.id
+                                            DropdownMenuItem(
+                                                modifier = Modifier.semantics { selected = isActive },
+                                                text = {
+                                                    Column {
+                                                        Text(
+                                                            dev.name,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
+                                                        )
+                                                        Text(
+                                                            if (dev.modelName.isNotBlank()) "${dev.host} • ${dev.modelName}" else dev.host,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        if (proto == LanCastProtocol.YANDEX_STATION) Icons.Default.Speaker else Icons.Default.Cast,
+                                                        contentDescription = null,
+                                                        tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                trailingIcon = if (isActive) {
+                                                    { Icon(Icons.Default.Check, contentDescription = "Активно", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    speakersMenuOpen = false
+                                                    onPlayOnCast(dev)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (activeCastDevice != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Остановить трансляцию", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Stop, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    speakersMenuOpen = false
+                                    onStopCast()
+                                }
+                            )
+                        }
+                    }
+                }
                 DesktopTooltip("Текст песни (синхронный LRC)") {
                     IconButton(
                         onClick = { onSelectInspectorTab(1) },

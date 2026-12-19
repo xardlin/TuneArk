@@ -154,25 +154,30 @@ class LanDiscovery(
     companion object {
         private const val PEER_TTL_MS = 12_000L
 
-        fun findLocalLanIpv4(): String? = runCatching {
+        fun findLocalLanIpv4(): String? = findLanIpv4ForPeer(null)
+
+        fun findLanIpv4ForPeer(peerIp: String?): String? = runCatching {
             val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+            val targetPrefix = peerIp?.takeIf { it.count { c -> c == '.' } == 3 }?.substringBeforeLast('.')
             val candidates = mutableListOf<String>()
             while (ifaces.hasMoreElements()) {
                 val nif = ifaces.nextElement()
                 if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                val n = nif.name.lowercase()
+                if (n.contains("utun") || n.startsWith("tun") || n.startsWith("tap") || n.startsWith("ppp") || n.startsWith("wg")) continue
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val a = addrs.nextElement()
                     if (a is Inet4Address && !a.isLoopbackAddress) {
                         val ip = a.hostAddress
                         if (LanSyncProtocol.isLanIpv4(ip)) {
-                            if (ip.startsWith("192.168.")) return@runCatching ip
+                            if (targetPrefix != null && ip.startsWith("$targetPrefix.")) return@runCatching ip
                             candidates += ip
                         }
                     }
                 }
             }
-            candidates.firstOrNull()
+            candidates.firstOrNull { it.startsWith("192.168.") } ?: candidates.firstOrNull()
         }.getOrNull()
 
         private fun resolveBroadcastAddresses(): List<InetAddress> {

@@ -79,7 +79,8 @@ class DesktopTrackStore(
         val lastUpdateCheckMs: Long = 0L,
         val cachedUpdateVersion: String = "",
         val cachedUpdateUrl: String = "",
-        val cachedUpdateAssetUrl: String = ""
+        val cachedUpdateAssetUrl: String = "",
+        val stationSpkiPins: Map<String, String> = emptyMap()
     )
 
     private var localSettings: DesktopLocalSettings = loadLocalSettings()
