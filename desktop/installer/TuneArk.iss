@@ -29,7 +29,6 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename=TuneArk-Windows-x64-Setup
 Compression=lzma2/normal
@@ -66,9 +65,9 @@ procedure CloseRunningTuneArk();
 var
   ResultCode: Integer;
 begin
-  // Force-close running TuneArk and child helpers (e.g. SMTC) so DLLs are unlocked and no reboot is needed
+  // Force-close running TuneArk and child helpers (e.g. SMTC) so DLLs/JARs are unlocked before MSI uninstall or file copy
   Exec('taskkill.exe', '/IM TuneArk.exe /T /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  Sleep(1000);
 end;
 
 function UninstallLegacyMsiIfPresent(): String;
@@ -89,12 +88,14 @@ begin
       begin
         if RegQueryDWordValue(HKLM, SubKey, 'WindowsInstaller', IsMsi) and (IsMsi = 1) then
         begin
-          if (not Exec('msiexec.exe', '/x ' + Names[I] + ' /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
+          if (not Exec('msiexec.exe', '/x ' + Names[I] + ' /qn /norestart REBOOT=ReallySuppress', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
              ((ResultCode <> 0) and (ResultCode <> 1605) and (ResultCode <> 3010)) then
           begin
             Result := 'Не удалось удалить старую MSI-версию TuneArk (код ' + IntToStr(ResultCode) + '). Закройте другие установщики Windows и повторите попытку.';
             Exit;
           end;
+          if ResultCode = 3010 then
+            Log('Legacy MSI uninstall returned 3010 (reboot suppressed); continuing in-place install.');
         end;
       end;
     end;
