@@ -1,0 +1,152 @@
+TuneArk — Third-Party Software Notices
+=======================================
+
+TuneArk itself is licensed under the GNU General Public License v3.0 only
+(SPDX: GPL-3.0-only). See the LICENSE file in the repository root.
+
+This notice covers third-party libraries and native components declared in:
+- core/build.gradle.kts
+- app/build.gradle.kts
+- desktop/build.gradle.kts
+
+Because TuneArk links against TeamNewPipe/NewPipeExtractor (GPL-3.0), the
+combined work is distributed under GPL-3.0-only terms.
+
+------------------------------------------------------------------------
+1. Copyleft & Weak-Copyleft Components
+------------------------------------------------------------------------
+
+* NewPipeExtractor (com.github.TeamNewPipe:NewPipeExtractor:v0.27.1)
+  - Modules: :core, :app, :desktop
+  - License: GNU General Public License v3.0 (GPL-3.0-or-later / GPL-3.0)
+  - Source:  https://github.com/TeamNewPipe/NewPipeExtractor
+  - Note:    Triggers GPL-3.0 compliance for distributed TuneArk binaries.
+
+* libmpv (Windows bundled binary: desktop/appResources/windows/libmpv-2.dll)
+  - Module:  :desktop (runtime native dependency, excluded from Git)
+  - Version: v0.42.0-269-gafd386480
+  - License: LGPL-2.1-or-later (per build configuration / LGPL string present;
+             no --enable-gpl or --enable-nonfree flags detected in the bundled
+             Windows DLL build; upstream mpv itself supports LGPL-2.1+ or
+             GPL-2.0+ depending on build flags).
+  - Source:  https://mpv.io/ | https://github.com/mpv-player/mpv
+  - Note:    Verify configure flags on every packaged release artifact
+             (Windows DLL, macOS dylib, Linux shared library) before publishing.
+
+* jaudiotagger (com.github.Adonai:jaudiotagger:2.3.15)
+  - Modules: :app, :desktop
+  - License: GNU Lesser General Public License v2.1 (LGPL-2.1)
+  - Source:  https://bitbucket.org/ijabz/jaudiotagger (fork: https://github.com/Adonai/jaudiotagger)
+
+* AndroidLibXrayLite / Xray-core (app/libs/libv2ray.aar)
+  - Module:  :app (local AAR binary, excluded from Git)
+  - License: Mozilla Public License 2.0 (MPL-2.0)
+  - Source:  https://github.com/2dust/AndroidLibXrayLite | https://github.com/XTLS/Xray-core
+  - Note:    Optional built-in SOCKS5 proxy runtime; not required for offline playback.
+
+* Java Native Access / JNA (net.java.dev.jna:jna:5.15.0)
+  - Module:  :desktop
+  - License: Dual-licensed under Apache-2.0 OR LGPL-2.1-or-later
+  - Source:  https://github.com/java-native-access/jna
+
+------------------------------------------------------------------------
+2. Permissive Components (MIT)
+------------------------------------------------------------------------
+
+* songprint (com.github.hitenpatel:songprint:0.1.0)
+  - Modules: :core, :app
+  - License: MIT License
+  - Source:  https://github.com/hitenpatel/songprint
+
+* dbus-java (com.github.hypfvieh:dbus-java-core:5.1.1,
+             com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.1.1)
+  - Module:  :desktop
+  - License: MIT License
+  - Source:  https://github.com/hypfvieh/dbus-java
+
+* SLF4J NOP Binding (org.slf4j:slf4j-nop:2.0.16)
+  - Module:  :desktop
+  - License: MIT License
+  - Source:  https://www.slf4j.org/
+
+------------------------------------------------------------------------
+3. Permissive Components (Apache-2.0 & Desugar GPL-2.0+Classpath Exception)
+------------------------------------------------------------------------
+
+* OkHttp & MockWebServer (com.squareup.okhttp3:okhttp:4.12.0,
+                          com.squareup.okhttp3:mockwebserver:4.12.0 [test])
+  - Modules: :core, :app, :desktop
+  - License: Apache License 2.0
+  - Source:  https://github.com/square/okhttp
+
+* ZXing Core (com.google.zxing:core:3.5.3)
+  - Module:  :core
+  - License: Apache License 2.0
+  - Source:  https://github.com/zxing/zxing
+
+* Kotlinx Libraries:
+  - org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1 (:core)
+  - org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1 (:app)
+  - org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1 (:desktop)
+  - org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1 (test)
+  - org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3 (:core, :app, :desktop)
+  - License: Apache License 2.0
+  - Source:  https://github.com/Kotlin/kotlinx.coroutines
+             https://github.com/Kotlin/kotlinx.serialization
+
+* Jetpack Compose Multiplatform / Compose BOM & Material 3:
+  - org.jetbrains.compose (1.7.1: desktop.currentOs, material3,
+                           materialIconsExtended, desktop.uiTestJUnit4 [test])
+  - androidx.compose:compose-bom:2024.11.00 (ui, ui-graphics,
+    ui-tooling-preview, ui-tooling [debug], material3, material-icons-extended)
+  - Modules: :app, :desktop
+  - License: Apache License 2.0
+  - Source:  https://github.com/JetBrains/compose-multiplatform
+             https://developer.android.com/jetpack/compose
+
+* AndroidX Libraries (:app):
+  - androidx.core:core-ktx:1.15.0
+  - androidx.activity:activity-compose:1.9.3
+  - androidx.lifecycle:lifecycle-runtime-ktx:2.8.7
+  - androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7
+  - androidx.concurrent:concurrent-futures-ktx:1.2.0
+  - androidx.work:work-runtime-ktx:2.10.0
+  - androidx.security:security-crypto:1.1.0-alpha06
+  - androidx.test.ext:junit:1.2.1 (androidTest)
+  - androidx.test:runner:1.6.2 (androidTest)
+  - License: Apache License 2.0
+  - Source:  https://developer.android.com/jetpack/androidx
+
+* AndroidX Media3 (:app):
+  - androidx.media3:media3-exoplayer:1.4.1
+  - androidx.media3:media3-exoplayer-hls:1.4.1
+  - androidx.media3:media3-datasource-okhttp:1.4.1
+  - androidx.media3:media3-session:1.4.1
+  - androidx.media3:media3-common:1.4.1
+  - License: Apache License 2.0
+  - Source:  https://github.com/androidx/media
+
+* Core Library Desugaring (:app):
+  - com.android.tools:desugar_jdk_libs_nio:2.1.4
+  - License: GNU General Public License v2.0 with Classpath Exception
+             (GPL-2.0-only WITH Classpath-exception-2.0)
+  - Source:  https://github.com/google/desugar_jdk_libs
+
+------------------------------------------------------------------------
+4. Test-Only Dependencies
+------------------------------------------------------------------------
+
+* JUnit 4 (junit:junit:4.13.2)
+  - Modules: :core, :app, :desktop
+  - License: Eclipse Public License 1.0 (EPL-1.0)
+  - Source:  https://junit.org/junit4/
+
+------------------------------------------------------------------------
+Notes
+------------------------------------------------------------------------
+- TuneArk does not include user credentials, API tokens, or proprietary
+  streaming service keys. Users connect only their own accounts/playlists.
+- TuneArk is not affiliated with Yandex, VK, Zvuk, Spotify, Deezer,
+  SoundCloud, Apple Music, or YouTube.
+- Full license texts for transitive dependencies are available from their
+  respective upstream repositories and JAR/AAR META-INF directories.

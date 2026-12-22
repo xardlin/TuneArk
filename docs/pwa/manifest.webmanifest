@@ -1,0 +1,25 @@
+{
+  "name": "TuneArk",
+  "short_name": "TuneArk",
+  "description": "Офлайн-музыка для iPhone (без App Store и 7-дневного переподписания): локальные файлы и OpenSubsonic / Navidrome.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070B14",
+  "theme_color": "#070B14",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "../assets/tuneark-avatar.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "../assets/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    }
+  ]
+}

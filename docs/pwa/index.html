@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TuneArk — плеер для iPhone</title>
+  <meta name="description" content="TuneArk PWA для iPhone: офлайн-файлы и OpenSubsonic / Navidrome без App Store и 7-дневного переподписания.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TuneArk">
+  <meta name="theme-color" content="#070B14">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="../assets/favicon.png">
+  <link rel="apple-touch-icon" href="../assets/tuneark-avatar.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../assets/tuneark-avatar.png" alt="TuneArk" class="brand-icon">
+        <div>
+          <div class="brand-title">TuneArk</div>
+          <div id="status-sub" class="brand-sub">iPhone PWA · Офлайн готов</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-theme" class="icon-btn" type="button" title="Тема Nothing OS / Aurora" aria-label="Сменить тему">◐</button>
+        <label class="icon-btn file-label" title="Добавить аудиофайлы">
+          ＋
+          <input id="file-import" type="file" accept="audio/*,.mp3,.m4a,.flac,.wav,.aac,.alac" multiple hidden>
+        </label>
+      </div>
+    </header>
+
+    <main id="view-container" class="content">
+      <section id="tab-home" class="tab-panel active">
+        <div class="hero-card">
+          <div class="hero-kicker">ВАША МУЗЫКА · БЕЗ ПОДПИСОК</div>
+          <h1 id="home-greeting">Добро пожаловать</h1>
+          <p id="home-stats" class="muted">Добавьте аудиофайлы с iPhone или подключите свой сервер Navidrome / OpenSubsonic.</p>
+          <div class="row gap8">
+            <label class="btn primary">
+              Выбрать файлы
+              <input id="file-import-hero" type="file" accept="audio/*,.mp3,.m4a,.flac,.wav,.aac,.alac" multiple hidden>
+            </label>
+            <button id="btn-go-server" class="btn ghost" type="button">Сервер</button>
+            <button id="btn-shuffle-all" class="btn ghost" type="button">Вперемешку</button>
+          </div>
+        </div>
+
+        <div id="install-hint" class="glass-card note-card hidden">
+          <strong>Как установить на iPhone без App Store и 7 дней:</strong>
+          <span>Нажмите «Поделиться» → «На экран „Домой“».</span>
+        </div>
+
+        <div class="section-head">
+          <h2>Быстрый доступ</h2>
+          <span id="offline-meter" class="pill-badge">0 треков</span>
+        </div>
+        <div id="home-quick" class="quick-grid"></div>
+
+        <div class="section-head"><h2>Недавно добавленные</h2></div>
+        <div id="home-recent" class="track-list"></div>
+      </section>
+
+      <section id="tab-library" class="tab-panel">
+        <div class="section-head">
+          <h2 id="lib-title">Медиатека</h2>
+          <div class="row gap6">
+            <button id="btn-lib-back" class="btn sm ghost hidden" type="button">← Назад</button>
+            <button id="btn-lib-play" class="btn sm primary" type="button">Играть</button>
+          </div>
+        </div>
+        <div id="lib-playlists" class="chip-row"></div>
+        <input id="lib-search" class="field" type="search" placeholder="Поиск трека или исполнителя…">
+        <div id="lib-tracks" class="track-list"></div>
+      </section>
+
+      <section id="tab-server" class="tab-panel">
+        <div class="glass-card stack gap10">
+          <h2>OpenSubsonic / Navidrome</h2>
+          <p class="muted small">
+            Подключите свой HTTPS-сервер (рекомендуется) для стриминга, лайков и офлайн-сохранения.
+            Пароль НЕ сохраняется — в памяти и хранилище остаётся только солёный токен.
+          </p>
+          <input id="sub-url" class="field" type="url" placeholder="https://music.example.com" autocomplete="url">
+          <input id="sub-user" class="field" type="text" placeholder="Логин" autocomplete="username">
+          <input id="sub-pass" class="field" type="password" placeholder="Пароль (используется один раз для токена)" autocomplete="current-password">
+          <div class="row gap8 wrap">
+            <button id="btn-sub-connect" class="btn primary" type="button">Подключить и загрузить</button>
+            <button id="btn-sub-sync" class="btn ghost" type="button">Обновить</button>
+            <button id="btn-sub-logout" class="btn danger" type="button">Сбросить</button>
+          </div>
+          <p class="muted tiny">
+            Важно для iOS Safari: адрес сервера Subsonic / Navidrome должен начинаться с <code>https://</code> —
+            браузер блокирует небезопасные <code>http://</code> адреса в локальной сети (Mixed Content).
+            На сервере Navidrome также должен быть разрешён CORS для origin этого сайта.
+            Офлайн-кэш браузера на iOS может очищаться системой при нехватке памяти.
+          </p>
+        </div>
+
+        <div class="glass-card stack gap8">
+          <h3>Импорт с iPhone</h3>
+          <p class="muted small">Поддерживаются MP3, M4A, AAC, FLAC, WAV, ALAC. Формат .ogg на iOS Safari не поддерживается.</p>
+          <div id="storage-info" class="muted tiny">Хранилище: расчёт…</div>
+        </div>
+      </section>
+
+      <section id="tab-player" class="tab-panel">
+        <div class="player-full">
+          <div class="cover-wrap">
+            <img id="fp-cover" src="../assets/tuneark-avatar.png" alt="Обложка" class="fp-cover">
+          </div>
+          <div class="fp-meta">
+            <div id="fp-title" class="fp-title">Ничего не играет</div>
+            <div id="fp-artist" class="fp-artist">Выберите трек в медиатеке</div>
+          </div>
+          <input id="fp-seek" class="seek-slider" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+          <div class="row between muted tiny">
+            <span id="fp-pos">0:00</span>
+            <span id="fp-dur">0:00</span>
+          </div>
+          <div class="fp-controls">
+            <button id="fp-shuffle" class="icon-btn" type="button" title="Вперемешку">⇄</button>
+            <button id="fp-prev" class="icon-btn lg" type="button" aria-label="Предыдущий">⏮</button>
+            <button id="fp-play" class="icon-btn xl primary" type="button" aria-label="Играть / Пауза">▶</button>
+            <button id="fp-next" class="icon-btn lg" type="button" aria-label="Следующий">⏭</button>
+            <button id="fp-like" class="icon-btn" type="button" title="Нравится">♡</button>
+          </div>
+          <button id="fp-save-offline" class="btn ghost hidden" type="button">Сохранить офлайн</button>
+        </div>
+      </section>
+    </main>
+
+    <div id="mini-player" class="mini-player hidden">
+      <img id="mp-cover" src="../assets/tuneark-avatar.png" alt="" class="mp-cover">
+      <div class="mp-meta">
+        <div id="mp-title" class="mp-title">—</div>
+        <div id="mp-artist" class="mp-artist">—</div>
+      </div>
+      <button id="mp-play" class="icon-btn" type="button" aria-label="Играть / Пауза">▶</button>
+      <button id="mp-next" class="icon-btn" type="button" aria-label="Следующий">⏭</button>
+    </div>
+
+    <nav class="bottom-nav" aria-label="Навигация">
+      <button class="nav-btn active" data-tab="home" type="button">Главная</button>
+      <button class="nav-btn" data-tab="library" type="button">Треки</button>
+      <button class="nav-btn" data-tab="server" type="button">Сервер</button>
+      <button class="nav-btn" data-tab="player" type="button">Плеер</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <!-- Single persistent <audio> element (no crossOrigin attr) for reliable iOS background advance -->
+  <audio id="ta-audio" playsinline preload="auto"></audio>
+  <script src="./md5.js"></script>
+  <script src="./db.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
