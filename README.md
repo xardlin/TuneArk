@@ -7,6 +7,7 @@
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/xardlin/TuneArk?color=22d3ee&label=Release" /></a>
     <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20PWA-0f172a" />
     <a href="https://t.me/tuneark"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-%40tuneark-26A5E4?logo=telegram" /></a>
+    <a href="https://t.me/+LpprjTt1bf84MDgy"><img alt="Community" src="https://img.shields.io/badge/Telegram-%D0%A1%D0%BE%D0%BE%D0%B1%D1%89%D0%B5%D1%81%D1%82%D0%B2%D0%BE-0284c7?logo=telegram" /></a>
   </p>
   <p>
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><strong>Скачать релиз</strong></a> ·
@@ -73,7 +74,7 @@
 - **Никакой телеметрии и скрытой отправки ключей:** токены и настройки хранятся локально на вашем устройстве; опциональная облачная синхронизация использует сквозное шифрование (на сервер уходит только шифртекст).
 - **Свой прокси и системный VPN:** поддерживаются пользовательские `SOCKS5` / `HTTP`-прокси, а при активном системном VPN резервный канал автоматически ставится на паузу.
 - **Проверка подлинности:** сверяйте контрольные суммы релизов с `SHA256SUMS.txt` и подписанным манифестом `release-manifest.json.sig`.
-- **Обратная связь и уязвимости:** см. [SECURITY.md](SECURITY.md), баг-репорты — в [GitHub Issues](https://github.com/xardlin/TuneArk/issues) или [@tunearkbot](https://t.me/tunearkbot).
+- **Обратная связь и уязвимости:** см. [SECURITY.md](SECURITY.md), баг-репорты и обсуждения — в [сообществе Telegram](https://t.me/+LpprjTt1bf84MDgy), [GitHub Issues](https://github.com/xardlin/TuneArk/issues) или [@tunearkbot](https://t.me/tunearkbot).
 
 ---
 
