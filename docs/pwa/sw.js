@@ -1,7 +1,7 @@
 /* TuneArk iOS PWA Service Worker — static app shell ONLY.
  * Never intercepts Range requests, audio streams, or authenticated /rest/* URLs.
  */
-const SHELL_CACHE = "tuneark-pwa-shell-v1";
+const SHELL_CACHE = "tuneark-pwa-shell-v2";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -47,15 +47,14 @@ self.addEventListener("fetch", (event) => {
   if (/\.(mp3|m4a|flac|wav|ogg|opus|aac|alac)(\?|$)/i.test(url.pathname)) return;
 
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((resp) => {
+    fetch(req)
+      .then((resp) => {
         if (resp && resp.ok && resp.type === "basic" && resp.status === 200) {
           const copy = resp.clone();
           caches.open(SHELL_CACHE).then((c) => c.put(req, copy)).catch(() => {});
         }
         return resp;
-      }).catch(() => cached || Response.error());
-    })
+      })
+      .catch(() => caches.match(req).then((cached) => cached || Response.error()))
   );
 });

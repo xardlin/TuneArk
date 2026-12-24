@@ -21,10 +21,14 @@
     activeObjectUrl: null,
     nextObjectUrl: null,
     nextTrackId: null,
+    nextQueueIdx: -1,
+    queueGen: 0,
+    preloadReqId: 0,
     seeking: false
   };
 
-  const $ = (id) => document.getElementById(id);
+  const hasDom = typeof document !== "undefined" && typeof document.getElementById === "function";
+  const $ = (id) => (hasDom ? document.getElementById(id) : null);
   const audio = $("ta-audio");
 
   function loadAuth() {
@@ -94,42 +98,69 @@
     return sub;
   }
 
-  function mapSubSong(s, playlistId) {
+  function trackInPlaylist(tr, pid) {
+    if (!pid) return true;
+    if (Array.isArray(tr.playlistIds) && tr.playlistIds.includes(pid)) return true;
+    return tr.playlistId === pid;
+  }
+
+  function mergeSubSongRecord(existing, s, playlistId, nowMs) {
+    const prevIds = Array.isArray(existing && existing.playlistIds)
+      ? existing.playlistIds.slice()
+      : (existing && existing.playlistId ? [existing.playlistId] : []);
+    if (!prevIds.includes(playlistId)) prevIds.push(playlistId);
     return {
       id: `sub_${s.id}`,
       subId: String(s.id),
-      playlistId,
+      playlistId: existing && existing.playlistId ? existing.playlistId : playlistId,
+      playlistIds: prevIds,
       title: (s.title || "Без названия").trim(),
       artist: (s.artist || "Неизвестный").trim(),
       album: (s.album || "").trim(),
       durationSec: Number(s.duration) || 0,
       coverArtId: s.coverArt ? String(s.coverArt) : "",
       source: "subsonic",
-      offline: false,
-      addedAt: Date.now()
+      offline: Boolean(existing && existing.offline),
+      addedAt: (existing && existing.addedAt) || nowMs
     };
+  }
+
+  function mapSubSong(s, playlistId) {
+    return mergeSubSongRecord(null, s, playlistId, Date.now());
   }
 
   async function syncSubsonic(auth) {
     showToast("Синхронизация с сервером…", 4000);
     await subCall(auth, "ping");
+    const existingTracks = await TuneArkDb.getAll("tracks");
+    const existingById = new Map();
+    for (const tr of existingTracks || []) existingById.set(tr.id, tr);
+
     const plResp = await subCall(auth, "getPlaylists");
     const pls = ((plResp.playlists && plResp.playlists.playlist) || []).slice(0, 25);
     const savedPlaylists = [];
-    const savedTracks = [];
+    const mergedTracks = new Map();
+    const nowMs = Date.now();
     for (const p of pls) {
       const pid = `sub_pl_${p.id}`;
       savedPlaylists.push({ id: pid, name: p.name || "Плейлист", source: "subsonic" });
-      await TuneArkDb.putItem("playlists", { id: pid, name: p.name || "Плейлист", source: "subsonic" });
       try {
         const d = await subCall(auth, "getPlaylist", { id: p.id });
         const entries = (d.playlist && d.playlist.entry) || [];
         for (const s of entries) {
-          const item = mapSubSong(s, pid);
-          savedTracks.push(item);
-          await TuneArkDb.putItem("tracks", item);
+          const id = `sub_${s.id}`;
+          const base = mergedTracks.get(id) || existingById.get(id) || null;
+          const item = mergeSubSongRecord(base, s, pid, nowMs);
+          mergedTracks.set(id, item);
         }
       } catch {}
+    }
+    if (typeof TuneArkDb.putItemsBatch === "function") {
+      await TuneArkDb.putItemsBatch("playlists", savedPlaylists);
+      await TuneArkDb.putItemsBatch("tracks", Array.from(mergedTracks.values()));
+    } else {
+      for (const pl of savedPlaylists) await TuneArkDb.putItem("playlists", pl);
+      for (const tr of mergedTracks.values()) await TuneArkDb.putItem("tracks", tr);
     }
     try {
       const starred = await subCall(auth, "getStarred2");
@@ -138,7 +169,7 @@
       localStorage.setItem(LIKES_KEY, JSON.stringify(Array.from(state.likedIds)));
     } catch {}
     await reloadLibrary();
-    showToast(`Готово: ${savedPlaylists.length} плейлистов, ${savedTracks.length} треков`);
+    showToast(`Готово: ${savedPlaylists.length} плейлистов, ${mergedTracks.size} треков`);
   }
 
   function resolveTrackCover(tr) {
@@ -166,20 +197,31 @@
     }
   }
 
-  async function preloadNextTrack() {
-    if (state.nextObjectUrl) {
+  function clearPreload() {
+    if (state.nextObjectUrl && state.nextObjectUrl !== state.activeObjectUrl) {
       releaseUrl(state.nextObjectUrl);
-      state.nextObjectUrl = null;
-      state.nextTrackId = null;
     }
+    state.nextObjectUrl = null;
+    state.nextTrackId = null;
+    state.nextQueueIdx = -1;
+  }
+
+  async function preloadNextTrack() {
+    const reqId = ++state.preloadReqId;
+    const gen = state.queueGen;
+    clearPreload();
     const nextIdx = pickNextIndex(false);
     const nextTr = nextIdx >= 0 ? state.queue[nextIdx] : null;
     if (!nextTr) return;
     const res = await resolveTrackSrc(nextTr);
-    if (res) {
-      state.nextTrackId = nextTr.id;
-      state.nextObjectUrl = res.url;
+    if (!res) return;
+    if (reqId !== state.preloadReqId || gen !== state.queueGen || state.queue[nextIdx] !== nextTr) {
+      if (res.isBlob && res.url !== state.activeObjectUrl) releaseUrl(res.url);
+      return;
     }
+    state.nextTrackId = nextTr.id;
+    state.nextQueueIdx = nextIdx;
+    state.nextObjectUrl = res.url;
   }
 
   function pickNextIndex(manual) {
@@ -221,9 +263,15 @@
   async function playQueueAt(queue, idx) {
     const tr = queue[idx];
     if (!tr) return;
+    const gen = ++state.queueGen;
     state.queue = queue.slice();
     state.queueIdx = idx;
+    clearPreload();
     const srcInfo = await resolveTrackSrc(tr);
+    if (gen !== state.queueGen) {
+      if (srcInfo && srcInfo.isBlob && srcInfo.url !== state.activeObjectUrl) releaseUrl(srcInfo.url);
+      return;
+    }
     if (!srcInfo) {
       showToast("Нет локального файла или подключения к серверу");
       return;
@@ -232,7 +280,7 @@
     state.activeObjectUrl = srcInfo.isBlob ? srcInfo.url : null;
     audio.src = srcInfo.url;
     audio.play().catch((err) => showToast(`Ошибка воспроизведения: ${err.message || err}`));
-    if (oldUrl && oldUrl !== state.activeObjectUrl) releaseUrl(oldUrl);
+    if (oldUrl && oldUrl !== state.activeObjectUrl && oldUrl !== state.nextObjectUrl) releaseUrl(oldUrl);
     renderPlayer(tr);
     updateMediaSession(tr);
     preloadNextTrack().catch(() => {});
@@ -240,10 +288,15 @@
 
   function advanceFromEndedSync() {
     /* CRITICAL iOS Safari rule: NO await inside `ended` handler before audio.play()! */
-    const nextIdx = pickNextIndex(false);
+    const hasValidPreload = state.nextQueueIdx >= 0 &&
+      state.nextQueueIdx < state.queue.length &&
+      state.nextObjectUrl &&
+      state.queue[state.nextQueueIdx] &&
+      state.queue[state.nextQueueIdx].id === state.nextTrackId;
+    const nextIdx = hasValidPreload ? state.nextQueueIdx : pickNextIndex(false);
     if (nextIdx < 0) return;
     const nextTr = state.queue[nextIdx];
-    const readyUrl = state.nextTrackId === nextTr.id ? state.nextObjectUrl : null;
+    const readyUrl = hasValidPreload ? state.nextObjectUrl : null;
     const fallbackUrl = !readyUrl && nextTr.source === "subsonic" && state.auth && nextTr.subId
       ? buildSubUrl(state.auth, "stream", { id: nextTr.subId })
       : null;
@@ -257,6 +310,8 @@
     state.activeObjectUrl = url.startsWith("blob:") ? url : null;
     state.nextObjectUrl = null;
     state.nextTrackId = null;
+    state.nextQueueIdx = -1;
+    state.preloadReqId++;
     audio.src = url;
     audio.play().catch(() => {});
     if (oldUrl && oldUrl !== state.activeObjectUrl) releaseUrl(oldUrl);
@@ -394,7 +449,7 @@
       .concat(state.playlists.map((p) => ({
         id: p.id,
         name: p.name,
-        sub: `${state.tracks.filter((t) => t.playlistId === p.id).length} тр.`
+        sub: `${state.tracks.filter((t) => trackInPlaylist(t, p.id)).length} тр.`
       })));
     tiles.slice(0, 6).forEach((pl) => {
       const btn = document.createElement("button");
@@ -428,7 +483,7 @@
     });
     const q = ($("lib-search").value || "").trim().toLowerCase();
     const list = state.tracks.filter((t) =>
-      (!state.selectedPlaylistId || t.playlistId === state.selectedPlaylistId) &&
+      trackInPlaylist(t, state.selectedPlaylistId) &&
       (!q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q))
     );
     $("lib-title").textContent = state.selectedPlaylistId
@@ -454,7 +509,7 @@
     $("file-import-hero").onchange = (e) => importFiles(e.target.files);
     $("lib-search").oninput = renderLibrary;
     $("btn-lib-play").onclick = () => {
-      const list = state.tracks.filter((t) => !state.selectedPlaylistId || t.playlistId === state.selectedPlaylistId);
+      const list = state.tracks.filter((t) => trackInPlaylist(t, state.selectedPlaylistId));
       if (list.length) playQueueAt(list, 0);
     };
     const togglePlay = () => {
@@ -473,6 +528,7 @@
     $("mp-next").onclick = () => { const n = pickNextIndex(true); if (n >= 0) playQueueAt(state.queue, n); };
     $("fp-shuffle").onclick = () => {
       state.shuffle = !state.shuffle;
+      state.queueGen++;
       $("fp-shuffle").classList.toggle("active-toggle", state.shuffle);
       preloadNextTrack().catch(() => {});
     };
@@ -557,5 +613,19 @@
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
 
-  init();
+  if (typeof globalThis !== "undefined") {
+    globalThis.TuneArkPwa = {
+      state,
+      mergeSubSongRecord,
+      trackInPlaylist,
+      syncSubsonic,
+      preloadNextTrack,
+      advanceFromEndedSync,
+      clearPreload
+    };
+  }
+
+  if (hasDom && audio) {
+    init();
+  }
 })();

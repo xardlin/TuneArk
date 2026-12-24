@@ -111,6 +111,7 @@ combined work is distributed under GPL-3.0-only terms.
   - androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7
   - androidx.concurrent:concurrent-futures-ktx:1.2.0
   - androidx.work:work-runtime-ktx:2.10.0
+  - androidx.profileinstaller:profileinstaller:1.4.1
   - androidx.security:security-crypto:1.1.0-alpha06
   - androidx.test.ext:junit:1.2.1 (androidTest)
   - androidx.test:runner:1.6.2 (androidTest)

@@ -6,7 +6,8 @@
 
   function openDb() {
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
+    const pending = new Promise((resolve, reject) => {
+      let rejected = false;
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -14,10 +15,33 @@
         if (!db.objectStoreNames.contains("playlists")) db.createObjectStore("playlists", { keyPath: "id" });
         if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        if (rejected) {
+          try { db.close(); } catch {}
+          return;
+        }
+        const reset = () => { if (dbPromise === pending) dbPromise = null; };
+        db.onclose = reset;
+        db.onversionchange = () => {
+          try { db.close(); } catch {}
+          reset();
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        rejected = true;
+        if (dbPromise === pending) dbPromise = null;
+        reject(req.error);
+      };
+      req.onblocked = () => {
+        rejected = true;
+        if (dbPromise === pending) dbPromise = null;
+        reject(new Error("IndexedDB blocked"));
+      };
     });
-    return dbPromise;
+    dbPromise = pending;
+    return pending;
   }
 
   async function txRun(storeName, mode, fn) {
@@ -39,6 +63,13 @@
   async function putItem(storeName, item) {
     return txRun(storeName, "readwrite", (s) => s.put(item));
   }
+  async function putItemsBatch(storeName, items) {
+    if (!items || !items.length) return;
+    return txRun(storeName, "readwrite", (s) => {
+      for (const item of items) s.put(item);
+      return items.length;
+    });
+  }
   async function deleteItem(storeName, key) {
     return txRun(storeName, "readwrite", (s) => s.delete(key));
   }
@@ -58,5 +89,5 @@
     return { usage: 0, quota: 0 };
   }
 
-  root.TuneArkDb = { openDb, getAll, putItem, deleteItem, putBlob, getBlob, deleteBlob, estimateUsage };
+  root.TuneArkDb = { openDb, getAll, putItem, putItemsBatch, deleteItem, putBlob, getBlob, deleteBlob, estimateUsage };
 })(typeof globalThis !== "undefined" ? globalThis : this);
