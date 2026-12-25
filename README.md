@@ -2,7 +2,7 @@
   <img src="docs/assets/tuneark-avatar.png" alt="TuneArk" width="112" height="112" />
   <h1>TuneArk</h1>
   <p><strong>Твоя музыка, которую никто не отнимет.</strong><br/>
-  Бесплатный кроссплатформенный офлайн-плеер и менеджер медиатеки для <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
+  Импорт плейлистов и музыки из <b>VK, Яндекс Музыки, YouTube, SoundCloud, Звук, Spotify, Deezer и Apple Music</b> в единую офлайн-медиатеку для <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
   <p>
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/xardlin/TuneArk?color=22d3ee&label=Release" /></a>
     <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20PWA-0f172a" />
@@ -43,17 +43,17 @@
 
 ---
 
-## Скачать готовую версию (v2.2.16)
+## Скачать готовую версию (v2.2.17)
 
 Все подписанные сборки и `SHA256SUMS.txt` публикуются в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и в официальном Telegram-канале **[@tuneark](https://t.me/tuneark)**.
 
 | Платформа | Файл | Ключевые особенности |
 | :--- | :--- | :--- |
-| **Android (8.0+, полная)** | `TuneArk-v2.2.16-Android.apk` | Фоновый Shazam прямо из шторки (фикс Android 14–17 / OxygenOS, новая фирменная иконка плитки, таймаут 28 с и всплывающее уведомление), дедуп виджета «Мне нравится», строгий контроль бэкапов в `TrackStore` |
-| **TuneArk Player (RuStore Lite, ~3.5 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.16.apk` | **0 рекламы, 0 подписок, 0 трекеров**, холодный старт ~250 мс; исправлена утечка `MediaController` и сжатие обложки виджета (`<=256px RGB_565`) |
-| **Android TV (отдельное приложение)** | `TuneArk-v2.2.16-AndroidTV.apk` | Починено переключение облачных треков после «Подбираем поток…» (`vpn_seed.json`, повторный поиск после подключения канала), скрытие устаревшей обложки при загрузке и вкладка «Текст» без обрезки |
-| **Windows (x64)** | `TuneArk-v2.2.16-Windows-x64-Portable.zip` | `libmpv`, Windows SMTC, Drag-and-Drop; запись тегов до атомарной замены файла с откатом при сбое обновления медиатеки |
-| **macOS (Apple Silicon M1–M4+)** | `TuneArk-vX.Y.Z-macOS-AppleSilicon-arm64.dmg` | Нативный Compose Desktop, горячие клавиши, LAN & E2EE Sync |
+| **Android (8.0+, полная)** | `TuneArk-v2.2.17-Android.apk` | Улучшенная «Волна дня» (точный подбор артистов, отсев караоке/трибьютов/8D/sped-up и `[Unknown Artist]`, быстрое скрытие дизлайков), автосинк ★ из OpenSubsonic/Vavio/Feishin в Music Assistant и `Bot Inbox` |
+| **TuneArk Player (RuStore Lite, ~3.5 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.17.apk` | **0 рекламы, 0 подписок, 0 трекеров**, холодный старт ~250 мс; стабильный виджет и `MediaController` |
+| **Android TV (отдельное приложение)** | `TuneArk-v2.2.17-AndroidTV.apk` | Единая облачная очередь, переключение потоков, скрытие устаревшей обложки при загрузке и вкладка «Текст» без обрезки |
+| **Windows (x64)** | `TuneArk-v2.2.17-Windows-x64-Portable.zip` | `libmpv`, качество/битрейт/формат/частота и быстрые действия в панели «Сейчас играет», сортировка и быстрый алфавитный скролл в медиатеке, автосинк ★ из Vavio/Feishin в MA и `Bot Inbox` |
+| **macOS (Apple Silicon M1–M4+)** | `TuneArk-v2.2.17-macOS-AppleSilicon-arm64.dmg` | Нативный Compose Desktop, `libmpv`, качество/битрейт/формат в инспекторе, сортировка и быстрый алфавитный скролл, автосинк ★ из Vavio/Feishin в MA и `Bot Inbox` |
 | **Linux (Ubuntu / Debian x64)** | `TuneArk-vX.Y.Z-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
 | **iPhone (iOS 17+ / 18+)** | [Веб-приложение PWA](https://xardlin.github.io/TuneArk/pwa/) | Без App Store и переподписания: Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
 
