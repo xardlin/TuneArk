@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TuneArk — офлайн-музыка для Android, Windows, macOS, Linux и iPhone</title>
+  <title>TuneArk — один плеер для всей музыки (Android, TV, Windows, macOS, PWA)</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
-  <meta name="description" content="Импорт плейлистов и музыки из VK, Яндекс Музыки, YouTube, SoundCloud, Звук, Spotify, Deezer и Apple Music в единую офлайн-медиатеку без рекламы и подписок.">
-  <meta property="og:title" content="TuneArk — твоя музыка, которую никто не отнимет">
-  <meta property="og:description" content="Локальные аудиофайлы, 10-полосный PEQ, Navidrome / Music Assistant и перенос плейлистов на Android, Desktop и iPhone PWA.">
+  <meta name="description" content="Бесплатный нативный плеер без рекламы и подписок: локальные файлы, WebDAV E2EE, Navidrome, Music Assistant, восстановление плейлистов, PEQ/AutoEQ, LRC и трансляция на колонки и ТВ.">
+  <meta property="og:title" content="TuneArk — один плеер для всей музыки">
+  <meta property="og:description" content="Compose + libmpv, без рекламы и подписок: Android, Android TV, Windows, macOS, iPhone PWA. Navidrome, WebDAV E2EE, PEQ/AutoEQ, LRC, Glagol/Cast/DLNA.">
   <meta property="og:image" content="https://xardlin.github.io/TuneArk/assets/tuneark-avatar.png">
   <style>
     :root {
@@ -40,7 +40,7 @@
     a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
     .hero { text-align: center; padding: 28px 16px 36px; }
     h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.12; margin: 0 0 14px; }
-    .lead { max-width: 680px; margin: 0 auto 28px; color: var(--muted); font-size: 18px; }
+    .lead { max-width: 700px; margin: 0 auto 28px; color: var(--muted); font-size: 18px; }
     .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
     .btn {
       display: inline-block;
@@ -102,10 +102,10 @@
     </header>
 
     <section class="hero">
-      <h1>Твоя музыка, которую никто не отнимет</h1>
-      <p class="lead">Импорт плейлистов и музыки из VK, Яндекс Музыки, YouTube, SoundCloud, Звук, Spotify, Deezer и Apple Music в единую офлайн-медиатеку для Android, Android TV, Windows, macOS, Linux и iPhone (PWA). 10-полосный PEQ, синхронные тексты и домашние серверы без рекламы и подписок.</p>
+      <h1>Один плеер — все ваши музыкальные сервисы</h1>
+      <p class="lead">Локальная музыка, <strong>WebDAV E2EE, Navidrome и Music Assistant</strong> + подключаемые плейлисты (<strong>VK, Яндекс Музыка, YouTube, SoundCloud, Звук, Spotify, Deezer, Apple Music, Bandcamp</strong>). Бесплатно, без рекламы и подписок — для Android, Android TV, Windows, macOS и iPhone (PWA).</p>
       <div class="cta-row">
-        <a class="btn primary" href="https://github.com/xardlin/TuneArk/releases/latest" target="_blank" rel="noopener noreferrer">Скачать TuneArk v2.2.17</a>
+        <a class="btn primary" href="https://github.com/xardlin/TuneArk/releases/tag/v2.2.17" target="_blank" rel="noopener noreferrer">Скачать TuneArk v2.2.17</a>
         <a class="btn" href="pwa/">Веб-плеер для iPhone (PWA)</a>
         <a class="btn" href="https://t.me/tunearkbot" target="_blank" rel="noopener noreferrer">Бот @tunearkbot</a>
         <a class="btn" href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">Канал @tuneark</a>
@@ -120,21 +120,21 @@
       <img src="assets/screenshots/phone-settings.png" alt="TuneArk Настройки" style="width:100%;border-radius:16px;border:1px solid var(--border);">
     </section>
     <p style="text-align:center;color:var(--muted);font-size:14px;margin-top:-10px;">
-      Отдельный сверхлёгкий <strong>TuneArk Player (~3.5 МБ, 0 рекламы, 0 подписок, 0 трекеров)</strong> и нативное приложение <strong>TuneArk TV</strong> также доступны в релизе v2.2.17.
+      В релизе <strong>v2.2.17</strong> доступны: полная версия Android, отдельный <strong>TuneArk TV</strong>, сверхлёгкий <strong>TuneArk Player (~3.5 МБ)</strong>, Windows x64 Portable и macOS Apple Silicon DMG. Linux (.deb): актуальная сборка <code>v2.2.8</code>.
     </p>
 
     <section id="features" class="grid">
       <div class="card">
-        <h3>Честный офлайн навсегда</h3>
-        <p>Обычные аудиофайлы (FLAC / MP3 / M4A / Opus) с тегами, обложками и синхронными текстами. Работают без интернета и не протухают через месяц.</p>
+        <h3>Все ваши источники</h3>
+        <p>Локальные файлы, WebDAV E2EE, Navidrome / OpenSubsonic, Music Assistant и подключаемые пользователем плейлисты. Сама программа полностью бесплатна.</p>
       </div>
       <div class="card">
-        <h3>Свой плеер и колонки</h3>
-        <p>Единый переключатель «Где играет»: телефон, компьютер, Яндекс Станция, Google Cast и DLNA — без Docker и Home Assistant.</p>
+        <h3>Честный офлайн + Audio Healer</h3>
+        <p>Обычные файлы FLAC / MP3 / M4A / Opus с тегами, обложками и синхронными .lrc-текстами. Audio Healer помогает восстанавливать пропавшие треки в плейлистах.</p>
       </div>
       <div class="card">
-        <h3>Telegram Inbox и «Добавить музыку»</h3>
-        <p>Понятный мастер переноса без сложных терминов и опциональный бот для добавления треков по названию, ссылке YouTube, голосовому или кружку.</p>
+        <h3>Колонки, ТВ и звук</h3>
+        <p>10-полосный PEQ/AutoEQ, 13 тем, LAN Wi-Fi Sync и единый переключатель «Где играет» (Яндекс Станция / Google Cast / DLNA) без Home Assistant.</p>
       </div>
     </section>
 
@@ -143,27 +143,27 @@
       <div class="steps">
         <div class="step">
           <h3>Скачайте TuneArk</h3>
-          <p>Выберите файл для вашей ОС (APK, Windows Setup, macOS DMG или Linux DEB) в разделе Releases.</p>
+          <p>Выберите файл для вашей ОС (APK, Windows Portable, macOS DMG) в разделе Releases. Сверить хэш можно по <code>SHA256SUMS.txt</code>.</p>
         </div>
         <div class="step">
           <h3>Добавьте музыку</h3>
-          <p>Нажмите «Добавить музыку» и выберите Яндекс Музыку, ВКонтакте, Spotify, YouTube или свою папку с файлами.</p>
+          <p>Выберите локальную папку, сервер Navidrome / WebDAV или подключите свои плейлисты.</p>
         </div>
         <div class="step">
           <h3>Слушайте везде</h3>
-          <p>Офлайн в самолёте, по Wi-Fi между телефоном и ПК или трансляцией на колонку. Облако и Telegram — полностью по желанию.</p>
+          <p>Офлайн, по зашифрованному LAN Wi-Fi Sync между телефоном и ПК или трансляцией на колонку и ТВ.</p>
         </div>
       </div>
     </section>
 
     <section id="limits" class="card" style="margin-top: 14px;">
-      <h2>Честные ограничения</h2>
-      <p>Часть аудиозаписей во ВКонтакте может быть скрыта или ограничена правообладателем — такие треки не скачиваются. Telegram-бот работает, пока запущен TuneArk на вашем компьютере, а лимит Bot API на файлы составляет 20 МБ (для распознавания голосовых и кружков понадобится установленный <code>ffmpeg</code>). Приложение полностью работает без облака, аккаунта и Telegram.</p>
+      <h2>Честные ограничения и ритм релизов</h2>
+      <p>Часть записей во ВКонтакте может быть ограничена правообладателем. Публичные релизы выходят планово (по вехам), вне плана — только критические исправления. Исходный код не публикуется; публичный репозиторий используется для релизов, <code>SHA256SUMS.txt</code> и документации.</p>
     </section>
 
     <section id="privacy" class="card" style="margin-top: 14px;">
       <h2>Приватность и безопасность</h2>
-      <p>На этой странице нет аналитики, счётчиков и cookie. Приложение работает полностью локально без обязательного аккаунта. Облачная синхронизация использует сквозное шифрование (zero-knowledge E2EE), а опциональная привязка Telegram никогда не передаёт ключи расшифровки на сервер.</p>
+      <p>На этой странице нет аналитики, счётчиков и cookie. По статическому анализу исходного кода в приложении отсутствуют рекламные и аналитические SDK. Облачная синхронизация использует сквозное шифрование (zero-knowledge E2EE) — сервер хранит только шифртекст.</p>
     </section>
 
     <footer>
