@@ -43,16 +43,16 @@
 
 ---
 
-## Скачать готовую версию (v2.2.13)
+## Скачать готовую версию (v2.2.14)
 
 Все подписанные сборки и `SHA256SUMS.txt` публикуются в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и в официальном Telegram-канале **[@tuneark](https://t.me/tuneark)**.
 
 | Платформа | Файл | Ключевые особенности |
 | :--- | :--- | :--- |
-| **Android (8.0+, полная)** | `TuneArk-v2.2.13-Android.apk` | Media3 ExoPlayer, Android Auto, Car Mode, 6+ виджетов (вкл. 1-тап Shazam), живой прогресс скачивания, «Волна» (Из медиатеки / 50/50 / Только новое), улучшение качества «Заменить / Рядом», 3 стиля винила с вращением, 7 стилей плиток, ультра-лёгкий режим |
-| **TuneArk Player (RuStore Lite, ~3.5 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.13.apk` | **0 рекламы, 0 подписок, 0 трекеров**, холодный старт ~250 мс, 13 тем, папки/EQ/LRC/Subsonic/LAN Sync (ставится рядом с полной версией) |
-| **Android TV (отдельное приложение)** | `TuneArk-v2.2.13-AndroidTV.apk` | Чистый D-pad интерфейс, облачная очередь без отбрасывания треков, 1–2 нажатия до музыки, чёткие обложки `ARGB_8888` |
-| **Windows (x64)** | `TuneArk-v2.2.13-Windows-x64-Portable.zip` | `libmpv`, Windows SMTC, Drag-and-Drop, трей, честное перемешивание, объединённые карточки колонок и новые стили плиток |
+| **Android (8.0+, полная)** | `TuneArk-v2.2.14-Android.apk` | Надёжная обложка виджета на локальных `content://` треках, исправленное автообновление (зеркало + GitHub, строгий выбор phone APK), кнопка «Скачать» в ландшафтном плеере, непрозрачные меню `⋮`, живой прогресс, «Волна» 3 режимов, улучшение качества |
+| **TuneArk Player (RuStore Lite, ~3.5 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.14.apk` | **0 рекламы, 0 подписок, 0 трекеров**, холодный старт ~250 мс, 13 тем, папки/EQ/LRC/Subsonic/LAN Sync (ставится рядом с полной версией) |
+| **Android TV (отдельное приложение)** | `TuneArk-v2.2.14-AndroidTV.apk` | Единый канонический счётчик треков без дублей «Вся коллекция»/«Мне нравится», авто-резервный подбор обложек, чистый D-pad интерфейс, облачная очередь |
+| **Windows (x64)** | `TuneArk-v2.2.14-Windows-x64-Portable.zip` | `libmpv`, Windows SMTC, Drag-and-Drop, трей, честное перемешивание, исправлен ID кэша Subsonic (`sub_`), акцентная полоса `NEON_RAIL` |
 | **macOS (Apple Silicon M1–M4+)** | `TuneArk-vX.Y.Z-macOS-AppleSilicon-arm64.dmg` | Нативный Compose Desktop, горячие клавиши, LAN & E2EE Sync |
 | **Linux (Ubuntu / Debian x64)** | `TuneArk-vX.Y.Z-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
 | **iPhone (iOS 17+ / 18+)** | [Веб-приложение PWA](https://xardlin.github.io/TuneArk/pwa/) | Без App Store и переподписания: Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
