@@ -29,14 +29,30 @@
 
 ---
 
-## Скачать готовую версию
+## Скриншоты
+
+<p align="center">
+  <img src="docs/assets/screenshots/phone-home.png" alt="TuneArk Главная" width="190" />
+  <img src="docs/assets/screenshots/phone-player.png" alt="TuneArk Плеер" width="190" />
+  <img src="docs/assets/screenshots/phone-library.png" alt="TuneArk Плейлисты" width="190" />
+  <img src="docs/assets/screenshots/phone-settings.png" alt="TuneArk Настройки" width="190" />
+</p>
+<p align="center">
+  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop" width="780" />
+</p>
+
+---
+
+## Скачать готовую версию (v2.2.11)
 
 Все подписанные сборки и `SHA256SUMS.txt` публикуются в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и в официальном Telegram-канале **[@tuneark](https://t.me/tuneark)**.
 
 | Платформа | Файл | Ключевые особенности |
 | :--- | :--- | :--- |
-| **Android (8.0+ / TV)** | `TuneArk-vX.Y.Z-Android.apk` | Media3 ExoPlayer, Android Auto, режим «В авто», 6 размеров виджетов, Shazam, Яндекс Станция, SAF DocumentProvider |
-| **Windows (x64)** | `TuneArk-vX.Y.Z-Windows-x64-Setup.exe` | `libmpv`, Windows SMTC, Drag-and-Drop, трей, плавающий мини-виджет |
+| **Android (8.0+, полная)** | `TuneArk-v2.2.11-Android.apk` | Media3 ExoPlayer, Android Auto, Car Mode, 6+ виджетов (вкл. 1-тап Shazam), QS-плитки в шторке, Яндекс Станция (Glagol/Cast/DLNA), ультра-лёгкий режим |
+| **TuneArk Player (RuStore Lite, 3.6 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.11.apk` | **0 рекламы, 0 подписок, 0 трекеров**, холодный старт ~250 мс, 13 тем, папки/EQ/LRC/Subsonic/LAN Sync (ставится рядом с полной версией) |
+| **Android TV (отдельное приложение)** | `TuneArk-v2.2.11-AndroidTV.apk` | Чистый D-pad интерфейс с контрастным фокусом, QR-вход с телефона, чёткие обложки `ARGB_8888`, без перегруза кнопками |
+| **Windows (x64)** | `TuneArk-v2.2.11-Windows-x64-Portable.zip` | `libmpv`, Windows SMTC, Drag-and-Drop, трей, объединённые карточки колонок и визуальный Shuffle |
 | **macOS (Apple Silicon M1–M4+)** | `TuneArk-vX.Y.Z-macOS-AppleSilicon-arm64.dmg` | Нативный Compose Desktop, горячие клавиши, LAN & E2EE Sync |
 | **Linux (Ubuntu / Debian x64)** | `TuneArk-vX.Y.Z-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
 | **iPhone (iOS 17+ / 18+)** | [Веб-приложение PWA](https://xardlin.github.io/TuneArk/pwa/) | Без App Store и переподписания: Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
@@ -58,14 +74,15 @@
 - **Радио и подкасты:** каталог Radio Browser с обложками станций и RSS-подкасты с запоминанием позиции.
 
 ### Студия стиля и кастомизация
-- **8+ тем:** Aurora, AMOLED, Midnight, Emerald, Sunset, Daylight, **Nothing OS** и собственная HSV-палитра со своими обоями.
+- **13 полноценных тем дизайна:** Aurora, AMOLED, Midnight, Emerald, Sunset, Daylight, **Nothing OS**, **Vinyl Hi-Fi**, **Editorial Paper**, **Cyber Terminal**, **Neo Brutal**, **Walkman Retro** и собственная HSV-палитра со своими обоями.
 - **6 стилей шкалы перемотки** и **5 анимаций свайпа обложки** в полноэкранном плеере.
-- **6 форматов виджетов** для Android + мини-виджет и полноэкранный режим на ПК.
+- **Виджеты и шторка:** 6+ форматов виджетов (включая **1-тап виджет Shazam**), плитки в шторке быстрых настроек (`Плеер` и `Распознать трек`) и авто-синхронизация с внешним Shazam → `Bot Inbox` (Share Sheet без разрешений + опциональный `NotificationListenerService`).
 
 ### Синхронизация и трансляция
 - **LAN Wi-Fi Sync:** прямое зашифрованное (`ECDH P-256 + AES-256-GCM`) копирование треков, плейлистов и `.lrc` между телефоном, ПК и TV.
 - **E2EE-облако:** сквозная синхронизация через WebDAV (Яндекс.Диск) или совместимый self-hosted сервер.
-- **«Где играет»:** Яндекс Станция (локальный протокол Glagol WSS), DLNA / Google Cast и Web Remote с плавной передачей позиции.
+- **«Где играет» (объединённые карточки):** одна карточка на колонку/ТВ с выбором протокола (**Glagol / Google Cast / DLNA**) без дублей и плавной передачей позиции.
+- **Визуальный Shuffle:** при включении перемешивания список треков отображается в точном порядке очереди, не изменяя исходный порядок плейлиста.
 
 ---
 
