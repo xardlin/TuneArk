@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TuneArk — история изменений (Changelog)</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
+  <meta name="description" content="Публичный журнал обновлений TuneArk для Android, TuneArk Player (RuStore), Android TV, Windows, macOS, Linux и iPhone (PWA).">
+  <link rel="canonical" href="https://tuneark.app/changelog">
+  <meta property="og:url" content="https://tuneark.app/changelog">
+  <meta property="og:title" content="TuneArk — Changelog / История изменений">
+  <meta property="og:description" content="Новые функции, исправления, миграция ключей подписи и заметки к релизам TuneArk.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <style>
+    :root {
+      --bg: #070a14;
+      --surface: rgba(18, 25, 43, 0.78);
+      --border: rgba(148, 178, 255, 0.18);
+      --text: #edf2ff;
+      --muted: #aebad6;
+      --accent: #7ab3ff;
+      --accent2: #6ce9be;
+      --warn: #ffd27d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(60% 42% at 15% 6%, rgba(79, 134, 255, 0.22), transparent 60%),
+        radial-gradient(48% 38% at 88% 12%, rgba(65, 224, 178, 0.15), transparent 60%),
+        var(--bg);
+      line-height: 1.55;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+    .topbar { position: sticky; top: 0; z-index: 20; background: rgba(7, 10, 20, 0.84); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { max-width: 900px; margin: 0 auto; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; }
+    .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 700; color: var(--text); text-decoration: none; }
+    .brand img { border-radius: 7px; display: block; }
+    .nav-wrap { display: flex; align-items: center; gap: 14px; }
+    .nav { display: flex; align-items: center; gap: 14px; font-size: 13.5px; }
+    .nav a { color: var(--muted); }
+    .nav a[aria-current="page"], .nav a:hover { color: var(--text); text-decoration: none; }
+    .lang-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; background: rgba(255,255,255,0.04); }
+    .lang-switch button { border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 999px; cursor: pointer; }
+    .lang-switch button[aria-pressed="true"] { background: var(--accent); color: #06101f; }
+    main { max-width: 900px; margin: 0 auto; padding: 28px 18px 56px; }
+    h1 { font-size: clamp(26px, 4.5vw, 38px); margin: 0 0 8px; }
+    .lead { color: var(--muted); margin: 0 0 22px; }
+    .notice { border: 1px solid rgba(255, 210, 125, 0.35); background: rgba(255, 210, 125, 0.08); border-radius: 14px; padding: 14px 16px; margin-bottom: 22px; font-size: 14px; }
+    .notice strong { color: var(--warn); }
+    article.release { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 22px; margin-bottom: 16px; }
+    .rel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .rel-head h2 { margin: 0; font-size: 22px; }
+    .badge { font-size: 12px; color: var(--accent2); border: 1px solid rgba(108,233,190,0.3); background: rgba(108,233,190,0.08); padding: 2px 9px; border-radius: 999px; margin-left: 8px; font-weight: 600; }
+    time { color: var(--muted); font-size: 13.5px; }
+    h3 { font-size: 14.5px; margin: 14px 0 6px; color: var(--accent2); text-transform: uppercase; letter-spacing: 0.04em; }
+    ul { margin: 0; padding-left: 20px; font-size: 14.5px; }
+    li { margin: 5px 0; }
+    details.acc { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,0.02); overflow: hidden; }
+    details.acc summary { list-style: none; cursor: pointer; padding: 11px 14px; font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+    details.acc summary::-webkit-details-marker { display: none; }
+    details.acc summary::before { content: "▸"; color: var(--accent); display: inline-block; transition: rotate 0.18s ease; }
+    details.acc[open] summary::before { rotate: 90deg; }
+    details.acc::details-content { interpolate-size: allow-keywords; overflow: clip; contain: layout; }
+    details.acc:not([open])::details-content { block-size: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      details.acc::details-content { transition: block-size, content-visibility, display; transition-duration: 0.24s; transition-timing-function: ease-in-out; transition-behavior: allow-discrete; }
+    }
+    .acc-body { padding: 0 14px 14px; color: var(--muted); font-size: 14px; }
+    html[lang="ru"] [lang="en"], html[lang="en"] [lang="ru"] { display: none; }
+    footer { max-width: 900px; margin: 0 auto; padding: 18px 18px 34px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+    code { background: rgba(122,179,255,0.12); padding: 1px 5px; border-radius: 5px; font-size: 0.92em; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.png" alt="" width="26" height="26">
+        <span>TuneArk</span>
+      </a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Навигация">
+          <a href="index.html">Главная</a>
+          <a href="features.html">Функции</a>
+          <a href="trust.html">Доверие</a>
+          <a href="changelog.html" aria-current="page">Changelog</a>
+          <a href="pwa/">PWA</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" id="btn-ru" aria-pressed="true">RU</button>
+          <button type="button" id="btn-en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div lang="ru">
+      <h1>История изменений</h1>
+      <p class="lead">Актуальные релизы, исправления и заметки по безопасности. На странице нет клиентских счётчиков и cookie.</p>
+    </div>
+    <div lang="en">
+      <h1>Changelog</h1>
+      <p class="lead">Release history, fixes, and security migration notes. Zero client-side trackers or cookies on this page.</p>
+    </div>
+
+    <aside class="notice" aria-label="Migration notice">
+      <div lang="ru"><strong>Разовый переход с &le; v2.2.18 (Android / TV):</strong> начиная с <code>v2.3.0</code> используется постоянный релизный ключ подписи. Сделайте бэкап (E2EE / JSON), удалите старую сборку, установите новую и восстановите данные.</div>
+      <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
+    </aside>
+
+    <article class="release" id="next">
+      <div class="rel-head">
+        <h2>v2.3.1</h2>
+        <time datetime="2026-12-26">2026-12-26</time>
+      </div>
+      <div lang="ru">
+        <h3>v2.3.1 — «Любимые» по выбору, улучшенные тексты и стабильность Desktop</h3>
+        <ul>
+          <li><strong>Раздел «Любимые» по выбору:</strong> по умолчанию в «Любимые» попадают только треки, отмеченные ♥ вручную. Любой плейлист (VK, Яндекс Музыка, папка, пользовательский) можно целиком включить в «Любимые» переключателем в меню/настройках плейлиста — сердечки появятся везде, а отдельный трек можно снять точечно.</li>
+          <li><strong>Desktop:</strong> исправлено зависание <code>Подготовка загрузки…</code> (сброс устаревших статусов + таймаут 45 с на источник и 120 с на трек), аккуратная иконка офлайн-статуса и показ длительности в минималистичных плитках, улучшенный парсинг текстов (Яндекс Музыка <code>LRC → TEXT → supplement</code>, расширенный LRCLIB и автосброс устаревшего negative-кэша).</li>
+          <li><strong>Политика конфиденциальности:</strong> опубликована страница <a href="https://tuneark.app/privacy">tuneark.app/privacy</a> с полным раскрытием разрешений.</li>
+        </ul>
+        <h3>Desktop UI, домен <code>tuneark.app</code> и новые ID пакетов</h3>
+        <ul>
+          <li><strong>Desktop:</strong> возвращена полная кнопка <code>Исправить (N)</code> в медиатеке; добавлена настройка кнопки «Перемешать» (переключать режим или сразу перемешать и играть; зажатие выполняет обратное действие); правая панель «Сейчас играет» теперь полностью настраивается в Студии стиля и через меню ⚙ в заголовке (выравнивание по центру/сверху, показ «Далее в очереди», кодека, чипов, кнопок действий и превью текста).</li>
+          <li><strong>Идентификаторы пакетов и сайт:</strong> официальные ID приложений обновлены до <code>app.tuneark</code> (Android), <code>app.tuneark.tv</code> (Android TV) и <code>app.tuneark.desktop</code> (macOS); <code>:rustore</code> остаётся <code>ru.tuneark.player</code>. Запущен сайт <a href="https://tuneark.app/">tuneark.app</a> на Cloudflare Pages.</li>
+        </ul>
+        <h3>TuneArk Player (RuStore) &amp; общие исправления</h3>
+        <ul>
+          <li>Полноценный <strong>TuneArk Player</strong> вместо облегчённого «Lite»: 10-полосный ISO PEQ с пресетами <strong>AutoEQ</strong> и импортом EqualizerAPO <code>.txt</code>, <strong>ReplayGain</strong>, умный кроссфейд (0–12 с), пропуск тишины и «Стоп после текущего».</li>
+          <li>Добавлена поддержка <strong>Jellyfin</strong> (логин/пароль или API-ключ, плейлисты и вся коллекция), полная коллекция и синхронизация лайков <strong>OpenSubsonic / Navidrome</strong>, двусторонний <strong>LAN Wi-Fi Sync</strong> (приём и раздача), восстановление бэкапов JSON, добровольный экспорт очищенной диагностики ZIP, локальные <code>.lrc</code>/встроенные тексты офлайн (+ сдвиг <code>±0.5 с</code> и ручной поиск LRCLIB при включённой опции), визуальный Shuffle, единое «Избранное» и выбор акцента темы Custom.</li>
+          <li>Исправлена маршрутизация локальных HTTP-потоков Jellyfin в <code>SaveWaveMediaService</code> и перевод <code>EqUiState</code> на фиксированную 10-полосную ISO-модель.</li>
+          <li>Исправлен краш <code>ForegroundServiceStartNotAllowedException</code> на Android 15+ (ТВ) и воспроизведение облачных треков из очереди TV.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <h3>v2.3.1 — Opt-in Favorites, improved lyrics &amp; Desktop stability</h3>
+        <ul>
+          <li><strong>Opt-in Favorites:</strong> Favorites now start with explicitly liked tracks only. Any playlist (VK, Yandex Music, folder, custom) has a toggle to include all of its tracks in Favorites with filled hearts everywhere, while unliking an individual track overrides just that track.</li>
+          <li><strong>Desktop:</strong> fixed stuck <code>Preparing download…</code> state (stale status reset + 45s per-source &amp; 120s per-track timeouts), refined offline badge icon and duration labels in minimal rows, and boosted lyrics hit rate (Yandex Music <code>LRC → TEXT → supplement</code>, broader LRCLIB queries &amp; automatic negative-cache invalidation).</li>
+          <li><strong>Privacy policy:</strong> published <a href="https://tuneark.app/privacy">tuneark.app/privacy</a> with full permission disclosures.</li>
+        </ul>
+        <h3>Desktop UI, <code>tuneark.app</code> domain &amp; brand package IDs</h3>
+        <ul>
+          <li><strong>Desktop:</strong> restored labeled <code>Fix (N)</code> button in the library action bar; added configurable Shuffle click behavior (toggle mode vs immediate Shuffle+Play; hold runs the opposite action); right Now Playing panel is now fully customizable in Style Studio and via the header gear menu (center/top alignment, Up Next toggle, codec badge, meta chips, actions row, and lyrics preview).</li>
+          <li><strong>Package IDs &amp; site:</strong> updated app identifiers to <code>app.tuneark</code> (Android), <code>app.tuneark.tv</code> (Android TV), and <code>app.tuneark.desktop</code> (macOS); <code>:rustore</code> remains <code>ru.tuneark.player</code>. Official site launched at <a href="https://tuneark.app/">tuneark.app</a> on Cloudflare Pages.</li>
+        </ul>
+        <h3>TuneArk Player (RuStore) &amp; shared fixes</h3>
+        <ul>
+          <li>Upgraded <strong>TuneArk Player</strong> beyond a minimal Lite build: fixed 10-band ISO PEQ with <strong>AutoEQ</strong> presets and EqualizerAPO <code>.txt</code> import, <strong>ReplayGain</strong>, Smart Crossfade (0–12s), Skip Silence, and Stop-After-Current.</li>
+          <li>Added <strong>Jellyfin</strong> support (password login or API key, playlists &amp; full library), <strong>OpenSubsonic / Navidrome</strong> full library import &amp; favorite sync, 2-way <strong>LAN Wi-Fi Sync</strong> (pull &amp; serve), JSON backup restore, opt-in sanitized diagnostics ZIP export, offline local <code>.lrc</code>/embedded lyrics (+ <code>±0.5s</code> offset &amp; opt-in manual LRCLIB search), Visual Shuffle, unified Favorites, and Custom theme accent swatches.</li>
+          <li>Fixed Jellyfin LAN HTTP origin routing in <code>SaveWaveMediaService</code> and standardized <code>EqUiState</code> to the fixed 10-band ISO model.</li>
+          <li>Fixed Android 15+ <code>ForegroundServiceStartNotAllowedException</code> on TV and queue playback of cloud tracks.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release" id="v2-3-0">
+      <div class="rel-head">
+        <h2>v2.3.0</h2>
+        <time datetime="2026-12-26">2026-12-26</time>
+      </div>
+      <div lang="ru">
+        <h3>Добавлено</h3>
+        <ul>
+          <li>Поддержка <strong>Jellyfin</strong> (Android и Desktop), пресеты <strong>Navidrome</strong> и прямой переход «Открыть MA» на страницу токенов Music Assistant.</li>
+          <li>Скробблинг <strong>Last.fm / ListenBrainz</strong> на Desktop с локальной очередью доотправки.</li>
+          <li>Лаконичный 30-секундный стартовый экран, разделение Windows на <strong>Setup (.exe)</strong> и <strong>Portable (.zip)</strong> с <code>portable.flag</code>, двуязычный лендинг RU/EN.</li>
+          <li>Единый подсчёт «Любимые» на Главной, в Медиатеке, Desktop и Android TV; чёткие фоны карточек без мыльного апскейла.</li>
+        </ul>
+        <details class="acc">
+          <summary>Технические детали</summary>
+          <div class="acc-body">Постоянный релизный ключ подписи для Android/TV, исправление рывков прокрутки на Главной Desktop (изоляция <code>positionMs</code> и <code>drawWithCache</code>), жёсткий фильтр редиректов HTTPS→HTTP, сканер соответствия RuStore и экспорт <strong>Trust Core (GPLv3)</strong>.</div>
+        </details>
+      </div>
+      <div lang="en">
+        <h3>Added</h3>
+        <ul>
+          <li><strong>Jellyfin</strong> support (Android &amp; Desktop), <strong>Navidrome</strong> presets, and direct Music Assistant token page link.</li>
+          <li>Desktop <strong>Last.fm / ListenBrainz</strong> scrobbling with offline retry queue.</li>
+          <li>Minimal 30-second first-run screen, split Windows <strong>Setup (.exe)</strong> &amp; <strong>Portable (.zip)</strong> with <code>portable.flag</code>, and bilingual RU/EN landing.</li>
+          <li>Unified Favorites counts across Home, Library, Desktop, and Android TV; sharp Home card backdrops.</li>
+        </ul>
+        <details class="acc">
+          <summary>Technical details</summary>
+          <div class="acc-body">Permanent Android/TV release signing key, Desktop Home scroll-jank fix (<code>positionMs</code> isolation &amp; <code>drawWithCache</code>), HTTPS→HTTP redirect block, RuStore APK compliance scanner, and <strong>Trust Core (GPLv3)</strong> exporter.</div>
+        </details>
+      </div>
+    </article>
+
+    <article class="release" id="v2-2-18">
+      <div class="rel-head">
+        <h2>v2.2.18</h2>
+        <time datetime="2026-12-25">2026-12-25</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li>Изоляция локальных плейлистов устройства при E2EE-синхронизации, выбор стратегии при первом входе и ротация Recovery Key.</li>
+          <li>Выборочный импорт по папкам (Android / TuneArk Player), хоткеи Desktop и компактный режим окна (<code>Ctrl+Shift+M</code>).</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li>Device-local playlist isolation during E2EE sync, first-login conflict choice, and Recovery Key rotation.</li>
+          <li>Selective folder import (Android / TuneArk Player), Desktop hotkeys, and compact window mode (<code>Ctrl+Shift+M</code>).</li>
+        </ul>
+      </div>
+    </article>
+  </main>
+
+  <footer>
+    <div><a href="index.html">← Главная</a> · <a href="trust.html">Проверка и E2EE</a> · <a href="privacy.html">Политика</a> · <a href="obtainium-tuneark.json">Obtainium JSON</a> · <a href="features.html">Все функции</a></div>
+    <div><a href="https://github.com/xardlin/TuneArk/releases" target="_blank" rel="noopener noreferrer">GitHub Releases &amp; SHA256SUMS.txt</a></div>
+  </footer>
+  <script>
+    (function () {
+      function setLang(lang, save) {
+        var next = lang === "en" ? "en" : "ru";
+        document.documentElement.lang = next;
+        document.getElementById("btn-ru").setAttribute("aria-pressed", String(next === "ru"));
+        document.getElementById("btn-en").setAttribute("aria-pressed", String(next === "en"));
+        if (save) { try { localStorage.setItem("tuneark_lang", next); } catch (_) {} }
+      }
+      var q = new URLSearchParams(window.location.search).get("lang");
+      var s = null;
+      try { s = localStorage.getItem("tuneark_lang"); } catch (_) {}
+      setLang((q === "en" || q === "ru") ? q : ((s === "en" || s === "ru") ? s : "ru"), false);
+      document.getElementById("btn-ru").addEventListener("click", function () { setLang("ru", true); });
+      document.getElementById("btn-en").addEventListener("click", function () { setLang("en", true); });
+    })();
+  </script>
+</body>
+</html>

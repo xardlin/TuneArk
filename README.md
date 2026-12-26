@@ -1,99 +1,110 @@
 <div align="center">
-  <img src="docs/assets/tuneark-avatar.png" alt="TuneArk" width="112" height="112" />
+  <img src="docs/assets/tuneark-avatar.png" alt="TuneArk" width="104" height="104" />
   <h1>TuneArk</h1>
-  <p><strong>Один плеер — все ваши музыкальные сервисы.</strong><br/>
-  Единый бесплатный плеер (Compose + libmpv, без рекламы, подписок и рекламных/аналитических SDK по статическому анализу кода) для <b>Android, Android TV, Windows, macOS и iPhone (PWA)</b>.</p>
+  <p><strong>Бесплатный офлайн-плеер и менеджер медиатеки без рекламы и подписок.</strong><br/>
+  Локальные файлы, домашние серверы (<strong>Navidrome, Jellyfin, Music Assistant</strong>), Bandcamp, VK, Яндекс Музыка, SoundCloud, Звук, Spotify, Deezer, Apple Music и онлайн-ссылки — на <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
   <p>
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/xardlin/TuneArk?color=22d3ee&label=Release" /></a>
-    <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20iOS%20PWA-0f172a" />
+    <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20PWA-0f172a" />
     <a href="https://t.me/tuneark"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-%40tuneark-26A5E4?logo=telegram" /></a>
     <a href="https://t.me/+LpprjTt1bf84MDgy"><img alt="Community" src="https://img.shields.io/badge/Telegram-%D0%A1%D0%BE%D0%BE%D0%B1%D1%89%D0%B5%D1%81%D1%82%D0%B2%D0%BE-0284c7?logo=telegram" /></a>
   </p>
   <p>
-    <a href="https://github.com/xardlin/TuneArk/releases/latest"><strong>Скачать v2.2.17</strong></a> ·
-    <a href="#возможности">Возможности</a> ·
-    <a href="#источники-и-домашние-серверы">Источники</a> ·
-    <a href="#безопасность-и-приватность">Безопасность</a> ·
-    <a href="https://xardlin.github.io/TuneArk/pwa/">Веб-плеер iPhone (PWA)</a>
+    <a href="https://tuneark.app/">Сайт tuneark.app</a> ·
+    <a href="#русский">Русский</a> ·
+    <a href="#english">English</a> ·
+    <a href="docs/FEATURES_RU.md">Обзор функций и FAQ</a> ·
+    <a href="https://tuneark.app/trust">Проверка и E2EE</a> ·
+    <a href="https://tuneark.app/changelog">Changelog</a> ·
+    <a href="https://tuneark.app/privacy">Приватность</a> ·
+    <a href="https://xardlin.github.io/TuneArk/pwa/">iPhone PWA</a>
   </p>
 </div>
 
 ---
 
-## За 5 секунд о TuneArk
+## Русский
 
-- **Один плеер — все ваши источники:** локальные файлы (`FLAC`, `MP3`, `M4A`, `Opus`), домашние серверы (**WebDAV E2EE, Navidrome / OpenSubsonic, Music Assistant**) и подключаемые пользователем плейлисты (**VK, Яндекс Музыка, YouTube, SoundCloud, Звук, Spotify, Deezer, Apple Music, Bandcamp**). *(Сам TuneArk бесплатный; сторонние сервисы используют ваши собственные аккаунты.)*
-- **Честный офлайн + восстановление плейлистов (Audio Healer):** обычные аудиофайлы с тегами, обложками и синхронными `.lrc`-текстами. Audio Healer помогает находить замену недостающим или пропавшим трекам с проверкой длительности.
-- **Бесплатно и на всех устройствах:** Android, отдельное приложение Android TV, Windows, macOS (Apple Silicon), iPhone (PWA), сверхлёгкий **TuneArk Player (~3.5 МБ)**, 10-полосный PEQ/AutoEQ, 13 тем и трансляция на Яндекс Станцию (Glagol), Google Cast и DLNA.
+### За 30 секунд о TuneArk
 
----
-
-## Скриншоты
+- **Единая офлайн-медиатека:** локальные папки (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), домашние серверы (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (с автообновлением истёкших ссылок), импорт плейлистов (VK, Яндекс Музыка, SoundCloud, Звук, Spotify, Deezer, Apple Music, PromoDJ, публичные каналы Telegram и онлайн-ссылки на видео/музыку).
+- **Быстрый старт без перегруза:** при первом запуске — один экран на 30 секунд (выбрать папку / импорт / домашний сервер / пропустить). Продвинутые опции убраны во вкладки настроек.
+- **Звук и скробблинг:** `Media3 ExoPlayer` (Android) и `libmpv` (Desktop), 10-полосный PEQ/AutoEQ, кроссфейд, синхронные `.lrc`-тексты, Audio Healer, а на ПК — скробблинг **Last.fm** и **ListenBrainz** с очередью доотправки.
+- **На всех устройствах:** Android (`app.tuneark`), Android TV (`app.tuneark.tv`), Windows, macOS (`app.tuneark.desktop`), Linux, iPhone (PWA), полнофункциональный **TuneArk Player** (`ru.tuneark.player` для RuStore, ~3.8 МБ), LAN Wi-Fi Sync, Яндекс Станция (Glagol), Google Cast и DLNA. **0 рекламы, 0 подписок, 0 трекеров.**
 
 <p align="center">
-  <img src="docs/assets/screenshots/phone-home.png" alt="TuneArk Главная" width="190" />
-  <img src="docs/assets/screenshots/phone-player.png" alt="TuneArk Плеер" width="190" />
-  <img src="docs/assets/screenshots/phone-library.png" alt="TuneArk Плейлисты" width="190" />
-  <img src="docs/assets/screenshots/phone-settings.png" alt="TuneArk Настройки" width="190" />
+  <img src="docs/assets/screenshots/phone-home.png" alt="TuneArk Главная" width="185" />
+  <img src="docs/assets/screenshots/phone-player.png" alt="TuneArk Плеер" width="185" />
+  <img src="docs/assets/screenshots/phone-library.png" alt="TuneArk Плейлисты" width="185" />
+  <img src="docs/assets/screenshots/phone-settings.png" alt="TuneArk Настройки" width="185" />
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop" width="780" />
+  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop v2.3.1" width="760" />
 </p>
 
----
+### Скачать релиз (v2.3.1)
 
-## Скачать готовую версию (v2.2.17)
+Все подписанные сборки и `SHA256SUMS.txt` доступны на **[tuneark.app](https://tuneark.app/)**, в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и канале **[@tuneark](https://t.me/tuneark)**.
 
-Все сборки и `SHA256SUMS.txt` публикуются в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/tag/v2.2.17)** и в официальном канале **[@tuneark](https://t.me/tuneark)**. Публичные релизы выходят планово (по вехам); вне плана — только критические исправления.
+> **Разовый переход с `<= v2.2.18` (Android / TV):** начиная с `v2.3.0` используется постоянный ключ подписи, а с `v2.3.1` пакеты переименованы в `app.tuneark` / `app.tuneark.tv`. Сделайте бэкап (E2EE или JSON) → удалите старую версию → установите `v2.3.1` → восстановите копию.
+>
+> **Подсказка Windows SmartScreen:** сборки пока не имеют EV-сертификата Microsoft. Сверьте хеш по `SHA256SUMS.txt`, затем нажмите **«Подробнее → Выполнить в любом случае»** (*More info → Run anyway*).
 
-| Платформа | Файл | Ключевые особенности |
+| Платформа | Файл | Примечание |
 | :--- | :--- | :--- |
-| **Android (8.0+, полная)** | `TuneArk-v2.2.17-Android.apk` | Улучшенная «Волна дня» (точный подбор артистов, отсев караоке/трибьютов/8D/sped-up и `[Unknown Artist]`, быстрое скрытие дизлайков), автосинк ★ из OpenSubsonic/Vavio/Feishin в Music Assistant и `Bot Inbox` |
-| **TuneArk Player (RuStore Lite, ~3.5 МБ)** | `TuneArk-Player-RuStore-Lite-v2.2.17.apk` | Локальная музыка + Navidrome/OpenSubsonic + LAN Sync; без лишних разрешений, холодный старт ~250 мс |
-| **Android TV (отдельное приложение)** | `TuneArk-v2.2.17-AndroidTV.apk` | Единая облачная очередь, переключение потоков, скрытие устаревшей обложки при загрузке и вкладка «Текст» без обрезки |
-| **Windows (x64)** | `TuneArk-v2.2.17-Windows-x64-Portable.zip` | `libmpv`, качество/битрейт/формат/частота и быстрые действия в панели «Сейчас играет», сортировка и быстрый алфавитный скролл в медиатеке |
-| **macOS (Apple Silicon M1–M4+)** | `TuneArk-v2.2.17-macOS-AppleSilicon-arm64.dmg` | Нативный Compose Desktop, `libmpv`, качество/битрейт/формат в инспекторе, сортировка и быстрый алфавитный скролл |
-| **Linux (Ubuntu / Debian x64)** | *актуальная сборка: `v2.2.8`* | `libmpv`, MPRIS2 D-Bus, системный трей (обновление `.deb` — в следующем плановом релизе) |
-| **iPhone (iOS 17+ / 18+)** | [Веб-приложение PWA](https://xardlin.github.io/TuneArk/pwa/) | Без App Store и переподписания: Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
+| **Android (8.0+, полная)** | `TuneArk-v2.3.1-Android.apk` | `app.tuneark` — полный набор функций, Jellyfin, Navidrome, Music Assistant, настраиваемые «Любимые» |
+| **TuneArk Player (~3.8 МБ)** | `TuneArk-Player-RuStore-Lite-v2.3.1.apk` | `ru.tuneark.player` — локальная музыка, 10-пол. PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, 0 рекламы и трекеров (`.aab` строго локально для RuStore Console) |
+| **Android TV** | `TuneArk-v2.3.1-AndroidTV.apk` | `app.tuneark.tv` — отдельное Leanback-приложение под пульт, мгновенный старт облачной очереди |
+| **Windows x64 (Setup)** | `TuneArk-v2.3.1-Windows-x64-Setup.exe` | Установщик Inno Setup, данные в `%APPDATA%\TuneArk` |
+| **Windows x64 (Portable)** | `TuneArk-v2.3.1-Windows-x64-Portable.zip` | Портативный архив с `portable.flag` → данные хранятся рядом в `./data/` |
+| **macOS (Apple Silicon)** | `TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — нативный Compose Desktop + `libmpv` |
+| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
+| **iPhone (iOS 17+)** | [Веб-плеер PWA](https://xardlin.github.io/TuneArk/pwa/) | Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
+
+### Приватность и безопасность
+
+- **Работает без аккаунта, облака, VPN и Telegram.** Все токены (включая Jellyfin и скробблинг) хранятся локально в защищённом хранилище.
+- **Опциональный E2EE-синк** шифрует данные на устройстве (`zero-knowledge`), поддерживается `SOCKS5`/`HTTP`-прокси.
+- Сверяйте контрольные суммы по `SHA256SUMS.txt`. Подробная страница проверки (VirusTotal, модель угроз E2EE, замер сети): **[tuneark.app/trust](https://tuneark.app/trust)** · [SECURITY.md](SECURITY.md). Для ручного импорта в Obtainium: `docs/obtainium-tuneark.json`.
+- *Этот публичный репозиторий — витрина документации и релизных бинарников; полный исходный код приложения сейчас ведётся приватно (компоненты Trust Core экспортируются под GPLv3).*
 
 ---
 
-## Возможности
-
-### Звук и плеер
-- **Движки:** `Media3 ExoPlayer` (Android) и `libmpv` (Desktop) с плавным кроссфейдом, ReplayGain, пропуском тишины, скоростью/тональностью, A–B петлёй и таймером сна.
-- **Эквалайзер и AutoEQ:** 10-полосный параметрический EQ (PEQ), BassBoost, пресеты и каталог профилей наушников AutoEQ.
-- **Тексты и караоке:** синхронные `.lrc`-тексты (`lrclib.net`), ручной поиск и закрепление версии, сдвиг `±0.5с`, встроенный перевод и ночная AI-студия караоке на ПК.
-- **«Волна дня»:** персональные подборки на основе вашей медиатеки и вкусов.
-
-### Источники и домашние серверы
-- **Локальные файлы:** папки с музыкой, `.m3u` / `.m3u8` (с UTF-8 BOM), `.cue` (вкл. Windows-1251), Drag-and-Drop на ПК.
-- **Домашние серверы:** поддержка **Navidrome / OpenSubsonic** и **Music Assistant**.
-- **Подключаемые плейлисты и списки:** Яндекс Музыка, ВКонтакте, Звук, Spotify, Deezer, Apple Music, SoundCloud, Bandcamp, PromoDJ, текстовые списки, `.m3u` / `.csv` и публичные каналы Telegram.
-- **Радио и подкасты:** каталог Radio Browser с обложками станций и RSS-подкасты с запоминанием позиции.
-
-### Студия стиля и кастомизация
-- **13 полноценных тем дизайна:** Aurora, AMOLED, Midnight, Emerald, Sunset, Daylight, **Nothing OS**, **Vinyl Hi-Fi**, **Editorial Paper**, **Cyber Terminal**, **Neo Brutal**, **Walkman Retro** и собственная HSV-палитра со своими обоями.
-- **6 стилей шкалы перемотки** и **5 анимаций свайпа обложки** в полноэкранном плеере.
-- **Виджеты и шторка:** 6+ форматов виджетов (включая **1-тап виджет Shazam**), плитки в шторке быстрых настроек (`Плеер` и `Распознать трек`) и авто-синхронизация с внешним Shazam → `Bot Inbox`.
-
-### Синхронизация и трансляция
-- **LAN Wi-Fi Sync:** прямое зашифрованное (`ECDH P-256 + AES-256-GCM`) копирование треков, плейлистов и `.lrc` между телефоном, ПК и TV.
-- **E2EE-облако:** сквозная синхронизация через WebDAV (Яндекс.Диск) или совместимый self-hosted сервер.
-- **«Где играет» (объединённые карточки):** одна карточка на колонку/ТВ с выбором протокола (**Glagol / Google Cast / DLNA**) без дублей.
-- **Визуальный Shuffle:** при включении перемешивания список треков отображается в точном порядке очереди, не изменяя исходный порядок плейлиста.
+——————
 
 ---
 
-## Безопасность и приватность
+## English
 
-- **Исходный код не публикуется** — этот репозиторий используется для релизов, документации и трекера ошибок.
-- **Без рекламных и аналитических SDK** (по статическому анализу исходного кода: 0 совпадений по Firebase, Crashlytics, AppMetrica, Яндекс.Метрике, Amplitude, Mixpanel, Sentry, Bugsnag). Токены и настройки хранятся локально; облачная синхронизация E2EE отправляет на сервер только шифртекст.
-- **Проверка подлинности:** сверяйте контрольные суммы каждого релиза по файлу `SHA256SUMS.txt` (а при обновлении через зеркало используется подписанный манифест `latest.json.sig`, `ECDSA P-256`; для релизов `v2.2.9–v2.2.17` файл `release-manifest.json.sig` отдельно в GitHub не прикладывался).
-- **Обратная связь и уязвимости:** см. [SECURITY.md](SECURITY.md), баг-репорты и обсуждения — в [сообществе Telegram](https://t.me/+LpprjTt1bf84MDgy), [GitHub Issues](https://github.com/xardlin/TuneArk/issues) или [@tunearkbot](https://t.me/tunearkbot).
+### TuneArk in 30 seconds
 
----
+- **One offline library, many sources:** local folders (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), home servers (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (lazy stream URL re-resolve), playlist imports (VK, Yandex Music, SoundCloud, Zvuk, Spotify, Deezer, Apple Music, PromoDJ, public Telegram channels, and online video/music links).
+- **Zero-bloat 30-second onboarding:** first launch shows one clean screen (pick a local folder / 1-tap import / home server / skip). Advanced tools stay tucked inside settings tabs.
+- **Audio & scrobbling:** `Media3 ExoPlayer` (Android) and `libmpv` (Desktop), 10-band PEQ/AutoEQ, crossfade, synced `.lrc` lyrics, Audio Healer, plus **Last.fm** and **ListenBrainz** scrobbling on Desktop with an offline retry queue.
+- **Every device:** Android, Android TV, Windows, macOS, Linux, iPhone (PWA), ultra-light TuneArk Player Lite (~3.5 MB), LAN Wi-Fi Sync, Google Cast, DLNA, and Yandex Station (Glagol). **Zero ads, zero subscriptions, zero trackers.**
 
-## Обновление через Obtainium
+### Download (v2.3.1)
 
-Импортируйте конфигурацию [`docs/obtainium-tuneark.json`](docs/obtainium-tuneark.json) в Obtainium — фильтр настроен строго на телефонный APK (`^TuneArk-v[0-9]+\.[0-9]+\.[0-9]+-Android\.apk$`), без конфликтов с TV и Lite версиями.
+All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https://tuneark.app/)**, **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**, and **[@tuneark](https://t.me/tuneark)**.
+
+> **One-time upgrade from `<= v2.2.18` (Android / TV):** starting in `v2.3.0`, builds use a permanent signing key, and `v2.3.1` updated package IDs to `app.tuneark` / `app.tuneark.tv`. Back up (E2EE or JSON) → uninstall the old build → install `v2.3.1` → restore.
+>
+> **Windows SmartScreen tip:** builds are currently unsigned (no EV certificate). Verify the hash against `SHA256SUMS.txt` (or check [tuneark.app/trust](https://tuneark.app/trust)), then click **"More info → Run anyway"**.
+
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Android (8.0+, full)** | `TuneArk-v2.3.1-Android.apk` | `app.tuneark` — full features, Jellyfin, Navidrome, Music Assistant, opt-in Favorites |
+| **TuneArk Player (~3.8 MB)** | `TuneArk-Player-RuStore-Lite-v2.3.1.apk` | `ru.tuneark.player` — local music, 10-band PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, zero ads/trackers (`.aab` is strictly RuStore Console internal only) |
+| **Android TV** | `TuneArk-v2.3.1-AndroidTV.apk` | `app.tuneark.tv` — standalone Leanback app, instant cloud-queue streaming |
+| **Windows x64 (Setup)** | `TuneArk-v2.3.1-Windows-x64-Setup.exe` | Inno Setup installer, stores data in `%APPDATA%\TuneArk` |
+| **Windows x64 (Portable)** | `TuneArk-v2.3.1-Windows-x64-Portable.zip` | Portable archive with `portable.flag` → stores data next to app in `./data/` |
+| **macOS (Apple Silicon)** | `TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — native Compose Desktop + `libmpv` |
+| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, system tray, Drag-and-Drop |
+| **iPhone (iOS 17+)** | [Web App (PWA)](https://xardlin.github.io/TuneArk/pwa/) | Safari → Share → Add to Home Screen. Local files + OpenSubsonic / Navidrome |
+
+### Privacy, Transparency & Support
+
+- **No account, cloud, VPN, or Telegram required.** All service, Jellyfin, and scrobbling tokens stay encrypted locally on your device.
+- **Optional zero-knowledge E2EE sync** encrypts data on-device before upload (`PBKDF2-SHA256 210k + AES-256-GCM`); custom `SOCKS5`/`HTTP` proxies are supported. Not yet independently audited.
+- **Verification & repo scope:** this public repo hosts documentation, showcase assets, and release binaries (full app source is currently private; Trust Core components are exported under GPLv3). Always verify downloads with `SHA256SUMS.txt` and VirusTotal links on **[tuneark.app/trust](https://tuneark.app/trust)**.
+- **Links:** [tuneark.app](https://tuneark.app/) · [Trust & E2EE](https://tuneark.app/trust) · [Privacy](https://tuneark.app/privacy) · [Feature Guide (RU)](docs/FEATURES_RU.md) · [SECURITY.md](SECURITY.md) · [GitHub Issues](https://github.com/xardlin/TuneArk/issues) · [@tunearkbot](https://t.me/tunearkbot) · [Community Chat](https://t.me/+LpprjTt1bf84MDgy).

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TuneArk — политика конфиденциальности</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
+  <link rel="canonical" href="https://tuneark.app/privacy">
+  <meta name="description" content="Политика конфиденциальности TuneArk и TuneArk Player (ru.tuneark.player): 0 рекламы, 0 трекеров, локальное хранение и добровольные подключения.">
+  <meta property="og:url" content="https://tuneark.app/privacy">
+  <meta property="og:title" content="TuneArk — политика конфиденциальности">
+  <meta property="og:description" content="Без рекламы, аналитики и обязательных аккаунтов. Прозрачное описание разрешений Android и сетевых функций.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <style>
+    :root {
+      --bg: #070a14;
+      --surface: rgba(18, 25, 43, 0.78);
+      --border: rgba(148, 178, 255, 0.18);
+      --text: #edf2ff;
+      --muted: #aebad6;
+      --accent: #7ab3ff;
+      --accent2: #6ce9be;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #101b36 0%, var(--bg) 52%);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header, main, footer { max-width: 860px; margin: 0 auto; padding: 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    nav { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.95rem; }
+    h1 { font-size: clamp(1.7rem, 3.2vw, 2.2rem); margin: 8px 0 6px; }
+    h2 { font-size: 1.18rem; margin: 0 0 10px; color: var(--accent2); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin: 16px 0;
+    }
+    .meta { color: var(--muted); font-size: 0.92rem; margin: 0 0 12px; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin: 6px 0; }
+    code { background: rgba(122, 179, 255, 0.14); padding: 2px 6px; border-radius: 6px; font-size: 0.9em; }
+    footer { color: var(--muted); font-size: 0.9rem; border-top: 1px solid var(--border); margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://tuneark.app/">
+      <img src="assets/tuneark-avatar.png" alt="TuneArk">
+      <span>TuneArk</span>
+    </a>
+    <nav>
+      <a href="https://tuneark.app/">Главная</a>
+      <a href="https://tuneark.app/trust">Доверие</a>
+      <a href="https://tuneark.app/changelog">Изменения</a>
+      <a href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">Telegram</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Политика конфиденциальности</h1>
+    <p class="meta">Дата вступления в силу: <strong>26 декабря 2026 г.</strong> · Распространяется на приложения <strong>TuneArk Player</strong> (<code>ru.tuneark.player</code>, RuStore), <strong>TuneArk</strong> (<code>app.tuneark</code>), <strong>TuneArk TV</strong> (<code>app.tuneark.tv</code>), <strong>TuneArk Desktop</strong> и сайт <code>tuneark.app</code>.</p>
+
+    <section class="card">
+      <h2>1. Коротко и честно</h2>
+      <ul>
+        <li><strong>0 рекламы, 0 рекламных/аналитических SDK, 0 автоматической телеметрии.</strong> Мы не собираем и не продаём персональные данные.</li>
+        <li><strong>Обязательная регистрация отсутствует:</strong> все приложения работают локально сразу после установки.</li>
+        <li><strong>Сайт <code>tuneark.app</code></strong> не использует cookie, стороннюю аналитику и трекеры.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>2. Какие данные хранятся на устройстве</h2>
+      <p>Локально в хранилище устройства сохраняются только данные, необходимые для работы плеера: индексы ваших аудиофайлов, плейлисты, отметки «Любимые», настройки тем и эквалайзера (PEQ/AutoEQ), локальный кэш обложек и текстов <code>.lrc</code>, а также добровольно созданные резервные копии (JSON/M3U8). Для приложений включён параметр <code>android:allowBackup="false"</code>, поэтому локальная база и ключи не выгружаются автоматически в системное облако.</p>
+    </section>
+
+    <section class="card">
+      <h2>3. Сетевые функции (строго по выбору пользователя)</h2>
+      <p>Если пользователь не включает сетевые функции, внешние запросы из <strong>TuneArk Player</strong> (<code>ru.tuneark.player</code>) не выполняются. При явном включении пользователем данные передаются напрямую на выбранный им адрес:</p>
+      <ul>
+        <li><strong>Собственные серверы (OpenSubsonic / Navidrome, Jellyfin):</strong> адрес сервера, логин/пароль или API-ключ используются только для авторизации, получения списка треков/плейлистов, потокового воспроизведения и синхронизации отметок «Нравится» с вашим сервером.</li>
+        <li><strong>LAN Wi-Fi Sync:</strong> локальный обмен плейлистами и треками между вашими устройствами внутри домашней сети с шифрованием (<code>ECDH P-256 + AES-256-GCM</code>) и одноразовым 6-значным PIN. Запускается только вручную.</li>
+        <li><strong>Поиск текстов и обложек (выключено по умолчанию):</strong> при ручном включении передаются исполнитель, название и длительность трека в выбранный публичный сервис (например, LRCLIB) для загрузки текста или обложки.</li>
+        <li><strong>Экспорт диагностики (добровольно):</strong> пользователь может вручную сохранить ZIP-отчёт с очищенными журналами (токены, пароли и личные пути вырезаются автоматически). Автоматическая отправка отсутствует.</li>
+      </ul>
+      <p>В полной версии <code>app.tuneark</code> / Desktop дополнительно доступны опциональная E2EE-синхронизация (ключ шифрования хранится только на устройствах пользователя), импорт ссылок и скробблинг Last.fm / ListenBrainz — также только после явной настройки пользователем.</p>
+    </section>
+
+    <section class="card">
+      <h2>4. Разрешения Android (TuneArk Player, <code>ru.tuneark.player</code>)</h2>
+      <ul>
+        <li><code>READ_MEDIA_AUDIO</code> (и <code>READ_EXTERNAL_STORAGE</code> / <code>WRITE_EXTERNAL_STORAGE</code> на старых версиях до API 28): сканирование и воспроизведение локальных аудиофайлов, плейлистов <code>.m3u8</code> и <code>.cue</code>.</li>
+        <li><code>POST_NOTIFICATIONS</code>: уведомление управления воспроизведением и статус синхронизации.</li>
+        <li><code>FOREGROUND_SERVICE</code> и <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>: непрерывное фоновое воспроизведение музыки и работа с Android Auto / гарнитурой.</li>
+        <li><code>BLUETOOTH_CONNECT</code>: отображение статуса и работа с Bluetooth-гарнитурами и аудиоустройствами.</li>
+        <li><code>MODIFY_AUDIO_SETTINGS</code>, <code>WAKE_LOCK</code>, <code>VIBRATE</code>: эквалайзер, воспроизведение при выключенном экране и тактильный отклик.</li>
+        <li><code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>, <code>ACCESS_WIFI_STATE</code>, <code>CHANGE_WIFI_MULTICAST_STATE</code>: подключение к собственным серверам OpenSubsonic/Navidrome/Jellyfin, локальному LAN Wi-Fi Sync и ручному поиску текстов/обложек.</li>
+      </ul>
+      <p>Микрофон, геолокация, контакты, камера и системный VPN в <code>ru.tuneark.player</code> <strong>не запрашиваются</strong>.</p>
+    </section>
+
+    <section class="card">
+      <h2>5. Хранение и удаление данных</h2>
+      <p>Все локальные данные можно удалить в любой момент через настройки приложения (сброс/очистка кэша и библиотеки) либо полностью удалив приложение с устройства. В случае подключения к собственному серверу удаление данных на нём выполняется на стороне этого сервера.</p>
+    </section>
+
+    <section class="card">
+      <h2>6. Изменения политики и контакты</h2>
+      <p>При изменении функциональности или состава разрешений эта страница обновляется одновременно с релизом приложения. Актуальная версия всегда доступна по адресу <a href="https://tuneark.app/privacy">https://tuneark.app/privacy</a>.</p>
+      <ul>
+        <li><strong>Email поддержки / разработчика:</strong> <a href="mailto:xardlin@gmail.com">xardlin@gmail.com</a></li>
+        <li><strong>Сообщить о проблеме (GitHub):</strong> <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">github.com/xardlin/TuneArk/issues</a></li>
+        <li><strong>Канал и обратная связь в Telegram:</strong> <a href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">@tuneark</a> · <a href="https://t.me/tunearkbot" target="_blank" rel="noopener noreferrer">@tunearkbot</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>© 2026 TuneArk · <a href="https://tuneark.app/">tuneark.app</a> · <a href="https://tuneark.app/trust">Проверка и E2EE</a> · <a href="https://tuneark.app/changelog">История изменений</a></p>
+  </footer>
+</body>
+</html>

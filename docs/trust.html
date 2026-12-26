@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TuneArk — проверка, безопасность и модель угроз E2EE</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
+  <link rel="canonical" href="https://tuneark.app/trust">
+  <meta name="description" content="SHA-256 и ссылки VirusTotal для TuneArk v2.3.1, замер сетевых соединений Windows Desktop, честная модель угроз E2EE и политика приватности.">
+  <meta property="og:url" content="https://tuneark.app/trust">
+  <meta property="og:title" content="TuneArk — Центр доверия (v2.3.1)">
+  <meta property="og:description" content="Контрольные суммы, VirusTotal, наблюдаемые сетевые подключения и описание E2EE-криптографии без маркетинговых обещаний.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <style>
+    :root {
+      --bg: #070a14;
+      --surface: rgba(18, 25, 43, 0.80);
+      --border: rgba(148, 178, 255, 0.18);
+      --text: #edf2ff;
+      --muted: #aebad6;
+      --accent: #7ab3ff;
+      --accent2: #6ce9be;
+      --warn: #ffd27d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(60% 42% at 15% 6%, rgba(79, 134, 255, 0.20), transparent 60%),
+        radial-gradient(48% 38% at 88% 12%, rgba(65, 224, 178, 0.14), transparent 60%),
+        var(--bg);
+      line-height: 1.58;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible, button:focus-visible, summary:focus-visible, .table-wrapper:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+    .topbar { position: sticky; top: 0; z-index: 20; background: rgba(7, 10, 20, 0.86); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { max-width: 980px; margin: 0 auto; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; flex-wrap: wrap; }
+    .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 700; color: var(--text); }
+    .brand img { border-radius: 7px; display: block; }
+    .nav-wrap { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .nav { display: flex; align-items: center; gap: 14px; font-size: 13.5px; }
+    .nav a { color: var(--muted); }
+    .nav a[aria-current="page"], .nav a:hover { color: var(--text); text-decoration: none; }
+    .lang-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; background: rgba(255,255,255,0.04); }
+    .lang-switch button { border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 999px; cursor: pointer; }
+    .lang-switch button[aria-pressed="true"] { background: var(--accent); color: #06101f; }
+    main { max-width: 980px; margin: 0 auto; padding: 28px 18px 56px; }
+    h1 { font-size: clamp(26px, 4.2vw, 38px); margin: 0 0 8px; }
+    h2 { font-size: 1.25rem; margin: 0 0 10px; color: var(--accent2); }
+    .lead { color: var(--muted); margin: 0 0 20px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin: 16px 0; }
+    .notice { border: 1px solid rgba(255, 210, 125, 0.35); background: rgba(255, 210, 125, 0.08); border-radius: 14px; padding: 14px 16px; margin: 14px 0; font-size: 0.94rem; }
+    .notice strong { color: var(--warn); }
+    code { background: rgba(122, 179, 255, 0.13); padding: 1px 5px; border-radius: 5px; font-size: 0.89em; word-break: break-all; }
+    pre { background: #050811; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-size: 0.85rem; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin: 6px 0; }
+    .table-wrapper { overflow: auto; max-inline-size: 100%; container-type: inline-size; border: 1px solid var(--border); border-radius: 12px; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.89rem; }
+    caption { text-align: left; font-weight: 600; padding: 12px 14px; color: var(--muted); font-size: 0.86rem; caption-side: top; }
+    thead { position: sticky; inset-block-start: 0; z-index: 1; background: #0d1527; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tbody th { position: sticky; inset-inline-start: 0; background: #0f172b; font-weight: 600; color: var(--text); }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tbody tr { margin: 10px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+      tbody th { position: static; background: #14203b; }
+      td { border-bottom: 1px solid rgba(148,178,255,0.1); }
+      td::before { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 2px; }
+      td:nth-child(2)::before { content: var(--c2); }
+      td:nth-child(3)::before { content: var(--c3); }
+      td:nth-child(4)::before { content: var(--c4); }
+      td:nth-child(5)::before { content: var(--c5); }
+    }
+    details.acc { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,0.02); overflow: hidden; }
+    details.acc summary { list-style: none; cursor: pointer; padding: 12px 14px; font-weight: 600; display: flex; align-items: center; gap: 0.55ch; }
+    details.acc summary::-webkit-details-marker { display: none; }
+    details.acc summary::before { content: "▾"; display: inline-block; rotate: -90deg; color: var(--accent); }
+    details.acc[open] summary::before { rotate: 0deg; }
+    details.acc::details-content { interpolate-size: allow-keywords; overflow: clip; contain: layout; }
+    details.acc:not([open])::details-content { block-size: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      details.acc summary::before { transition: rotate 0.2s; }
+      details.acc::details-content { transition: block-size, content-visibility, display; transition-duration: 0.24s; transition-timing-function: ease-in-out; transition-behavior: allow-discrete; }
+    }
+    .acc-body { padding: 0 14px 14px; color: var(--muted); font-size: 0.94rem; }
+    html[lang="ru"] [lang="en"], html[lang="en"] [lang="ru"] { display: none; }
+    footer { max-width: 980px; margin: 0 auto; padding: 18px 18px 36px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.9rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <img src="assets/favicon.png" alt="" width="26" height="26">
+        <span>TuneArk</span>
+      </a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Навигация">
+          <a href="index.html">Главная</a>
+          <a href="features.html">Функции</a>
+          <a href="trust.html" aria-current="page">Доверие</a>
+          <a href="privacy.html">Политика</a>
+          <a href="changelog.html">Changelog</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" id="btn-ru" aria-pressed="true">RU</button>
+          <button type="button" id="btn-en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div lang="ru">
+      <h1>Центр доверия и проверка сборок</h1>
+      <p class="lead">Актуально для <strong>TuneArk v2.3.1</strong> (26 декабря 2026 г.). Исходный код полного приложения сейчас ведётся приватно — здесь собраны проверяемые факты, хеши файлов, реальный замер сетевых подключений и честная модель угроз E2EE.</p>
+      <div class="notice"><strong>Публичный репозиторий = витрина и бинарники.</strong> Репозиторий <code>xardlin/TuneArk</code> содержит документацию, скриншоты и релизные сборки (не весь исходный код). Отдельные компоненты Trust Core экспортируются под лицензией GPLv3.</div>
+    </div>
+    <div lang="en">
+      <h1>Trust Center &amp; Binary Verification</h1>
+      <p class="lead">Current for <strong>TuneArk v2.3.1</strong> (Dec 26, 2026). Full application source is currently private — this page publishes verifiable hashes, VirusTotal links, a scoped runtime network check, and an honest E2EE threat model.</p>
+      <div class="notice"><strong>Public repo = showcase &amp; binaries.</strong> <code>xardlin/TuneArk</code> hosts documentation, screenshots, and release artifacts (not complete app source). Selected Trust Core components are exported under GPLv3.</div>
+    </div>
+
+    <section class="card">
+      <div lang="ru">
+        <h2>1. Контрольные суммы SHA-256 и VirusTotal (v2.3.1)</h2>
+        <p>Каждый файл ниже привязан к конкретному артефакту релиза <code>v2.3.1</code>. Проверка VirusTotal — дополнительный ориентир, а не гарантия безопасности.</p>
+      </div>
+      <div lang="en">
+        <h2>1. SHA-256 Checksums &amp; VirusTotal (v2.3.1)</h2>
+        <p>Each hash matches an exact <code>v2.3.1</code> release artifact. VirusTotal scans are an additional signal, not a safety certification.</p>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="vt-caption" class="table-wrapper">
+        <table style="--c2:'Платформа / ID';--c3:'Размер';--c4:'SHA-256';--c5:'VirusTotal';">
+          <caption id="vt-caption">TuneArk v2.3.1 — официальные релизные файлы (GitHub Releases)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Файл</th>
+              <th scope="col">Платформа / ID</th>
+              <th scope="col">Размер</th>
+              <th scope="col">SHA-256</th>
+              <th scope="col">VirusTotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>TuneArk-v2.3.1-Android.apk</code></th>
+              <td>Android 8+ (<code>app.tuneark</code>)</td>
+              <td>29.8 MB</td>
+              <td><code>72cc5c3556e0f8446b4d335e6bb6f8b097ffb78f83c4e6ab2f27215d3d18a9fe</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/72cc5c3556e0f8446b4d335e6bb6f8b097ffb78f83c4e6ab2f27215d3d18a9fe" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TuneArk-Player-RuStore-Lite-v2.3.1.apk</code></th>
+              <td>TuneArk Player (<code>ru.tuneark.player</code>, отдельный ключ upload)</td>
+              <td>3.6 MB</td>
+              <td><code>ca418c923298a08f1c43fcd8088c2ac6127714fafed2f8960a9fbd85a3a61a24</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/ca418c923298a08f1c43fcd8088c2ac6127714fafed2f8960a9fbd85a3a61a24" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TuneArk-v2.3.1-AndroidTV.apk</code></th>
+              <td>Android TV (<code>app.tuneark.tv</code>)</td>
+              <td>27.8 MB</td>
+              <td><code>5e4334887273bfbfadc5576045dd9b4a2ed7f38622f5dee65a170dfa914a7ebb</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/5e4334887273bfbfadc5576045dd9b4a2ed7f38622f5dee65a170dfa914a7ebb" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TuneArk-v2.3.1-Windows-x64-Setup.exe</code></th>
+              <td>Windows 10/11 Setup (unsigned)</td>
+              <td>82.7 MB</td>
+              <td><code>d2c16c097da70753f74f3011bf2e6f62c5536504fd105ad2d746b77aaeaf37fd</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/d2c16c097da70753f74f3011bf2e6f62c5536504fd105ad2d746b77aaeaf37fd" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TuneArk-v2.3.1-Windows-x64-Portable.zip</code></th>
+              <td>Windows 10/11 Portable (unsigned)</td>
+              <td>104.6 MB</td>
+              <td><code>c0217893d355e3061e092d26377811c53c9cb2810ba00653737ac84586be1bf5</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/c0217893d355e3061e092d26377811c53c9cb2810ba00653737ac84586be1bf5" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg</code></th>
+              <td>macOS ARM64 (<code>app.tuneark.desktop</code>)</td>
+              <td>149.5 MB</td>
+              <td><code>71ec2803b81fb2eb6b491d8ffa4012fd87f7fc14be92cb0309ccc4ee3097b971</code></td>
+              <td><a href="https://www.virustotal.com/gui/file/71ec2803b81fb2eb6b491d8ffa4012fd87f7fc14be92cb0309ccc4ee3097b971" target="_blank" rel="noopener noreferrer">Отчёт VT</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="notice">
+        <div lang="ru"><strong>Windows SmartScreen:</strong> у сборок Windows пока нет платного OV/EV-сертификата подписи, поэтому SmartScreen может показать предупреждение о неизвестном издателе. Сначала сверьте SHA-256 файла с таблицей выше или <code>SHA256SUMS.txt</code>; мы <strong>не</strong> рекомендуем отключать антивирус. Сборки, доставляемые через RuStore, могут переподписываться сертификатом магазина.</div>
+        <div lang="en"><strong>Windows SmartScreen:</strong> Windows binaries are currently unsigned (no OV/EV cert), so SmartScreen may display an unknown-publisher warning. Always verify the SHA-256 hash above or in <code>SHA256SUMS.txt</code> first; we do <strong>not</strong> advise disabling antivirus. Store-delivered RuStore builds may carry store re-signing certificates.</div>
+      </div>
+      <pre><code># Windows (PowerShell)
+Get-FileHash .\TuneArk-v2.3.1-Windows-x64-Setup.exe -Algorithm SHA256
+
+# Linux / macOS
+sha256sum -c SHA256SUMS.txt</code></pre>
+    </section>
+    <section class="card">
+      <div lang="ru">
+        <h2>2. Проверка сетевых соединений (замер 26.12.2026)</h2>
+        <p><strong>Формулировка строго по данным теста:</strong> в протестированных сценариях трафик рекламных SDK и трекеров не наблюдался. Это результат конкретного замера, а не абсолютное доказательство для всех режимов работы.</p>
+        <ul>
+          <li><strong>Стенд:</strong> Windows 11 x64, <code>TuneArk Desktop v2.3.1</code>, PID <code>9136, 36712</code>, 20 с (10 выборок каждые 2 с), метод: <code>Get-NetTCPConnection -OwningProcess</code> (не полный pcap ядра).</li>
+          <li><strong>Обнаруженные активные соединения (всего 2):</strong> (1) локальный сервер пользователя <strong>Navidrome / OpenSubsonic</strong> (порт <code>4533</code>); (2) добровольно включённый <strong>E2EE sync relay</strong> (HTTPS, порт <code>443</code>).</li>
+          <li><strong>Ограничения:</strong> при ручном включении импорта плейлистов, поиска текстов/обложек, скробблинга, радио или Cast/Glagol приложение обращается напрямую к соответствующим сервисам (см. ниже).</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <h2>2. Observed Network Connections (Dec 26, 2026)</h2>
+        <p><strong>Scoped wording:</strong> no tracker or ad-SDK traffic was observed in the tested scenarios. This reports one reproducible check, not an absolute proof across every optional mode.</p>
+        <ul>
+          <li><strong>Setup:</strong> Windows 11 x64, <code>TuneArk Desktop v2.3.1</code>, PIDs <code>9136, 36712</code>, 20s (10 samples every 2s), method: <code>Get-NetTCPConnection -OwningProcess</code> (not a full kernel pcap).</li>
+          <li><strong>Active remote sockets (2 total):</strong> (1) user-configured LAN <strong>Navidrome / OpenSubsonic</strong> server (port <code>4533</code>); (2) opt-in <strong>E2EE sync relay</strong> (HTTPS port <code>443</code>).</li>
+          <li><strong>Limitations:</strong> opt-in features (playlist import, lyrics/cover search, scrobbling, radio, Cast/Glagol) connect directly to their configured endpoints (listed below).</li>
+        </ul>
+      </div>
+      <details class="acc">
+        <summary>Опциональные домены по функциям / Optional domains by feature</summary>
+        <div class="acc-body">
+          <ul>
+            <li><strong>Тексты и обложки (по запросу / опционально):</strong> <code>lrclib.net</code>, <code>itunes.apple.com</code>, <code>api.deezer.com</code>, <code>musicbrainz.org</code>.</li>
+            <li><strong>Свои серверы:</strong> ваш URL <strong>Navidrome / OpenSubsonic</strong>, <strong>Jellyfin</strong>, <strong>Music Assistant</strong> или <strong>WebDAV</strong>.</li>
+            <li><strong>Обновления и диагностика (только <code>app.tuneark</code> / Desktop):</strong> <code>api.github.com</code>, <code>github.com</code>; публичный IP через <code>api.ipify.org</code> только при ручном запуске диагностики сети.</li>
+            <li><strong>Скробблинг (по желанию):</strong> <code>api.listenbrainz.org</code>, <code>ws.audioscrobbler.com</code>.</li>
+            <li><strong>Внешнее распознавание (по нажатию):</strong> <code>amp.shazam.com</code> (только по тапу).</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section class="card">
+      <div lang="ru">
+        <h2>3. Честная модель угроз E2EE</h2>
+        <div class="notice"><strong>Важно:</strong> независимый внешний криптоаудит ещё <strong>не проводился</strong>. Криптография построена на стандартных примитивах JDK/Android (<code>javax.crypto</code>), без самописных шифров.</div>
+        <ul>
+          <li><strong>Облачное хранилище (<code>CloudSyncVault</code>):</strong> пароль → <code>PBKDF2WithHmacSHA256</code> (<code>210 000</code> итераций по умолчанию, диапазон <code>100k–1M</code>, случайная соль 16 байт) оборачивает случайный 256-битный <code>vaultKey</code>; снимки шифруются <code>AES-256-GCM</code> (IV 12 байт, тег 128 бит, AAD связывает <code>vaultId</code>, <code>schemaVersion</code>, <code>revision</code>, <code>compressed</code>, <code>updatedAtMs</code>; защита от отката по монотонному <code>revision</code>).</li>
+          <li><strong>Резервные копии JSON (<code>BackupCrypto</code>):</strong> опциональное шифрование паролем (<code>PBKDF2-SHA256</code> <code>210 000</code> + <code>AES-256-GCM</code> с AAD).</li>
+          <li><strong>Ключи сервисов:</strong> изолированный подключаемый ключ через <code>HKDF-SHA256</code> (<code>tuneark-creds-key-v1</code>).</li>
+          <li><strong>LAN Wi-Fi Sync (<code>LanSyncCrypto</code>):</strong> эфемерный <code>ECDH (secp256r1)</code> + <code>HKDF-SHA256</code> + подтверждение транскрипта HMAC по 6-значному PIN + <code>AES-256-GCM</code>.</li>
+          <li><strong>Что остаётся видимым серверу E2EE:</strong> метаданные синхронизации (размер зашифрованного снимка, номер <code>revision</code>, время обновления, IP-адрес подключения, <code>vaultId</code>). При компрометации самого устройства атакующий получит доступ к локальным ключам.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <h2>3. Honest E2EE Threat Model</h2>
+        <div class="notice"><strong>Important:</strong> no independent external cryptographic audit has been performed yet. Implementation uses standard JDK/Android <code>javax.crypto</code> primitives with no custom ciphers.</div>
+        <ul>
+          <li><strong>Cloud Sync Vault (<code>CloudSyncVault</code>):</strong> password → <code>PBKDF2WithHmacSHA256</code> (<code>210,000</code> default iterations, allowed <code>100k–1M</code>, random 16-byte salt) wraps a random 256-bit <code>vaultKey</code>; snapshots use <code>AES-256-GCM</code> (12-byte IV, 128-bit tag, AAD binds <code>vaultId</code>, <code>schemaVersion</code>, <code>revision</code>, <code>compressed</code>, <code>updatedAtMs</code>; monotonic <code>revision</code> anti-rollback check).</li>
+          <li><strong>JSON Backups (<code>BackupCrypto</code>):</strong> optional passphrase encryption (<code>PBKDF2-SHA256</code> <code>210k</code> + AAD-bound <code>AES-256-GCM</code>).</li>
+          <li><strong>Service Credentials:</strong> isolated subkey derived via <code>HKDF-SHA256</code> (<code>tuneark-creds-key-v1</code>).</li>
+          <li><strong>LAN Wi-Fi Sync (<code>LanSyncCrypto</code>):</strong> ephemeral <code>ECDH (secp256r1)</code> + <code>HKDF-SHA256</code> + 6-digit PIN transcript HMAC + framed <code>AES-256-GCM</code>.</li>
+          <li><strong>What the E2EE relay still sees:</strong> sync metadata (ciphertext size, <code>revision</code>, update timestamp, client IP, <code>vaultId</code>). Endpoint compromise exposes local keys.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div>© 2026 TuneArk · <a href="index.html">Главная</a> · <a href="privacy.html">Политика конфиденциальности</a> · <a href="changelog.html">Changelog</a></div>
+    <div><a href="https://github.com/xardlin/TuneArk/releases/tag/v2.3.1" target="_blank" rel="noopener noreferrer">GitHub Releases v2.3.1</a> · <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">Issues</a></div>
+  </footer>
+  <script>
+    (function () {
+      function setLang(lang, save) {
+        var next = lang === "en" ? "en" : "ru";
+        document.documentElement.lang = next;
+        document.getElementById("btn-ru").setAttribute("aria-pressed", String(next === "ru"));
+        document.getElementById("btn-en").setAttribute("aria-pressed", String(next === "en"));
+        if (save) { try { localStorage.setItem("tuneark_lang", next); } catch (_) {} }
+      }
+      var q = new URLSearchParams(window.location.search).get("lang");
+      var s = null;
+      try { s = localStorage.getItem("tuneark_lang"); } catch (_) {}
+      setLang((q === "en" || q === "ru") ? q : ((s === "en" || s === "ru") ? s : "ru"), false);
+      document.getElementById("btn-ru").addEventListener("click", function () { setLang("ru", true); });
+      document.getElementById("btn-en").addEventListener("click", function () { setLang("en", true); });
+    })();
+  </script>
+</body>
+</html>

@@ -12,7 +12,7 @@
     tab: "home",
     tracks: [],
     playlists: [],
-    likedIds: new Set(JSON.parse(localStorage.getItem(LIKES_KEY) || "[]")),
+    likedIds: loadLikes(),
     selectedPlaylistId: null,
     queue: [],
     queueIdx: -1,
@@ -30,6 +30,16 @@
   const hasDom = typeof document !== "undefined" && typeof document.getElementById === "function";
   const $ = (id) => (hasDom ? document.getElementById(id) : null);
   const audio = $("ta-audio");
+
+  function loadLikes() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LIKES_KEY) || "[]");
+      if (Array.isArray(raw)) {
+        return new Set(raw.filter((id) => typeof id === "string" && id.length > 0));
+      }
+    } catch {}
+    return new Set();
+  }
 
   function loadAuth() {
     try {
@@ -125,10 +135,6 @@
     };
   }
 
-  function mapSubSong(s, playlistId) {
-    return mergeSubSongRecord(null, s, playlistId, Date.now());
-  }
-
   async function syncSubsonic(auth) {
     showToast("Синхронизация с сервером…", 4000);
     await subCall(auth, "ping");
@@ -137,10 +143,13 @@
     for (const tr of existingTracks || []) existingById.set(tr.id, tr);
 
     const plResp = await subCall(auth, "getPlaylists");
-    const pls = ((plResp.playlists && plResp.playlists.playlist) || []).slice(0, 25);
+    const allPls = (plResp.playlists && plResp.playlists.playlist) || [];
+    const pls = allPls;
     const savedPlaylists = [];
     const mergedTracks = new Map();
     const nowMs = Date.now();
+    let failedPlaylists = 0;
+    let starredError = false;
     for (const p of pls) {
       const pid = `sub_pl_${p.id}`;
       savedPlaylists.push({ id: pid, name: p.name || "Плейлист", source: "subsonic" });
@@ -153,7 +162,9 @@
           const item = mergeSubSongRecord(base, s, pid, nowMs);
           mergedTracks.set(id, item);
         }
-      } catch {}
+      } catch {
+        failedPlaylists += 1;
+      }
     }
     if (typeof TuneArkDb.putItemsBatch === "function") {
       await TuneArkDb.putItemsBatch("playlists", savedPlaylists);
@@ -167,9 +178,15 @@
       const stSongs = (starred.starred2 && starred.starred2.song) || [];
       for (const s of stSongs) state.likedIds.add(`sub_${s.id}`);
       localStorage.setItem(LIKES_KEY, JSON.stringify(Array.from(state.likedIds)));
-    } catch {}
+    } catch {
+      starredError = true;
+    }
     await reloadLibrary();
-    showToast(`Готово: ${savedPlaylists.length} плейлистов, ${mergedTracks.size} треков`);
+    const notes = [];
+    if (failedPlaylists > 0) notes.push(`ошибок плейлистов: ${failedPlaylists}`);
+    if (starredError) notes.push("избранное не обновлено");
+    const suffix = notes.length > 0 ? ` (${notes.join(", ")})` : "";
+    showToast(`Готово: ${savedPlaylists.length} плейлистов, ${mergedTracks.size} треков${suffix}`);
   }
 
   function resolveTrackCover(tr) {

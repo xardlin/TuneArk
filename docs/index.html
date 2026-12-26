@@ -3,177 +3,550 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TuneArk — один плеер для всей музыки (Android, TV, Windows, macOS, PWA)</title>
+  <title>TuneArk — офлайн-музыка для Android, Windows, macOS, Linux и iPhone</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
-  <meta name="description" content="Бесплатный нативный плеер без рекламы и подписок: локальные файлы, WebDAV E2EE, Navidrome, Music Assistant, восстановление плейлистов, PEQ/AutoEQ, LRC и трансляция на колонки и ТВ.">
-  <meta property="og:title" content="TuneArk — один плеер для всей музыки">
-  <meta property="og:description" content="Compose + libmpv, без рекламы и подписок: Android, Android TV, Windows, macOS, iPhone PWA. Navidrome, WebDAV E2EE, PEQ/AutoEQ, LRC, Glagol/Cast/DLNA.">
-  <meta property="og:image" content="https://xardlin.github.io/TuneArk/assets/tuneark-avatar.png">
+  <meta name="description" content="Бесплатный офлайн-плеер и медиатека без рекламы и подписок: локальные файлы, домашние серверы (Navidrome, Jellyfin, Music Assistant), Bandcamp, VK, Яндекс Музыка, SoundCloud, Spotify, Deezer, Apple Music и онлайн-ссылки.">
+  <link rel="canonical" href="https://tuneark.app/">
+  <meta property="og:url" content="https://tuneark.app/">
+  <meta property="og:title" content="TuneArk — единая офлайн-медиатека без рекламы">
+  <meta property="og:description" content="Android, Android TV, Windows, macOS, Linux и iPhone (PWA). FLAC, LRC, 10-полосный PEQ, Navidrome, Jellyfin, Last.fm & ListenBrainz.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
   <style>
     :root {
       --bg: #070a14;
-      --card: rgba(20, 27, 46, 0.72);
+      --surface: rgba(18, 25, 43, 0.78);
+      --surface-solid: #0f1628;
       --border: rgba(148, 178, 255, 0.18);
+      --border-strong: rgba(148, 178, 255, 0.32);
       --text: #edf2ff;
-      --muted: #b0bdda;
+      --muted: #aebad6;
       --accent: #7ab3ff;
-      --accent2: #7ef0c7;
+      --accent2: #6ce9be;
+      --warn: #ffd27d;
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
       color: var(--text);
       background:
-        radial-gradient(60% 45% at 18% 8%, rgba(79, 134, 255, 0.25), transparent 60%),
-        radial-gradient(50% 40% at 85% 15%, rgba(65, 224, 178, 0.18), transparent 60%),
+        radial-gradient(60% 42% at 15% 6%, rgba(79, 134, 255, 0.22), transparent 60%),
+        radial-gradient(48% 38% at 88% 12%, rgba(65, 224, 178, 0.15), transparent 60%),
         var(--bg);
       line-height: 1.55;
     }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 36px 20px 60px; }
-    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 40px; }
-    .brand { font-size: 20px; font-weight: 700; letter-spacing: 0.2px; }
-    .nav a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 14px; }
-    .nav a:hover, .nav a:focus-visible { color: var(--text); }
-    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-    .hero { text-align: center; padding: 28px 16px 36px; }
-    h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.12; margin: 0 0 14px; }
-    .lead { max-width: 700px; margin: 0 auto 28px; color: var(--muted); font-size: 18px; }
-    .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-    .btn {
-      display: inline-block;
-      padding: 12px 20px;
-      border-radius: 14px;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 15px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 6px;
     }
-    .btn.primary {
-      background: linear-gradient(135deg, #4b8bff, #37c7a2);
-      border-color: transparent;
-      color: #06101f;
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(7, 10, 20, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
     }
-    .btn:hover { opacity: 0.92; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 28px 0; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 18px 20px;
-      backdrop-filter: blur(12px);
+    .topbar-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 54px;
     }
-    .card h2, .card h3 { margin: 0 0 8px; font-size: 17px; }
-    .card p { margin: 0; color: var(--muted); font-size: 14px; }
-    .steps { counter-reset: st; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 12px; }
-    .step::before {
-      counter-increment: st;
-      content: counter(st);
+    .brand {
       display: inline-flex;
-      width: 26px; height: 26px;
-      border-radius: 50%;
-      align-items: center; justify-content: center;
-      background: rgba(109, 168, 255, 0.18);
-      color: var(--accent);
+      align-items: center;
+      gap: 9px;
+      font-size: 17px;
       font-weight: 700;
-      font-size: 13px;
-      margin-bottom: 8px;
+      color: var(--text);
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
-    footer { margin-top: 42px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
-    footer a { color: var(--accent); text-decoration: none; }
-    @media (max-width: 600px) { header { flex-direction: column; align-items: flex-start; } .nav a { margin: 0 12px 0 0; } }
+    .brand img { border-radius: 7px; display: block; }
+    .nav-wrap { display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .nav { display: flex; align-items: center; gap: 14px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+    .nav::-webkit-scrollbar { display: none; }
+    .nav a { color: var(--muted); font-size: 13.5px; text-decoration: none; }
+    .nav a:hover { color: var(--text); text-decoration: none; }
+    .lang-switch {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px;
+      background: rgba(255, 255, 255, 0.04);
+      flex-shrink: 0;
+    }
+    .lang-switch button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+    .lang-switch button[aria-pressed="true"] { background: var(--accent); color: #06101f; }
+    main { max-width: 980px; margin: 0 auto; padding: 28px 18px 56px; }
+    .hero { text-align: center; padding: 26px 8px 28px; }
+    .eyebrow { display: inline-block; font-size: 12.5px; color: var(--accent2); border: 1px solid rgba(108, 233, 190, 0.28); background: rgba(108, 233, 190, 0.08); padding: 4px 12px; border-radius: 999px; margin-bottom: 14px; }
+    h1 { font-size: clamp(28px, 5vw, 46px); line-height: 1.12; margin: 0 0 14px; letter-spacing: -0.02em; }
+    .lead { max-width: 700px; margin: 0 auto 24px; color: var(--muted); font-size: clamp(15.5px, 2vw, 17.5px); }
+    .dl-box { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .btn-primary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      min-height: 50px; padding: 12px 26px; border-radius: 14px;
+      background: linear-gradient(135deg, #5492ff, #3ed0a6);
+      color: #05101d; font-weight: 700; font-size: 16px; text-decoration: none;
+      box-shadow: 0 10px 30px rgba(62, 208, 166, 0.18);
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-primary:hover { text-decoration: none; opacity: 0.94; transform: translateY(-1px); }
+    .dl-meta { font-size: 13px; color: var(--muted); margin: 0; }
+    .platforms-acc { width: 100%; max-width: 680px; margin-top: 6px; text-align: left; }
+    details.acc { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+    details.acc + details.acc { margin-top: 10px; }
+    details.acc summary {
+      list-style: none; cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: 14.5px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text);
+    }
+    details.acc summary::-webkit-details-marker { display: none; }
+    details.acc summary::after { content: "+"; color: var(--accent); font-size: 18px; line-height: 1; flex-shrink: 0; transition: transform 0.16s ease; }
+    details.acc[open] summary::after { content: "−"; }
+    details.acc[open] summary { border-bottom: 1px solid var(--border); }
+    .acc-body { padding: 14px 16px; font-size: 14px; color: var(--muted); }
+    .acc-body p { margin: 0 0 10px; }
+    .acc-body p:last-child { margin-bottom: 0; }
+    .plat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+    .plat-item { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.025); color: var(--text); text-decoration: none; font-size: 13.5px; }
+    .plat-item:hover { border-color: var(--border-strong); background: rgba(122, 179, 255, 0.08); text-decoration: none; }
+    .plat-item span { color: var(--muted); font-size: 12px; }
+    .shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px 0 12px; }
+    .shots img { width: 100%; height: auto; aspect-ratio: 917 / 1910; object-fit: cover; border-radius: 16px; border: 1px solid var(--border); display: block; background: var(--surface-solid); }
+    .note-line { text-align: center; color: var(--muted); font-size: 13px; margin: 0 0 28px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 0 0 26px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; }
+    .card h2 { margin: 0 0 12px; font-size: 20px; }
+    .card h3 { margin: 0 0 6px; font-size: 16px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .sec { margin-top: 26px; }
+    .sec-title { font-size: 21px; margin: 0 0 12px; }
+    .trust-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    .trust-item { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: rgba(255, 255, 255, 0.02); font-size: 13.5px; color: var(--muted); }
+    .trust-item strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    .comm-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-size: 13.5px; }
+    code { background: rgba(122, 179, 255, 0.12); color: var(--text); padding: 1px 5px; border-radius: 5px; font-size: 0.92em; }
+    .warn-text { color: var(--warn); }
+    .demo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; counter-reset: demo-step; list-style: none; padding: 0; }
+    .demo-step { counter-increment: demo-step; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: rgba(255, 255, 255, 0.02); font-size: 13.5px; color: var(--muted); }
+    .demo-step strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    .demo-step strong::before { content: counter(demo-step) ". "; color: var(--accent2); }
+    footer { margin-top: 38px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+    @media (max-width: 700px) {
+      .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .trust-list { grid-template-columns: 1fr; }
+      .nav a.hide-sm { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand">TuneArk</div>
-      <nav class="nav" aria-label="Основная навигация">
-        <a href="#features">Возможности</a>
-        <a href="#start">Как начать</a>
-        <a href="#limits">Ограничения</a>
-        <a href="#privacy">Приватность</a>
-        <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">Поддержка</a>
-      </nav>
-    </header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <img src="assets/favicon.png" alt="" width="26" height="26">
+        <span>TuneArk</span>
+      </a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Основная навигация" data-i18n-aria="navAria">
+          <a href="#features" data-i18n="navFeatures">Возможности</a>
+          <a href="#demo" data-i18n="navDemo">Демо</a>
+          <a href="#faq" data-i18n="navFaq">Гайды и FAQ</a>
+          <a href="#privacy" data-i18n="navPrivacy">Приватность</a>
+          <a href="trust.html">Доверие</a>
+          <a href="privacy.html">Политика</a>
+          <a class="hide-sm" href="changelog.html" data-i18n="navChangelog">Изменения</a>
+          <a class="hide-sm" href="features.html" data-i18n="navFullList">Все функции</a>
+          <a class="hide-sm" href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">Telegram</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Выбор языка / Language">
+          <button type="button" id="btn-ru" aria-pressed="true">RU</button>
+          <button type="button" id="btn-en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
 
+  <main id="top">
     <section class="hero">
-      <h1>Один плеер — все ваши музыкальные сервисы</h1>
-      <p class="lead">Локальная музыка, <strong>WebDAV E2EE, Navidrome и Music Assistant</strong> + подключаемые плейлисты (<strong>VK, Яндекс Музыка, YouTube, SoundCloud, Звук, Spotify, Deezer, Apple Music, Bandcamp</strong>). Бесплатно, без рекламы и подписок — для Android, Android TV, Windows, macOS и iPhone (PWA).</p>
-      <div class="cta-row">
-        <a class="btn primary" href="https://github.com/xardlin/TuneArk/releases/tag/v2.2.17" target="_blank" rel="noopener noreferrer">Скачать TuneArk v2.2.17</a>
-        <a class="btn" href="pwa/">Веб-плеер для iPhone (PWA)</a>
-        <a class="btn" href="https://t.me/tunearkbot" target="_blank" rel="noopener noreferrer">Бот @tunearkbot</a>
-        <a class="btn" href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">Канал @tuneark</a>
-        <a class="btn" href="https://t.me/+LpprjTt1bf84MDgy" target="_blank" rel="noopener noreferrer">Сообщество (чат)</a>
+      <span class="eyebrow" data-i18n="eyebrow">Бесплатно · Без рекламы · Без трекеров · v2.3.1</span>
+      <h1 data-i18n="heroTitle">Офлайн-музыка из всех ваших источников</h1>
+      <p class="lead" data-i18n-html="heroLead">
+        Слушайте локальные файлы, домашние серверы (<strong>Navidrome, Jellyfin, Music Assistant</strong>) и собирайте единую медиатеку из <strong>VK, Яндекс Музыки, SoundCloud, Звук, Spotify, Deezer, Apple Music, Bandcamp</strong> и онлайн-ссылок на видео/музыку. Для Android, TV, Windows, macOS, Linux и iPhone (PWA).
+      </p>
+      <div class="dl-box">
+        <a id="primary-dl" class="btn-primary" href="https://github.com/xardlin/TuneArk/releases/latest" rel="noopener noreferrer">
+          <span id="primary-dl-label">Скачать TuneArk v2.3.1</span>
+        </a>
+        <p id="primary-dl-meta" class="dl-meta">Определяем вашу платформу… · Все сборки и <code>SHA256SUMS.txt</code> на GitHub Releases · <a href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer">Канал @tuneark</a> · <a href="https://t.me/+LpprjTt1bf84MDgy" target="_blank" rel="noopener noreferrer">Чат</a></p>
+
+        <div class="platforms-acc">
+          <details class="acc">
+            <summary data-i18n="otherPlatformsSummary">Другие платформы и контрольные суммы (v2.3.1)</summary>
+            <div class="acc-body">
+              <div class="plat-grid">
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-Android.apk" rel="noopener noreferrer">
+                  <strong>Android (8.0+)</strong><span>TuneArk-v2.3.1-Android.apk</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-Player-RuStore-Lite-v2.3.1.apk" rel="noopener noreferrer">
+                  <strong>TuneArk Player (RuStore Edition)</strong><span>Офлайн &amp; Hi-Fi, 10-пол. PEQ, Jellyfin</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-AndroidTV.apk" rel="noopener noreferrer">
+                  <strong>Android TV</strong><span>TuneArk-v2.3.1-AndroidTV.apk</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-Windows-x64-Setup.exe" rel="noopener noreferrer">
+                  <strong>Windows x64 (Setup)</strong><span>Setup.exe → %APPDATA%\TuneArk</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-Windows-x64-Portable.zip" rel="noopener noreferrer">
+                  <strong>Windows x64 (Portable)</strong><span>Portable.zip (portable.flag → ./data/)</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg" rel="noopener noreferrer">
+                  <strong>macOS (Apple Silicon)</strong><span>arm64.dmg</span>
+                </a>
+                <a class="plat-item" href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb" rel="noopener noreferrer">
+                  <strong>Linux (Ubuntu / Debian)</strong><span>amd64.deb</span>
+                </a>
+                <a class="plat-item" href="pwa/">
+                  <strong>iPhone / iPad (PWA)</strong><span>Safari → «На экран „Домой“»</span>
+                </a>
+              </div>
+              <p style="margin-top:12px;" data-i18n-html="checksumNote">
+                Проверка файлов: <a href="https://github.com/xardlin/TuneArk/releases/download/v2.3.1/SHA256SUMS.txt" rel="noopener noreferrer">SHA256SUMS.txt</a> · <a href="obtainium-tuneark.json">Obtainium JSON</a> · <a href="https://github.com/xardlin/TuneArk/releases" rel="noopener noreferrer">Все релизы</a>. Пакет <code>.aab</code> используется только внутри RuStore Console и не публикуется в GitHub Releases.
+              </p>
+            </div>
+          </details>
+        </div>
       </div>
     </section>
 
-    <section class="grid" aria-label="Скриншоты" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
-      <img src="assets/screenshots/phone-home.png" alt="TuneArk Главная" style="width:100%;border-radius:16px;border:1px solid var(--border);">
-      <img src="assets/screenshots/phone-player.png" alt="TuneArk Плеер" style="width:100%;border-radius:16px;border:1px solid var(--border);">
-      <img src="assets/screenshots/phone-library.png" alt="TuneArk Плейлисты" style="width:100%;border-radius:16px;border:1px solid var(--border);">
-      <img src="assets/screenshots/phone-settings.png" alt="TuneArk Настройки" style="width:100%;border-radius:16px;border:1px solid var(--border);">
+    <section class="shots" aria-label="Скриншоты интерфейса TuneArk" data-i18n-aria="shotsAria">
+      <img src="assets/screenshots/phone-home.png" alt="TuneArk — Главная" width="917" height="1910" fetchpriority="high" loading="eager">
+      <img src="assets/screenshots/phone-player.png" alt="TuneArk — Плеер" width="917" height="1910" loading="eager">
+      <img src="assets/screenshots/phone-library.png" alt="TuneArk — Плейлисты" width="917" height="1910" loading="lazy">
+      <img src="assets/screenshots/phone-settings.png" alt="TuneArk — Настройки" width="917" height="1910" loading="lazy">
     </section>
-    <p style="text-align:center;color:var(--muted);font-size:14px;margin-top:-10px;">
-      В релизе <strong>v2.2.17</strong> доступны: полная версия Android, отдельный <strong>TuneArk TV</strong>, сверхлёгкий <strong>TuneArk Player (~3.5 МБ)</strong>, Windows x64 Portable и macOS Apple Silicon DMG. Linux (.deb): актуальная сборка <code>v2.2.8</code>.
+    <p class="note-line" data-i18n-html="migrationBanner">
+      <span class="warn-text">Переход с &le; v2.2.18 на Android/TV выполняется разово:</span> новый постоянный ключ подписи. Сделайте бэкап (E2EE / JSON), удалите старую версию, установите v2.3.0 и восстановите данные.
     </p>
 
-    <section id="features" class="grid">
-      <div class="card">
-        <h3>Все ваши источники</h3>
-        <p>Локальные файлы, WebDAV E2EE, Navidrome / OpenSubsonic, Music Assistant и подключаемые пользователем плейлисты. Сама программа полностью бесплатна.</p>
-      </div>
-      <div class="card">
-        <h3>Честный офлайн + Audio Healer</h3>
-        <p>Обычные файлы FLAC / MP3 / M4A / Opus с тегами, обложками и синхронными .lrc-текстами. Audio Healer помогает восстанавливать пропавшие треки в плейлистах.</p>
-      </div>
-      <div class="card">
-        <h3>Колонки, ТВ и звук</h3>
-        <p>10-полосный PEQ/AutoEQ, 13 тем, LAN Wi-Fi Sync и единый переключатель «Где играет» (Яндекс Станция / Google Cast / DLNA) без Home Assistant.</p>
-      </div>
+    <section id="features" class="grid" aria-label="Ключевые возможности" data-i18n-aria="featuresAria">
+      <article class="card">
+        <h3 data-i18n="feat1Title">Мульти-источники без лишнего</h3>
+        <p data-i18n="feat1Body">Как и лучшие бесплатные офлайн-плееры (в духе Murglar), TuneArk объединяет локальные папки, Navidrome, Jellyfin, Music Assistant, Bandcamp, импорт плейлистов и онлайн-ссылки в одной чистой медиатеке.</p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="feat2Title">Честный офлайн и звук</h3>
+        <p data-i18n="feat2Body">Файлы FLAC, MP3, M4A, Opus с тегами, обложками и синхронными .lrc-текстами. Audio Healer заменяет битые или пропавшие треки. 10-полосный PEQ, AutoEQ, кроссфейд и libmpv на ПК.</p>
+      </article>
+      <article class="card">
+        <h3 data-i18n="feat3Title">Скробблинг и все устройства</h3>
+        <p data-i18n="feat3Body">Last.fm и ListenBrainz на ПК, двусторонний LAN Wi-Fi Sync, Google Cast, DLNA и Яндекс Станция (Glagol). Полноценный TuneArk Player для RuStore (10-пол. PEQ, AutoEQ, Jellyfin, Navidrome) и нативный Android TV.</p>
+      </article>
     </section>
 
-    <section id="start" class="card">
-      <h2>Запуск за 3 шага</h2>
-      <div class="steps">
-        <div class="step">
-          <h3>Скачайте TuneArk</h3>
-          <p>Выберите файл для вашей ОС (APK, Windows Portable, macOS DMG) в разделе Releases. Сверить хэш можно по <code>SHA256SUMS.txt</code>.</p>
+    <section id="demo" class="sec card" aria-labelledby="demo-title">
+      <h2 id="demo-title" data-i18n="demoTitle">Как это работает за 60 секунд (видео скоро)</h2>
+      <p data-i18n="demoLead">Схема первого запуска и E2EE-синхронизации между ПК, телефоном и ТВ — без регистрации и облачных аккаунтов по умолчанию.</p>
+      <ol class="demo-grid">
+        <li class="demo-step" data-i18n-html="demoStep1"><strong>0:00 · ПК</strong>Выберите локальную папку или подключите Navidrome / Jellyfin — музыка сразу играет через <code>libmpv</code>.</li>
+        <li class="demo-step" data-i18n-html="demoStep2"><strong>0:15 · E2EE / LAN</strong>Включите локальный Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>) или опциональное E2EE-хранилище с Recovery Key.</li>
+        <li class="demo-step" data-i18n-html="demoStep3"><strong>0:35 · Телефон</strong>Примите треки и тексты <code>.lrc</code> по 6-значному PIN — без кабелей и облаков.</li>
+        <li class="demo-step" data-i18n-html="demoStep4"><strong>0:50 · Android TV</strong>Отсканируйте QR-код на пустой главной ТВ и управляйте избранным и очередью с пульта.</li>
+      </ol>
+    </section>
+
+    <section id="faq" class="sec">
+      <h2 class="sec-title" data-i18n="faqTitle">Гайды и частые вопросы</h2>
+
+      <details class="acc">
+        <summary data-i18n="faq1Q">Быстрый старт за 30 секунд</summary>
+        <div class="acc-body" data-i18n-html="faq1A">
+          <p>При первом запуске TuneArk показывает один лаконичный экран: выберите <strong>локальную папку</strong>, нажмите <strong>импорт плейлиста</strong>, подключите <strong>домашний сервер</strong> (Navidrome / Jellyfin) или просто нажмите «Пропустить».</p>
+          <p>Все расширенные параметры (скробблинг, темы, VPN/прокси, облако) намеренно убраны во вкладки настроек, чтобы не перегружать старт.</p>
         </div>
-        <div class="step">
-          <h3>Добавьте музыку</h3>
-          <p>Выберите локальную папку, сервер Navidrome / WebDAV или подключите свои плейлисты.</p>
+      </details>
+
+      <details class="acc">
+        <summary data-i18n="faq2Q">Windows: Portable или Setup? Что делать с SmartScreen?</summary>
+        <div class="acc-body" data-i18n-html="faq2A">
+          <p><strong>Setup.exe</strong> устанавливает программу штатно и хранит данные в <code>%APPDATA%\TuneArk</code>. <strong>Portable.zip</strong> содержит маркер <code>portable.flag</code> и держит библиотеку и кеш рядом с приложением в <code>./data/</code> — удобно для флешки.</p>
+          <p>Сборка не имеет дорогого EV-сертификата Microsoft, поэтому Windows SmartScreen может показать предупреждение. Сверьте хеш по <code>SHA256SUMS.txt</code> и нажмите «Подробнее → Выполнить в любом случае».</p>
         </div>
-        <div class="step">
-          <h3>Слушайте везде</h3>
-          <p>Офлайн, по зашифрованному LAN Wi-Fi Sync между телефоном и ПК или трансляцией на колонку и ТВ.</p>
+      </details>
+
+      <details class="acc">
+        <summary data-i18n="faq3Q">Обновление с &le; v2.2.18 на v2.3.0 («Подпись APK не совпадает»)</summary>
+        <div class="acc-body" data-i18n-html="faq3A">
+          <p>Начиная с <strong>v2.3.0</strong>, Android и Android TV подписаны постоянным релизным ключом. При обновлении поверх старых бета-сборок (&le; v2.2.18) потребуется разовый перенос:</p>
+          <p>1) Сделайте бэкап (E2EE-синхронизация или экспорт JSON) → 2) удалите старую версию → 3) установите v2.3.0 → 4) восстановите копию. Дальнейшие релизы ставятся поверх автоматически.</p>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary data-i18n="faq4Q">Navidrome, Jellyfin, Last.fm и ListenBrainz</summary>
+        <div class="acc-body" data-i18n-html="faq4A">
+          <p>В разделе синхронизации доступны пресеты <strong>Navidrome / OpenSubsonic</strong>, <strong>Music Assistant</strong> (с автопоиском в локальной сети) и <strong>Jellyfin</strong> (вход по API-ключу или логину/паролю, токены хранятся зашифрованно локально).</p>
+          <p>На Desktop поддерживается скробблинг <strong>Last.fm</strong> и <strong>ListenBrainz</strong> с локальной очередью доотправки при появлении сети.</p>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary data-i18n="faq5Q">Нужны ли VPN, аккаунт, облако или Telegram?</summary>
+        <div class="acc-body" data-i18n-html="faq5A">
+          <p><strong>Нет.</strong> TuneArk полностью работает локально и офлайн без регистрации, облака, VPN и Telegram. Бот, E2EE-облако и пользовательский прокси/VPN — строго опциональные дополнения.</p>
+          <p>Telegram-бот имеет лимит Bot API 20 МБ на файл и работает для локальных задач, когда запущено приложение; права доступа к некоторым трекам в сторонних сервисах могут быть ограничены правообладателем.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="privacy" class="sec card">
+      <h2 data-i18n="privTitle">Приватность и прозрачность</h2>
+      <p data-i18n="privLead">Мы не встраиваем рекламу, клиентские скрипты аналитики, маяки и cookie. Как и любой веб-хостинг, сервер видит стандартные логи запросов (IP, путь, время) для доставки и защиты сайта; диагностика из приложения отправляется только по вашему явному действию.</p>
+      <div class="trust-list">
+        <div class="trust-item">
+          <strong data-i18n="tr1Title">Токены только локально</strong>
+          <span data-i18n="tr1Body">Ключи сервисов, Jellyfin и скробблинга хранятся в локальном защищённом хранилище устройства.</span>
+        </div>
+        <div class="trust-item">
+          <strong data-i18n="tr2Title">Опциональный E2EE-синк</strong>
+          <span data-i18n="tr2Body">Облачная синхронизация шифрует данные на устройстве (zero-knowledge). Сервер не видит ключи и треки.</span>
+        </div>
+        <div class="trust-item">
+          <strong data-i18n="tr3Title">SHA-256 и VirusTotal</strong>
+          <span data-i18n="tr3Body">Сверяйте каждый бинарник по SHA256SUMS.txt. При отсутствии EV-подписи возможны эвристические срабатывания антивирусов — проверяйте отчёт VirusTotal по хешу файла.</span>
+        </div>
+        <div class="trust-item">
+          <strong data-i18n="tr4Title">Про исходный код</strong>
+          <span data-i18n="tr4Body">Полный репозиторий пока ведётся приватно (выборочные компоненты публикуются поэтапно) до завершения стабилизации Trust Core.</span>
         </div>
       </div>
-    </section>
-
-    <section id="limits" class="card" style="margin-top: 14px;">
-      <h2>Честные ограничения и ритм релизов</h2>
-      <p>Часть записей во ВКонтакте может быть ограничена правообладателем. Публичные релизы выходят планово (по вехам), вне плана — только критические исправления. Исходный код не публикуется; публичный репозиторий используется для релизов, <code>SHA256SUMS.txt</code> и документации.</p>
-    </section>
-
-    <section id="privacy" class="card" style="margin-top: 14px;">
-      <h2>Приватность и безопасность</h2>
-      <p>На этой странице нет аналитики, счётчиков и cookie. По статическому анализу исходного кода в приложении отсутствуют рекламные и аналитические SDK. Облачная синхронизация использует сквозное шифрование (zero-knowledge E2EE) — сервер хранит только шифртекст.</p>
-    </section>
-
-    <footer>
-      <div>© TuneArk · Бесплатный проект · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></div>
-      <div>
-        <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">Сообщить об ошибке</a> ·
-        <a href="https://github.com/xardlin/TuneArk/releases" target="_blank" rel="noopener noreferrer">Все релизы</a> ·
-        <a href="userscript/open-in-tuneark.user.js">Userscript (Open in TuneArk)</a>
+      <div class="comm-links">
+        <a href="https://t.me/tuneark" target="_blank" rel="noopener noreferrer" data-i18n="linkChannel">Канал @tuneark</a>
+        <a href="https://t.me/tunearkbot" target="_blank" rel="noopener noreferrer" data-i18n="linkBot">Бот @tunearkbot</a>
+        <a href="https://t.me/+LpprjTt1bf84MDgy" target="_blank" rel="noopener noreferrer" data-i18n="linkChat">Чат сообщества</a>
+        <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer" data-i18n="linkIssues">GitHub Issues</a>
+        <a href="userscript/open-in-tuneark.user.js">Userscript</a>
       </div>
-    </footer>
-  </div>
+    </section>
+  </main>
+
+  <footer class="topbar-inner" style="padding-bottom:32px;border-top:1px solid var(--border);margin-top:24px;flex-wrap:wrap;color:var(--muted);font-size:13px;">
+    <div data-i18n-html="footLeft">© TuneArk · Бесплатно и без рекламы · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></div>
+    <div>
+      <a href="trust.html">Проверка и E2EE</a> ·
+      <a href="privacy.html">Политика конфиденциальности</a> ·
+      <a href="changelog.html" data-i18n="footChangelog">Changelog</a> ·
+      <a href="features.html" data-i18n="footFeatures">Обзор функций</a> ·
+      <a href="obtainium-tuneark.json">Obtainium</a> ·
+      <a href="https://github.com/xardlin/TuneArk/releases" target="_blank" rel="noopener noreferrer" data-i18n="footReleases">Релизы</a> ·
+      <a href="pwa/" data-i18n="footPwa">iPhone PWA</a>
+    </div>
+  </footer>
+  <script>
+    (function () {
+      var VER = "v2.3.1";
+      var BASE = "https://github.com/xardlin/TuneArk/releases/download/" + VER + "/";
+      var LATEST = "https://github.com/xardlin/TuneArk/releases/latest";
+
+      var EN = {
+        docTitle: "TuneArk — Offline Music Player for Android, Windows, macOS, Linux & iPhone",
+        docDesc: "Free, ad-free multi-source offline music player & library manager: local folders, Navidrome, Jellyfin, Music Assistant, Bandcamp, VK, Yandex Music, SoundCloud, Spotify, Deezer, Apple Music, and online links.",
+        navAria: "Primary navigation",
+        navFeatures: "Features",
+        navDemo: "Demo",
+        navFaq: "Guides & FAQ",
+        navPrivacy: "Privacy",
+        navChangelog: "Changelog",
+        navFullList: "All features",
+        eyebrow: "Free · Zero ads · Zero trackers · v2.3.1",
+        heroTitle: "Offline music from all your sources",
+        heroLead: "Play local files, home servers (<strong>Navidrome, Jellyfin, Music Assistant</strong>), and unify playlists from <strong>VK, Yandex Music, SoundCloud, Zvuk, Spotify, Deezer, Apple Music, Bandcamp</strong>, and online video/music links. Android, TV, Windows, macOS, Linux & iPhone (PWA).",
+        otherPlatformsSummary: "Other platforms & checksums (v2.3.1)",
+        checksumNote: "Verify downloads: <a href=\"" + BASE + "SHA256SUMS.txt\" rel=\"noopener noreferrer\">SHA256SUMS.txt</a> · <a href=\"obtainium-tuneark.json\">Obtainium JSON</a> · <a href=\"https://github.com/xardlin/TuneArk/releases\" rel=\"noopener noreferrer\">All releases</a>. The <code>.aab</code> bundle is strictly internal to RuStore Console and never published to GitHub Releases.",
+        shotsAria: "TuneArk screenshots",
+        migrationBanner: "<span class=\"warn-text\">One-time upgrade from &le; v2.2.18 on Android/TV:</span> new permanent signing key. Back up (E2EE / JSON), uninstall the old build, install v2.3.0, and restore.",
+        featuresAria: "Key features",
+        feat1Title: "Multi-source, zero clutter",
+        feat1Body: "Inspired by clean free offline players like Murglar, TuneArk brings local folders, Navidrome, Jellyfin, Music Assistant, Bandcamp, playlist imports, and online links into one library.",
+        feat2Title: "True offline & sound tools",
+        feat2Body: "Plain FLAC, MP3, M4A, Opus files with tags, covers, and synced .lrc lyrics. Audio Healer replaces broken or removed tracks. 10-band PEQ, AutoEQ, crossfade, and libmpv on Desktop.",
+        feat3Title: "Scrobbling & every screen",
+        feat3Body: "Last.fm and ListenBrainz on Desktop, 2-way LAN Wi-Fi Sync, Google Cast, DLNA, and Yandex Station (Glagol). Full-featured TuneArk Player for RuStore (10-band PEQ, AutoEQ, Jellyfin, Navidrome) and native Android TV.",
+        demoTitle: "How it works in 60 seconds (video coming soon)",
+        demoLead: "First-run and E2EE sync walkthrough across PC, phone, and TV — zero mandatory accounts or cloud sign-in.",
+        demoStep1: "<strong>0:00 · Desktop</strong>Pick a local folder or connect Navidrome / Jellyfin — plays immediately via <code>libmpv</code>.",
+        demoStep2: "<strong>0:15 · E2EE / LAN</strong>Enable local Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>) or optional zero-knowledge E2EE vault with Recovery Key.",
+        demoStep3: "<strong>0:35 · Phone</strong>Pull tracks and <code>.lrc</code> lyrics with a 6-digit PIN — no cables, no cloud required.",
+        demoStep4: "<strong>0:50 · Android TV</strong>Scan the QR code on the empty TV home screen and browse favorites &amp; queue with your remote.",
+        faqTitle: "Guides & FAQ",
+        faq1Q: "30-second quick start",
+        faq1A: "<p>On first launch, TuneArk shows a single minimal screen: pick a <strong>local folder</strong>, tap <strong>playlist import</strong>, connect a <strong>home server</strong> (Navidrome / Jellyfin), or skip.</p><p>Advanced tools (scrobbling, themes, VPN/proxy, cloud sync) stay tucked inside settings tabs so the first screen never feels bloated.</p>",
+        faq2Q: "Windows: Portable vs Setup? SmartScreen tip",
+        faq2A: "<p><strong>Setup.exe</strong> installs normally and stores data in <code>%APPDATA%\\TuneArk</code>. <strong>Portable.zip</strong> ships with <code>portable.flag</code> and keeps your library and cache beside the app in <code>./data/</code>.</p><p>Because unsigned builds lack an EV certificate, Windows SmartScreen may show a prompt. Verify the file hash in <code>SHA256SUMS.txt</code>, then choose \"More info → Run anyway\".</p>",
+        faq3Q: "Upgrading from &le; v2.2.18 to v2.3.0 (signature mismatch)",
+        faq3A: "<p>Starting with <strong>v2.3.0</strong>, Android and Android TV use a permanent release signing key. Upgrading over older beta builds (&le; v2.2.18) requires a one-time move:</p><p>1) Back up (E2EE sync or JSON export) → 2) uninstall the old version → 3) install v2.3.0 → 4) restore. Future updates install smoothly in place.</p>",
+        faq4Q: "Navidrome, Jellyfin, Last.fm & ListenBrainz",
+        faq4A: "<p>Sync settings include presets for <strong>Navidrome / OpenSubsonic</strong>, <strong>Music Assistant</strong> (with LAN auto-discovery), and <strong>Jellyfin</strong> (API key or username/password login with locally encrypted token storage).</p><p>Desktop supports <strong>Last.fm</strong> and <strong>ListenBrainz</strong> scrobbling with an offline retry queue.</p>",
+        faq5Q: "Are VPN, account, cloud, or Telegram required?",
+        faq5A: "<p><strong>No.</strong> TuneArk works 100% locally and offline without registration, cloud, VPN, or Telegram. Bot inbox, E2EE sync, and custom proxy/VPN are completely optional.</p><p>Telegram Bot API limits file size to 20 MB and works for local tasks while the app runs; some third-party tracks may be restricted by rightsholders.</p>",
+        privTitle: "Privacy & transparency",
+        privLead: "Zero ads, zero client-side analytics scripts, beacons, or tracking cookies. Like any web host, the edge server processes standard request logs (IP, path, timestamp) to deliver and protect the site; in-app diagnostics are exported strictly by user action.",
+        tr1Title: "Local-only tokens",
+        tr1Body: "Service, Jellyfin, and scrobbling credentials remain in encrypted local device storage.",
+        tr2Title: "Optional E2EE sync",
+        tr2Body: "Cloud sync encrypts data on-device (zero-knowledge). The server never sees keys or tracks.",
+        tr3Title: "SHA-256 & VirusTotal",
+        tr3Body: "Verify every binary against SHA256SUMS.txt. Unsigned builds can trigger heuristic AV flags — inspect the VirusTotal report by file hash.",
+        tr4Title: "About source code",
+        tr4Body: "The full repository is currently selective/private (selected components open up incrementally) while Trust Core stabilizes.",
+        linkChannel: "Channel @tuneark",
+        linkBot: "Bot @tunearkbot",
+        linkChat: "Community chat",
+        linkIssues: "GitHub Issues",
+        footLeft: "© TuneArk · Free & ad-free · <a href=\"https://github.com/xardlin/TuneArk/blob/main/SECURITY.md\" target=\"_blank\" rel=\"noopener noreferrer\">SECURITY.md</a>",
+        footChangelog: "Changelog",
+        footFeatures: "Feature guide",
+        footReleases: "Releases",
+        footPwa: "iPhone PWA"
+      };
+
+      var ruCache = {};
+      document.querySelectorAll("[data-i18n]").forEach(function (el) {
+        ruCache[el.getAttribute("data-i18n")] = el.textContent;
+      });
+      document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+        ruCache[el.getAttribute("data-i18n-html")] = el.innerHTML;
+      });
+      document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+        ruCache[el.getAttribute("data-i18n-aria")] = el.getAttribute("aria-label");
+      });
+      ruCache.docTitle = document.title;
+      var descEl = document.querySelector('meta[name="description"]');
+      ruCache.docDesc = descEl ? descEl.getAttribute("content") : "";
+
+      function detectOs() {
+        var p = "";
+        if (navigator.userAgentData && navigator.userAgentData.platform) {
+          p = String(navigator.userAgentData.platform).toLowerCase();
+        }
+        var ua = (navigator.userAgent || "").toLowerCase();
+        if (/iphone|ipad|ipod/.test(ua)) return "ios";
+        if (/android/.test(ua)) return "android";
+        if (/win/.test(p) || /windows/.test(ua)) return "windows";
+        if (/mac/.test(p) || /macintosh|mac os x/.test(ua)) return "macos";
+        if (/linux/.test(p) || /linux/.test(ua)) return "linux";
+        return "other";
+      }
+
+      var OS_MAP = {
+        android: {
+          href: BASE + "TuneArk-" + VER + "-Android.apk",
+          ru: ["Скачать для Android (.apk)", "Определена платформа: Android · Также доступны RuStore Lite и Android TV ниже"],
+          en: ["Download for Android (.apk)", "Detected: Android · RuStore Lite & Android TV available below"]
+        },
+        windows: {
+          href: BASE + "TuneArk-" + VER + "-Windows-x64-Setup.exe",
+          ru: ["Скачать для Windows (Setup .exe)", "Определена платформа: Windows x64 · Portable .zip и совет про SmartScreen — ниже"],
+          en: ["Download for Windows (Setup .exe)", "Detected: Windows x64 · Portable .zip & SmartScreen tip below"]
+        },
+        macos: {
+          href: BASE + "TuneArk-" + VER + "-macOS-AppleSilicon-arm64.dmg",
+          ru: ["Скачать для macOS (Apple Silicon .dmg)", "Определена платформа: macOS · Нативный Compose Desktop + libmpv"],
+          en: ["Download for macOS (Apple Silicon .dmg)", "Detected: macOS · Native Compose Desktop + libmpv"]
+        },
+        linux: {
+          href: BASE + "TuneArk-" + VER + "-Linux-Ubuntu-Debian-amd64.deb",
+          ru: ["Скачать для Linux (Ubuntu/Debian .deb)", "Определена платформа: Linux x64 · libmpv + MPRIS2 D-Bus"],
+          en: ["Download for Linux (Ubuntu/Debian .deb)", "Detected: Linux x64 · libmpv + MPRIS2 D-Bus"]
+        },
+        ios: {
+          href: "pwa/",
+          ru: ["Открыть веб-плеер для iPhone (PWA)", "Определена платформа: iOS · Safari → «Поделиться» → «На экран „Домой“»"],
+          en: ["Open iPhone Web Player (PWA)", "Detected: iOS · Safari → Share → Add to Home Screen"]
+        },
+        other: {
+          href: LATEST,
+          ru: ["Скачать TuneArk " + VER, "Все сборки и SHA256SUMS.txt на GitHub Releases"],
+          en: ["Download TuneArk " + VER, "All builds and SHA256SUMS.txt on GitHub Releases"]
+        }
+      };
+
+      var currentOs = detectOs();
+      var currentLang = "ru";
+
+      function applyDownloadCta(lang) {
+        var info = OS_MAP[currentOs] || OS_MAP.other;
+        var a = document.getElementById("primary-dl");
+        var lbl = document.getElementById("primary-dl-label");
+        var meta = document.getElementById("primary-dl-meta");
+        if (a) a.setAttribute("href", info.href);
+        if (lbl) lbl.textContent = info[lang][0];
+        if (meta) meta.textContent = info[lang][1];
+      }
+
+      function applyLang(lang, persist) {
+        currentLang = lang === "en" ? "en" : "ru";
+        document.documentElement.lang = currentLang;
+        var dict = currentLang === "en" ? EN : ruCache;
+        document.title = dict.docTitle;
+        if (descEl) descEl.setAttribute("content", dict.docDesc);
+        document.querySelectorAll("[data-i18n]").forEach(function (el) {
+          var k = el.getAttribute("data-i18n");
+          if (dict[k] !== undefined) el.textContent = dict[k];
+        });
+        document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+          var k = el.getAttribute("data-i18n-html");
+          if (dict[k] !== undefined) el.innerHTML = dict[k];
+        });
+        document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+          var k = el.getAttribute("data-i18n-aria");
+          if (dict[k] !== undefined) el.setAttribute("aria-label", dict[k]);
+        });
+        document.getElementById("btn-ru").setAttribute("aria-pressed", String(currentLang === "ru"));
+        document.getElementById("btn-en").setAttribute("aria-pressed", String(currentLang === "en"));
+        applyDownloadCta(currentLang);
+        if (persist) {
+          try { localStorage.setItem("tuneark_lang", currentLang); } catch (_) {}
+        }
+      }
+
+      var params = new URLSearchParams(window.location.search);
+      var qLang = params.get("lang");
+      var saved = null;
+      try { saved = localStorage.getItem("tuneark_lang"); } catch (_) {}
+      var initial = (qLang === "en" || qLang === "ru") ? qLang : ((saved === "en" || saved === "ru") ? saved : "ru");
+      applyLang(initial, false);
+
+      document.getElementById("btn-ru").addEventListener("click", function () { applyLang("ru", true); });
+      document.getElementById("btn-en").addEventListener("click", function () { applyLang("en", true); });
+    })();
+  </script>
 </body>
 </html>

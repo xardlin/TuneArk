@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TuneArk — полный обзор функций и FAQ</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <meta name="description" content="Подробный справочник и FAQ по всем возможностям TuneArk на Android, RuStore Lite, Android TV, Windows, macOS, Linux и iPhone (PWA).">
+  <style>
+    :root {
+      --bg: #070a14;
+      --card: rgba(20, 27, 46, 0.78);
+      --border: rgba(148, 178, 255, 0.2);
+      --text: #edf2ff;
+      --muted: #b0bdda;
+      --accent: #7ab3ff;
+      --accent2: #7ef0c7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(60% 45% at 15% 6%, rgba(79, 134, 255, 0.22), transparent 60%),
+        radial-gradient(50% 40% at 88% 12%, rgba(65, 224, 178, 0.16), transparent 60%),
+        var(--bg);
+      line-height: 1.6;
+    }
+    .skip { position: absolute; left: -9999px; }
+    .skip:focus { position: static; display: inline-block; margin: 12px; padding: 8px 12px; background: var(--accent); color: #06101f; border-radius: 8px; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 28px 20px 64px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+    .brand { font-size: 20px; font-weight: 700; color: var(--text); text-decoration: none; }
+    nav a { color: var(--muted); text-decoration: none; margin-left: 14px; font-size: 14px; }
+    nav a:hover, nav a:focus-visible { color: var(--text); }
+    a { color: var(--accent); }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    main {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px 26px;
+    }
+    h1 { margin-top: 0; font-size: clamp(24px, 4vw, 34px); }
+    h2 { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 21px; color: var(--accent2); }
+    ul, ol { padding-left: 22px; }
+    li { margin: 6px 0; }
+    code { background: rgba(255, 255, 255, 0.08); padding: 1px 6px; border-radius: 6px; font-size: 0.92em; }
+    blockquote { margin: 14px 0; padding: 10px 14px; border-left: 3px solid var(--accent); background: rgba(122, 179, 255, 0.08); border-radius: 0 10px 10px 0; color: var(--muted); }
+    .table-wrap { overflow-x: auto; margin: 14px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: rgba(122, 179, 255, 0.12); }
+    .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0; }
+    .shots img { width: 100%; border-radius: 12px; border: 1px solid var(--border); }
+    .shot-wide { width: 100%; max-width: 780px; border-radius: 12px; border: 1px solid var(--border); display: block; margin: 14px auto; }
+    footer { margin-top: 26px; color: var(--muted); font-size: 13px; text-align: center; }
+    @media (max-width: 600px) { main { padding: 18px 16px; } nav a { margin: 0 10px 0 0; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#doc">Перейти к содержанию</a>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="index.html">← TuneArk</a>
+      <nav aria-label="Навигация">
+        <a href="index.html">Главная</a>
+        <a href="FEATURES_RU.md">Открыть Markdown</a>
+        <a href="https://github.com/xardlin/TuneArk/releases/latest" target="_blank" rel="noopener noreferrer">Скачать</a>
+      </nav>
+    </header>
+    <main id="doc">
+      <p id="loading">Загрузка актуального справочника из <code>FEATURES_RU.md</code>…</p>
+      <noscript>Для интерактивного просмотра включите JavaScript или откройте <a href="FEATURES_RU.md">FEATURES_RU.md напрямую</a>.</noscript>
+    </main>
+    <footer>Единый источник истины: <a href="FEATURES_RU.md">docs/FEATURES_RU.md</a> · без аналитики, CDN и cookie.</footer>
+  </div>
+  <script>
+    (function () {
+      const root = document.getElementById("doc");
+      function safeUrl(raw) {
+        const u = (raw || "").trim();
+        if (u.startsWith("https://") || u.startsWith("http://") || u.startsWith("#") || /^[a-zA-Z0-9._/-]+$/.test(u)) return u;
+        return "#";
+      }
+      function slug(text) {
+        return text.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
+      }
+      function appendInline(el, text) {
+        const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*[^*]+\*)/g;
+        let last = 0, m;
+        while ((m = re.exec(text)) !== null) {
+          if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+          const tok = m[0];
+          if (tok.startsWith("**")) {
+            const s = document.createElement("strong"); s.textContent = tok.slice(2, -2); el.appendChild(s);
+          } else if (tok.startsWith("`")) {
+            const c = document.createElement("code"); c.textContent = tok.slice(1, -1); el.appendChild(c);
+          } else if (tok.startsWith("[")) {
+            const br = tok.indexOf("](");
+            const a = document.createElement("a");
+            a.textContent = tok.slice(1, br);
+            a.href = safeUrl(tok.slice(br + 2, -1));
+            el.appendChild(a);
+          } else {
+            const em = document.createElement("em"); em.textContent = tok.slice(1, -1); el.appendChild(em);
+          }
+          last = re.lastIndex;
+        }
+        if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+      }
+      function render(md) {
+        root.textContent = "";
+        const lines = md.replace(/\r\n/g, "\n").split("\n");
+        let list = null, table = null, tbody = null, shotRow = null;
+        function flush() { list = null; table = null; tbody = null; }
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line || line === "---" || line === "</p>" || line.startsWith("<p align=")) {
+            if (line === "</p>") shotRow = null;
+            flush(); continue;
+          }
+          if (line.startsWith("<img ")) {
+            const src = (line.match(/src="([^"]+)"/) || [])[1];
+            const alt = (line.match(/alt="([^"]*)"/) || [])[1] || "";
+            if (src) {
+              const img = document.createElement("img");
+              img.src = safeUrl(src); img.alt = alt; img.loading = "lazy";
+              if (src.includes("desktop-")) { img.className = "shot-wide"; root.appendChild(img); }
+              else {
+                if (!shotRow) { shotRow = document.createElement("div"); shotRow.className = "shots"; root.appendChild(shotRow); }
+                shotRow.appendChild(img);
+              }
+            }
+            continue;
+          }
+          if (line.startsWith("<p ")) continue;
+          if (line.startsWith("|")) {
+            if (/^\|[\s:|-]+\|$/.test(line)) continue;
+            const cells = line.slice(1, -1).split("|").map(s => s.trim());
+            if (!table) {
+              const wrap = document.createElement("div"); wrap.className = "table-wrap";
+              table = document.createElement("table");
+              const thead = document.createElement("thead"); const tr = document.createElement("tr");
+              cells.forEach(c => { const th = document.createElement("th"); appendInline(th, c); tr.appendChild(th); });
+              thead.appendChild(tr); table.appendChild(thead);
+              tbody = document.createElement("tbody"); table.appendChild(tbody);
+              wrap.appendChild(table); root.appendChild(wrap);
+            } else {
+              const tr = document.createElement("tr");
+              cells.forEach(c => { const td = document.createElement("td"); appendInline(td, c); tr.appendChild(td); });
+              tbody.appendChild(tr);
+            }
+            continue;
+          }
+          table = null; tbody = null;
+          if (line.startsWith("# ") || line.startsWith("## ")) {
+            flush();
+            const isH2 = line.startsWith("## ");
+            const h = document.createElement(isH2 ? "h2" : "h1");
+            const txt = line.replace(/^#+\s+/, "");
+            h.id = slug(txt); appendInline(h, txt); root.appendChild(h); continue;
+          }
+          if (line.startsWith("> ")) {
+            flush(); const bq = document.createElement("blockquote"); appendInline(bq, line.slice(2)); root.appendChild(bq); continue;
+          }
+          if (line.startsWith("- ") || /^\d+\.\s+/.test(line)) {
+            const ordered = /^\d+\.\s+/.test(line);
+            const tag = ordered ? "OL" : "UL";
+            if (!list || list.tagName !== tag) { list = document.createElement(tag.toLowerCase()); root.appendChild(list); }
+            const li = document.createElement("li");
+            appendInline(li, ordered ? line.replace(/^\d+\.\s+/, "") : line.slice(2));
+            list.appendChild(li); continue;
+          }
+          flush();
+          const p = document.createElement("p"); appendInline(p, line); root.appendChild(p);
+        }
+      }
+      fetch("FEATURES_RU.md").then(r => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.text();
+      }).then(render).catch(() => {
+        root.textContent = "";
+        const p = document.createElement("p");
+        p.appendChild(document.createTextNode("Не удалось загрузить FEATURES_RU.md. Откройте файл напрямую: "));
+        const a = document.createElement("a"); a.href = "FEATURES_RU.md"; a.textContent = "FEATURES_RU.md";
+        p.appendChild(a); root.appendChild(p);
+      });
+    })();
+  </script>
+</body>
+</html>
