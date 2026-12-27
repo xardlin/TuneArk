@@ -5,7 +5,7 @@
   Подключите <strong>Navidrome, Jellyfin или WebDAV</strong>, импортируйте плейлисты и слушайте в бесплатном нативном плеере без рекламы и Electron — на <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
   <p>
     <a href="https://tuneark.app/">
-      <img src="docs/assets/demo-tuneark.webp" alt="TuneArk Desktop — локальная музыка, домашние серверы и импорт плейлистов" width="840" />
+      <img src="docs/assets/demo-tuneark.webp" alt="TuneArk — Android + Desktop: локальная музыка, домашние серверы, PEQ и импорт плейлистов" width="840" />
     </a>
   </p>
   <p>
