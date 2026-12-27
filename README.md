@@ -17,7 +17,7 @@
     <a href="https://tuneark.app/trust">Проверка и E2EE</a> ·
     <a href="https://tuneark.app/changelog">Changelog</a> ·
     <a href="https://tuneark.app/privacy">Приватность</a> ·
-    <a href="https://xardlin.github.io/TuneArk/pwa/">iPhone PWA</a>
+    <a href="https://tuneark.app/pwa/">iPhone PWA</a>
   </p>
 </div>
 
@@ -29,7 +29,7 @@
 
 - **Единая офлайн-медиатека:** локальные папки (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), домашние серверы (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (с автообновлением истёкших ссылок), импорт плейлистов (VK, Яндекс Музыка, SoundCloud, Звук, Spotify, Deezer, Apple Music, PromoDJ, публичные каналы Telegram и онлайн-ссылки на видео/музыку).
 - **Быстрый старт без перегруза:** при первом запуске — один экран на 30 секунд (выбрать папку / импорт / домашний сервер / пропустить). Продвинутые опции убраны во вкладки настроек.
-- **Звук и скробблинг:** `Media3 ExoPlayer` (Android) и `libmpv` (Desktop), 10-полосный PEQ/AutoEQ, кроссфейд, синхронные `.lrc`-тексты, Audio Healer, а на ПК — скробблинг **Last.fm** и **ListenBrainz** с очередью доотправки.
+- **Звук, «Волна дня» и скробблинг:** `Media3 ExoPlayer` (Android) и `libmpv` (Desktop), 10-полосный PEQ/AutoEQ, кроссфейд, синхронные `.lrc`-тексты, Audio Healer, локальная **«Волна дня»** (поиск похожей музыки через глобальные графы ListenBrainz / MusicBrainz, Deezer и iTunes без привязки к одному региональному каталогу; воспроизведение из ваших источников), а на ПК — скробблинг **Last.fm** и **ListenBrainz** с очередью доотправки.
 - **На всех устройствах:** Android (`app.tuneark`), Android TV (`app.tuneark.tv`), Windows, macOS (`app.tuneark.desktop`), Linux, iPhone (PWA), полнофункциональный **TuneArk Player** (`ru.tuneark.player` для RuStore, ~3.8 МБ), LAN Wi-Fi Sync, Яндекс Станция (Glagol), Google Cast и DLNA. **0 рекламы, 0 подписок, 0 трекеров.**
 
 <p align="center">
@@ -39,27 +39,27 @@
   <img src="docs/assets/screenshots/phone-settings.png" alt="TuneArk Настройки" width="185" />
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop v2.3.1" width="760" />
+  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop v2.4.0" width="760" />
 </p>
 
-### Скачать релиз (v2.3.1)
+### Скачать релиз (v2.4.0)
 
 Все подписанные сборки и `SHA256SUMS.txt` доступны на **[tuneark.app](https://tuneark.app/)**, в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и канале **[@tuneark](https://t.me/tuneark)**.
 
-> **Разовый переход с `<= v2.2.18` (Android / TV):** начиная с `v2.3.0` используется постоянный ключ подписи, а с `v2.3.1` пакеты переименованы в `app.tuneark` / `app.tuneark.tv`. Сделайте бэкап (E2EE или JSON) → удалите старую версию → установите `v2.3.1` → восстановите копию.
+> **Разовый переход с `<= v2.2.18` (Android / TV):** начиная с `v2.3.0` используется постоянный ключ подписи и пакеты `app.tuneark` / `app.tuneark.tv`. Сделайте бэкап (E2EE или JSON) → удалите старую версию → установите `v2.4.0` → восстановите копию.
 >
 > **Подсказка Windows SmartScreen:** сборки пока не имеют EV-сертификата Microsoft. Сверьте хеш по `SHA256SUMS.txt`, затем нажмите **«Подробнее → Выполнить в любом случае»** (*More info → Run anyway*).
 
 | Платформа | Файл | Примечание |
 | :--- | :--- | :--- |
-| **Android (8.0+, полная)** | `TuneArk-v2.3.1-Android.apk` | `app.tuneark` — полный набор функций, Jellyfin, Navidrome, Music Assistant, настраиваемые «Любимые» |
-| **TuneArk Player (~3.8 МБ)** | `TuneArk-Player-RuStore-Lite-v2.3.1.apk` | `ru.tuneark.player` — локальная музыка, 10-пол. PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, 0 рекламы и трекеров (`.aab` строго локально для RuStore Console) |
-| **Android TV** | `TuneArk-v2.3.1-AndroidTV.apk` | `app.tuneark.tv` — отдельное Leanback-приложение под пульт, мгновенный старт облачной очереди |
-| **Windows x64 (Setup)** | `TuneArk-v2.3.1-Windows-x64-Setup.exe` | Установщик Inno Setup, данные в `%APPDATA%\TuneArk` |
-| **Windows x64 (Portable)** | `TuneArk-v2.3.1-Windows-x64-Portable.zip` | Портативный архив с `portable.flag` → данные хранятся рядом в `./data/` |
-| **macOS (Apple Silicon)** | `TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — нативный Compose Desktop + `libmpv` |
-| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
-| **iPhone (iOS 17+)** | [Веб-плеер PWA](https://xardlin.github.io/TuneArk/pwa/) | Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
+| **Android (8.0+, полная)** | `TuneArk-v2.4.0-Android.apk` | `app.tuneark` — полный набор функций, Jellyfin, Navidrome, Music Assistant, единая сортировка, настраиваемые «Любимые» |
+| **TuneArk Player (~3.8 МБ)** | `TuneArk-Player-RuStore-Lite-v2.4.0.apk` | `ru.tuneark.player` — локальная музыка, 10-пол. PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, 0 рекламы и трекеров (`.aab` строго локально для RuStore Console) |
+| **Android TV** | `TuneArk-v2.4.0-AndroidTV.apk` | `app.tuneark.tv` — отдельное Leanback-приложение под пульт, мгновенный старт облачной очереди, исправленный Shuffle |
+| **Windows x64 (Setup)** | `TuneArk-v2.4.0-Windows-x64-Setup.exe` | Установщик Inno Setup, данные в `%APPDATA%\TuneArk` |
+| **Windows x64 (Portable)** | `TuneArk-v2.4.0-Windows-x64-Portable.zip` | Портативный архив с `portable.flag` → данные хранятся рядом в `./data/` |
+| **macOS (Apple Silicon)** | `TuneArk-v2.4.0-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — нативный Compose Desktop + `libmpv` |
+| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.4.0-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, системный трей, Drag-and-Drop |
+| **iPhone (iOS 17+)** | [Веб-плеер PWA](https://tuneark.app/pwa/) | Safari → «Поделиться» → «На экран „Домой“». Локальные файлы + OpenSubsonic / Navidrome |
 
 ### Приватность и безопасность
 
@@ -80,24 +80,24 @@
 
 - **One offline library, many sources:** local folders (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), home servers (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (lazy stream URL re-resolve), playlist imports (VK, Yandex Music, SoundCloud, Zvuk, Spotify, Deezer, Apple Music, PromoDJ, public Telegram channels, and online video/music links).
 - **Zero-bloat 30-second onboarding:** first launch shows one clean screen (pick a local folder / 1-tap import / home server / skip). Advanced tools stay tucked inside settings tabs.
-- **Audio & scrobbling:** `Media3 ExoPlayer` (Android) and `libmpv` (Desktop), 10-band PEQ/AutoEQ, crossfade, synced `.lrc` lyrics, Audio Healer, plus **Last.fm** and **ListenBrainz** scrobbling on Desktop with an offline retry queue.
-- **Every device:** Android, Android TV, Windows, macOS, Linux, iPhone (PWA), ultra-light TuneArk Player Lite (~3.5 MB), LAN Wi-Fi Sync, Google Cast, DLNA, and Yandex Station (Glagol). **Zero ads, zero subscriptions, zero trackers.**
+- **Audio, Daily Wave & scrobbling:** `Media3 ExoPlayer` (Android) and `libmpv` (Desktop), 10-band PEQ/AutoEQ, crossfade, synced `.lrc` lyrics, Audio Healer, on-device **Daily Wave** discovery (via independent global similarity graphs ListenBrainz / MusicBrainz, Deezer, and iTunes rather than a single regional catalog; playback uses your own/available sources), plus **Last.fm** and **ListenBrainz** scrobbling on Desktop with an offline retry queue.
+- **Every device:** Android, Android TV, Windows, macOS, Linux, iPhone (PWA), TuneArk Player (`ru.tuneark.player`, ~3.8 MB), LAN Wi-Fi Sync, Google Cast, DLNA, and Yandex Station (Glagol). **Zero ads, zero subscriptions, zero trackers.**
 
-### Download (v2.3.1)
+### Download (v2.4.0)
 
 All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https://tuneark.app/)**, **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**, and **[@tuneark](https://t.me/tuneark)**.
 
-> **One-time upgrade from `<= v2.2.18` (Android / TV):** starting in `v2.3.0`, builds use a permanent signing key, and `v2.3.1` updated package IDs to `app.tuneark` / `app.tuneark.tv`. Back up (E2EE or JSON) → uninstall the old build → install `v2.3.1` → restore.
+> **One-time upgrade from `<= v2.2.18` (Android / TV):** starting in `v2.3.0`, builds use a permanent signing key and package IDs `app.tuneark` / `app.tuneark.tv`. Back up (E2EE or JSON) → uninstall the old build → install `v2.4.0` → restore.
 >
 > **Windows SmartScreen tip:** builds are currently unsigned (no EV certificate). Verify the hash against `SHA256SUMS.txt` (or check [tuneark.app/trust](https://tuneark.app/trust)), then click **"More info → Run anyway"**.
 
 | Platform | File | Notes |
 | :--- | :--- | :--- |
-| **Android (8.0+, full)** | `TuneArk-v2.3.1-Android.apk` | `app.tuneark` — full features, Jellyfin, Navidrome, Music Assistant, opt-in Favorites |
-| **TuneArk Player (~3.8 MB)** | `TuneArk-Player-RuStore-Lite-v2.3.1.apk` | `ru.tuneark.player` — local music, 10-band PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, zero ads/trackers (`.aab` is strictly RuStore Console internal only) |
-| **Android TV** | `TuneArk-v2.3.1-AndroidTV.apk` | `app.tuneark.tv` — standalone Leanback app, instant cloud-queue streaming |
-| **Windows x64 (Setup)** | `TuneArk-v2.3.1-Windows-x64-Setup.exe` | Inno Setup installer, stores data in `%APPDATA%\TuneArk` |
-| **Windows x64 (Portable)** | `TuneArk-v2.3.1-Windows-x64-Portable.zip` | Portable archive with `portable.flag` → stores data next to app in `./data/` |
+| **Android (8.0+, full)** | `TuneArk-v2.4.0-Android.apk` | `app.tuneark` — full features, Jellyfin, Navidrome, Music Assistant, unified sorting, opt-in Favorites |
+| **TuneArk Player (~3.8 MB)** | `TuneArk-Player-RuStore-Lite-v2.4.0.apk` | `ru.tuneark.player` — local music, 10-band PEQ/AutoEQ, Jellyfin, Navidrome, LAN Sync, zero ads/trackers (`.aab` is strictly RuStore Console internal only) |
+| **Android TV** | `TuneArk-v2.4.0-AndroidTV.apk` | `app.tuneark.tv` — standalone Leanback app, instant cloud-queue streaming, fixed Shuffle |
+| **Windows x64 (Setup)** | `TuneArk-v2.4.0-Windows-x64-Setup.exe` | Inno Setup installer, stores data in `%APPDATA%\TuneArk` |
+| **Windows x64 (Portable)** | `TuneArk-v2.4.0-Windows-x64-Portable.zip` | Portable archive with `portable.flag` → stores data next to app in `./data/` |
 | **macOS (Apple Silicon)** | `TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — native Compose Desktop + `libmpv` |
 | **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, system tray, Drag-and-Drop |
 | **iPhone (iOS 17+)** | [Web App (PWA)](https://xardlin.github.io/TuneArk/pwa/) | Safari → Share → Add to Home Screen. Local files + OpenSubsonic / Navidrome |

@@ -116,7 +116,34 @@
       <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
     </aside>
 
-    <article class="release" id="next">
+    <article class="release" id="v2-4-0">
+      <div class="rel-head">
+        <h2>v2.4.0</h2>
+        <time datetime="2026-12-27">2026-12-27</time>
+      </div>
+      <div lang="ru">
+        <h3>v2.4.0 — Компактный плеер (8 скинов), единая сортировка, архивация и полный аудит стабильности</h3>
+        <ul>
+          <li><strong>Desktop — новый компактный плеер (<code>Ctrl+Shift+M</code>):</strong> 8 скинов (<code>GLASS</code>, <code>STUDIO</code>, <code>VINYL</code>, <code>POSTER</code>, <code>CASSETTE</code>, <code>NEON</code>, <code>MINIMAL</code>, <code>AURORA</code>), 3 макета (горизонтальный, вертикальный, мини), 3 размера, безрамочный режим, отдельные сохранённые размеры для <code>MINI</code>, живая шкала и тексты, автосворачивание главного окна с корректным восстановлением (включая виджет и MPRIS), защита прокрутки очереди от изменения громкости и рабочие медиа-клавиши.</li>
+          <li><strong>Единая сортировка и перемешивание (Android + Desktop + RuStore):</strong> новый общий движок <code>LibrarySortEngine</code>, честная метка «Вперемешку», возврат алфавитной полосы при выборе сортировки и исправление смещения <code>TrackListFastScroller</code> на Android.</li>
+          <li><strong>Архивация плейлистов на Desktop и понятный E2EE-синк:</strong> правый клик → «Скрыть плейлист» с отменой (Undo) и фильтром «Скрытые (N)»; переработанные подписи «Только по Wi-Fi» и «Мгновенный синк при лайке» (мобильный интернет больше не блокирует фоновую синхронизацию, когда переключатель Wi-Fi выключен).</li>
+          <li><strong>«Волна дня» и честный FAQ:</strong> объяснение локального профиля вкуса и независимых глобальных графов похожести (ListenBrainz / MusicBrainz, Deezer, iTunes) на сайте и в справке; единая нормализация артистов для дизлайков и скоринга (<code>The …</code>, диакритика).</li>
+          <li><strong>Исправления по итогам полного аудита (Core, Android, TV, RuStore, Desktop):</strong> строгое соблюдение opt-in метаданных обложек в <code>TuneArk Player</code> (RuStore), сохранение импортированных плейлистов «Мне нравится» отдельно от ручного «Избранного», поддержка Jellyfin на всех полках/поиске/Волне дня, фикс <code>NoSuchMethodError</code> на Android 8–12 (<code>SubsonicPlaceholderProbe</code>), защита от переполнения WAV-чанка, фикс паузы на <code>REPEAT_MODE_ALL</code> в облачных сессиях, гидрация фоновых воркеров на Android TV и корректный Shuffle, прокси-релей <code>libmpv</code> и пауза скрытых анимаций в трее/компактном режиме.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <h3>v2.4.0 — 8-skin Compact Player, unified sorting, playlist archive &amp; full stability audit</h3>
+        <ul>
+          <li><strong>Desktop Compact Player (<code>Ctrl+Shift+M</code>):</strong> 8 skins, 3 layouts (horizontal, vertical, mini), 3 sizes, frameless mode with capability check, dedicated <code>MINI</code> bounds, live seekbar/lyrics, main-window hide/restore lifecycle, wheel-volume guard inside queue, and proper Spacebar/media-key handling.</li>
+          <li><strong>Unified sorting &amp; Shuffle (Android + Desktop + RuStore):</strong> shared <code>LibrarySortEngine</code>, honest &ldquo;Shuffled&rdquo; state, restored alphabet rail on sort change, and fixed <code>TrackListFastScroller</code> header offset on Android.</li>
+          <li><strong>Desktop playlist archive &amp; clearer E2EE sync:</strong> right-click &ldquo;Hide playlist&rdquo; with Undo and &ldquo;Hidden (N)&rdquo; filter; clearer &ldquo;Wi-Fi only&rdquo; and instant like-sync toggles allowing mobile data when Wi-Fi-only is off.</li>
+          <li><strong>Daily Wave FAQ &amp; artist identity:</strong> honest explanation of on-device taste profile + ListenBrainz/MusicBrainz, Deezer &amp; iTunes discovery; unified artist normalization for dislikes and scoring (leading &ldquo;The&rdquo;, diacritics).</li>
+          <li><strong>Full audit fixes:</strong> enforced opt-in external artwork gate in <code>TuneArk Player</code> (RuStore), kept imported liked playlists separate from manual Favorites, full Jellyfin playability parity, API 26–32 Subsonic probe fix, WAV chunk overflow guard, <code>REPEAT_MODE_ALL</code> cloud-session pause fix, Android TV worker hydration &amp; Shuffle fixes, <code>libmpv</code> stream relay cancellation/proxy fixes, and hidden-window animation pausing.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release" id="v2-3-1">
       <div class="rel-head">
         <h2>v2.3.1</h2>
         <time datetime="2026-12-26">2026-12-26</time>
