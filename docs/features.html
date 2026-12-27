@@ -180,13 +180,45 @@
       }
       fetch("FEATURES_RU.md").then(r => {
         if (!r.ok) throw new Error("HTTP " + r.status);
+        const contentType = (r.headers.get("content-type") || "").toLowerCase();
+        if (contentType.includes("text/html")) {
+          throw new Error("Unexpected HTML content-type: " + contentType);
+        }
         return r.text();
-      }).then(render).catch(() => {
+      }).then(text => {
+        const trimmed = text.replace(/^\uFEFF/, "").trimStart().toLowerCase();
+        if (trimmed.startsWith("<!doctype") || trimmed.startsWith("<html")) {
+          throw new Error("Unexpected HTML body for FEATURES_RU.md");
+        }
+        render(text);
+      }).catch(() => {
         root.textContent = "";
+        const h1 = document.createElement("h1");
+        h1.textContent = "Справочник временно недоступен";
         const p = document.createElement("p");
-        p.appendChild(document.createTextNode("Не удалось загрузить FEATURES_RU.md. Откройте файл напрямую: "));
-        const a = document.createElement("a"); a.href = "FEATURES_RU.md"; a.textContent = "FEATURES_RU.md";
-        p.appendChild(a); root.appendChild(p);
+        p.textContent = "Не удалось загрузить файл FEATURES_RU.md (сервер вернул ошибку или HTML-страницу вместо Markdown). Воспользуйтесь прямыми ссылками:";
+        const ul = document.createElement("ul");
+        const items = [
+          { label: "Открыть FEATURES_RU.md на этом сайте", href: "FEATURES_RU.md", ext: false },
+          { label: "Открыть FEATURES_RU.md на GitHub", href: "https://github.com/xardlin/TuneArk/blob/main/docs/FEATURES_RU.md", ext: true },
+          { label: "Главная страница (RU)", href: "index.html", ext: false },
+          { label: "English landing page (EN)", href: "index.html?lang=en", ext: false }
+        ];
+        items.forEach(item => {
+          const li = document.createElement("li");
+          const a = document.createElement("a");
+          a.href = item.href;
+          a.textContent = item.label;
+          if (item.ext) {
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          }
+          li.appendChild(a);
+          ul.appendChild(li);
+        });
+        root.appendChild(h1);
+        root.appendChild(p);
+        root.appendChild(ul);
       });
     })();
   </script>
