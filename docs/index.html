@@ -217,10 +217,10 @@
 
   <main id="top">
     <section class="hero">
-      <span class="eyebrow" data-i18n="eyebrow">Бесплатно · Без рекламы · Без трекеров · v2.4.0</span>
-      <h1 data-i18n="heroTitle">Офлайн-музыка из всех ваших источников</h1>
+      <span class="eyebrow" data-i18n="eyebrow">Бесплатно · Без подписок · Без трекеров · v2.4.0</span>
+      <h1 data-i18n="heroTitle">Ваша музыка с диска и сервера — в одном плеере</h1>
       <p class="lead" data-i18n-html="heroLead">
-        Слушайте локальные файлы, домашние серверы (<strong>Navidrome, Jellyfin, Music Assistant</strong>) и собирайте единую медиатеку из <strong>VK, Яндекс Музыки, SoundCloud, Звук, Spotify, Deezer, Apple Music, Bandcamp</strong> и онлайн-ссылок на видео/музыку. Для Android, TV, Windows, macOS, Linux и iPhone (PWA).
+        Подключите <strong>Navidrome, Jellyfin или WebDAV</strong>, импортируйте плейлисты и слушайте музыку в бесплатном нативном плеере без рекламы и Electron. Для Android, TV, Windows, macOS, Linux и iPhone (PWA).
       </p>
       <div class="dl-box">
         <a id="primary-dl" class="btn-primary" href="https://github.com/xardlin/TuneArk/releases/latest" rel="noopener noreferrer">
@@ -264,6 +264,16 @@
             </div>
           </details>
         </div>
+      </div>
+    </section>
+
+    <section class="hero-demo" aria-label="Демонстрация TuneArk Desktop">
+      <div style="position:relative;max-width:960px;margin:24px auto 0;border-radius:20px;overflow:hidden;border:1px solid rgba(148,178,255,0.22);background:#0b1020;">
+        <video id="hero-demo-video" autoplay muted loop playsinline preload="metadata" width="1280" height="720" poster="assets/demo-tuneark-poster.webp" aria-label="TuneArk Desktop — демонстрация плеера" style="display:block;width:100%;height:auto;">
+          <source src="assets/demo-tuneark.mp4" type="video/mp4">
+          <img src="assets/demo-tuneark-poster.webp" alt="TuneArk Desktop" width="1280" height="720">
+        </video>
+        <button type="button" id="hero-demo-toggle" aria-label="Пауза / Воспроизведение демо" style="position:absolute;right:12px;bottom:12px;border:1px solid rgba(255,255,255,0.25);background:rgba(7,10,20,0.72);color:#edf2ff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;backdrop-filter:blur(8px);">Пауза</button>
       </div>
     </section>
 
@@ -415,9 +425,9 @@
         navPrivacy: "Privacy",
         navChangelog: "Changelog",
         navFullList: "All features",
-        eyebrow: "Free · Zero ads · Zero trackers · v2.4.0",
-        heroTitle: "Offline music from all your sources",
-        heroLead: "Play local files, home servers (<strong>Navidrome, Jellyfin, Music Assistant</strong>), and unify playlists from <strong>VK, Yandex Music, SoundCloud, Zvuk, Spotify, Deezer, Apple Music, Bandcamp</strong>, and online video/music links. Android, TV, Windows, macOS, Linux & iPhone (PWA).",
+        eyebrow: "Free · No subscriptions · No trackers · v2.4.0",
+        heroTitle: "Your local music and home server, in one player",
+        heroLead: "Connect <strong>Navidrome, Jellyfin or WebDAV</strong>, import your playlists, and listen in a free native music player with no ads and no Electron. Android, TV, Windows, macOS, Linux & iPhone (PWA).",
         otherPlatformsSummary: "Other platforms & checksums (v2.4.0)",
         checksumNote: "Verify downloads: <a href=\"" + BASE + "SHA256SUMS.txt\" rel=\"noopener noreferrer\">SHA256SUMS.txt</a> · <a href=\"obtainium-tuneark.json\">Obtainium JSON</a> · <a href=\"https://github.com/xardlin/TuneArk/releases\" rel=\"noopener noreferrer\">All releases</a>. The <code>.aab</code> bundle is strictly internal to RuStore Console and never published to GitHub Releases.",
         shotsAria: "TuneArk screenshots",
@@ -578,6 +588,24 @@
 
       document.getElementById("btn-ru").addEventListener("click", function () { applyLang("ru", true); });
       document.getElementById("btn-en").addEventListener("click", function () { applyLang("en", true); });
+      var demoVid = document.getElementById("hero-demo-video");
+      var demoBtn = document.getElementById("hero-demo-toggle");
+      if (demoVid && demoBtn) {
+        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          demoVid.removeAttribute("autoplay");
+          demoVid.pause();
+          demoBtn.textContent = "Пуск";
+        }
+        demoBtn.addEventListener("click", function () {
+          if (demoVid.paused) {
+            demoVid.play();
+            demoBtn.textContent = currentLang === "en" ? "Pause" : "Пауза";
+          } else {
+            demoVid.pause();
+            demoBtn.textContent = currentLang === "en" ? "Play" : "Пуск";
+          }
+        });
+      }
     })();
   </script>
 </body>

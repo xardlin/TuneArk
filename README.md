@@ -1,8 +1,13 @@
 <div align="center">
   <img src="docs/assets/tuneark-avatar.png" alt="TuneArk" width="104" height="104" />
   <h1>TuneArk</h1>
-  <p><strong>Бесплатный офлайн-плеер и менеджер медиатеки без рекламы и подписок.</strong><br/>
-  Локальные файлы, домашние серверы (<strong>Navidrome, Jellyfin, Music Assistant</strong>), Bandcamp, VK, Яндекс Музыка, SoundCloud, Звук, Spotify, Deezer, Apple Music и онлайн-ссылки — на <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
+  <p><strong>Ваша музыка с диска и сервера — в одном плеере.</strong><br/>
+  Подключите <strong>Navidrome, Jellyfin или WebDAV</strong>, импортируйте плейлисты и слушайте в бесплатном нативном плеере без рекламы и Electron — на <b>Android, Android TV, Windows, macOS, Linux и iPhone (PWA)</b>.</p>
+  <p>
+    <a href="https://tuneark.app/">
+      <img src="docs/assets/demo-tuneark.webp" alt="TuneArk Desktop — локальная музыка, домашние серверы и импорт плейлистов" width="840" />
+    </a>
+  </p>
   <p>
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/xardlin/TuneArk?color=22d3ee&label=Release" /></a>
     <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20PWA-0f172a" />
@@ -37,9 +42,6 @@
   <img src="docs/assets/screenshots/phone-player.png" alt="TuneArk Плеер" width="185" />
   <img src="docs/assets/screenshots/phone-library.png" alt="TuneArk Плейлисты" width="185" />
   <img src="docs/assets/screenshots/phone-settings.png" alt="TuneArk Настройки" width="185" />
-</p>
-<p align="center">
-  <img src="docs/assets/screenshots/desktop-library.png" alt="TuneArk Desktop v2.4.0" width="760" />
 </p>
 
 ### Скачать релиз (v2.4.0)
