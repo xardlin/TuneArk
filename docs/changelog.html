@@ -125,24 +125,24 @@
         <h3>v2.4.0 — Компактный плеер (8 скинов), единая сортировка, архивация и полный аудит стабильности</h3>
         <ul>
           <li><strong>Desktop — новый компактный плеер (<code>Ctrl+Shift+M</code>):</strong> 8 скинов (<code>GLASS</code>, <code>STUDIO</code>, <code>VINYL</code>, <code>POSTER</code>, <code>CASSETTE</code>, <code>NEON</code>, <code>MINIMAL</code>, <code>AURORA</code>), 3 макета (горизонтальный, вертикальный, мини), 3 размера, безрамочный режим, отдельные сохранённые размеры для <code>MINI</code>, живая шкала и тексты, автосворачивание главного окна с корректным восстановлением (включая виджет и MPRIS), защита прокрутки очереди от изменения громкости и рабочие медиа-клавиши.</li>
-          <li><strong>Быстрый запуск, умный поиск и кастомизация (после v2.3.1):</strong> 1-тап Quick Shuffle Play, улучшенный локальный поиск (<code>LocalSearchEngine</code>), закреплённый живой предпросмотр в Студии кастомизации, карточки-мозаики обложек плейлистов на Desktop и автовосстановление обложек после переустановки.</li>
+          <li><strong>Быстрый запуск, умный поиск и кастомизация (после v2.3.1):</strong> 1-тап Quick Shuffle Play, улучшенный локальный поиск, закреплённый живой предпросмотр в Студии кастомизации, карточки-мозаики обложек плейлистов на Desktop и автовосстановление обложек после переустановки.</li>
           <li><strong>Медиа-управление и синхронизация:</strong> исправлено управление через Windows SMTC для сторонних лаунчеров (например, Smooth), добавлен стабильный потоковый релей <code>libmpv</code>, исправлена синхронизация лайков в Music Assistant.</li>
-          <li><strong>Единая сортировка и перемешивание (Android + Desktop + RuStore):</strong> новый общий движок <code>LibrarySortEngine</code>, честная метка «Вперемешку», возврат алфавитной полосы при выборе сортировки и исправление смещения <code>TrackListFastScroller</code> на Android.</li>
+          <li><strong>Единая сортировка и перемешивание (Android + Desktop + RuStore):</strong> новый единый движок сортировки, честная метка «Вперемешку», возврат алфавитной полосы при выборе сортировки и исправление смещения полосы быстрой прокрутки на Android.</li>
           <li><strong>Архивация плейлистов на Desktop и понятный E2EE-синк:</strong> правый клик → «Скрыть плейлист» с отменой (Undo) и фильтром «Скрытые (N)»; переработанные подписи «Только по Wi-Fi» и «Мгновенный синк при лайке» (мобильный интернет больше не блокирует фоновую синхронизацию, когда переключатель Wi-Fi выключен).</li>
           <li><strong>«Волна дня» и честный FAQ:</strong> объяснение локального профиля вкуса и независимых глобальных графов похожести (ListenBrainz / MusicBrainz, Deezer, iTunes) на сайте и в справке; единая нормализация артистов для дизлайков и скоринга (<code>The …</code>, диакритика).</li>
-          <li><strong>Исправления по итогам полного аудита (Core, Android, TV, RuStore, Desktop):</strong> строгое соблюдение opt-in метаданных обложек в <code>TuneArk Player</code> (RuStore), сохранение импортированных плейлистов «Мне нравится» отдельно от ручного «Избранного», поддержка Jellyfin на всех полках/поиске/Волне дня, фикс <code>NoSuchMethodError</code> на Android 8–12 (<code>SubsonicPlaceholderProbe</code>), защита от переполнения WAV-чанка, фикс паузы на <code>REPEAT_MODE_ALL</code> в облачных сессиях, гидрация фоновых воркеров на Android TV и корректный Shuffle, пауза скрытых анимаций в трее/компактном режиме.</li>
+          <li><strong>Исправления по итогам полного аудита (Core, Android, TV, RuStore, Desktop):</strong> строгое соблюдение opt-in метаданных обложек в <code>TuneArk Player</code> (RuStore), сохранение импортированных плейлистов «Мне нравится» отдельно от ручного «Избранного», поддержка Jellyfin на всех полках/поиске/Волне дня, исправлен сбой проверки OpenSubsonic/Navidrome на Android 8–12, улучшена устойчивость разбора WAV-файлов, исправлена пауза при повторе всего плейлиста в облачных сессиях, гидрация фоновых воркеров на Android TV и корректный Shuffle, пауза скрытых анимаций в трее/компактном режиме.</li>
         </ul>
       </div>
       <div lang="en">
         <h3>v2.4.0 — 8-skin Compact Player, unified sorting, playlist archive &amp; full stability audit</h3>
         <ul>
           <li><strong>Desktop Compact Player (<code>Ctrl+Shift+M</code>):</strong> 8 skins, 3 layouts (horizontal, vertical, mini), 3 sizes, frameless mode with capability check, dedicated <code>MINI</code> bounds, live seekbar/lyrics, main-window hide/restore lifecycle, wheel-volume guard inside queue, and proper Spacebar/media-key handling.</li>
-          <li><strong>Quick Shuffle, local search &amp; polish (since v2.3.1):</strong> 1-tap Quick Shuffle Play, upgraded <code>LocalSearchEngine</code>, sticky live preview in Customization Studio, Desktop playlist cover mosaic cards, and automatic cover backfill after reinstall.</li>
+          <li><strong>Quick Shuffle, local search &amp; polish (since v2.3.1):</strong> 1-tap Quick Shuffle Play, upgraded local search, sticky live preview in Customization Studio, Desktop playlist cover mosaic cards, and automatic cover backfill after reinstall.</li>
           <li><strong>Media controls &amp; sync:</strong> fixed Windows SMTC control handling for third-party launchers (e.g. Smooth), added stable <code>libmpv</code> stream relay, and improved Music Assistant like-sync reliability.</li>
-          <li><strong>Unified sorting &amp; Shuffle (Android + Desktop + RuStore):</strong> shared <code>LibrarySortEngine</code>, honest &ldquo;Shuffled&rdquo; state, restored alphabet rail on sort change, and fixed <code>TrackListFastScroller</code> header offset on Android.</li>
+          <li><strong>Unified sorting &amp; Shuffle (Android + Desktop + RuStore):</strong> shared sorting engine, honest &ldquo;Shuffled&rdquo; state, restored alphabet rail on sort change, and fixed fast-scroll rail header offset on Android.</li>
           <li><strong>Desktop playlist archive &amp; clearer E2EE sync:</strong> right-click &ldquo;Hide playlist&rdquo; with Undo and &ldquo;Hidden (N)&rdquo; filter; clearer &ldquo;Wi-Fi only&rdquo; and instant like-sync toggles allowing mobile data when Wi-Fi-only is off.</li>
           <li><strong>Daily Wave FAQ &amp; artist identity:</strong> honest explanation of on-device taste profile + ListenBrainz/MusicBrainz, Deezer &amp; iTunes discovery; unified artist normalization for dislikes and scoring (leading &ldquo;The&rdquo;, diacritics).</li>
-          <li><strong>Full audit fixes:</strong> enforced opt-in external artwork gate in <code>TuneArk Player</code> (RuStore), kept imported liked playlists separate from manual Favorites, full Jellyfin playability parity, API 26–32 Subsonic probe fix, WAV chunk overflow guard, <code>REPEAT_MODE_ALL</code> cloud-session pause fix, Android TV worker hydration &amp; Shuffle fixes, and hidden-window animation pausing.</li>
+          <li><strong>Full audit fixes:</strong> enforced opt-in external artwork gate in <code>TuneArk Player</code> (RuStore), kept imported liked playlists separate from manual Favorites, full Jellyfin playability parity, OpenSubsonic/Navidrome compatibility fix on Android 8–12, improved WAV parsing resilience, cloud-session pause fix when Repeat All is enabled, Android TV worker hydration &amp; Shuffle fixes, and hidden-window animation pausing.</li>
         </ul>
       </div>
     </article>
@@ -168,8 +168,8 @@
         <ul>
           <li>Полноценный <strong>TuneArk Player</strong> вместо облегчённого «Lite»: 10-полосный ISO PEQ с пресетами <strong>AutoEQ</strong> и импортом EqualizerAPO <code>.txt</code>, <strong>ReplayGain</strong>, умный кроссфейд (0–12 с), пропуск тишины и «Стоп после текущего».</li>
           <li>Добавлена поддержка <strong>Jellyfin</strong> (логин/пароль или API-ключ, плейлисты и вся коллекция), полная коллекция и синхронизация лайков <strong>OpenSubsonic / Navidrome</strong>, двусторонний <strong>LAN Wi-Fi Sync</strong> (приём и раздача), восстановление бэкапов JSON, добровольный экспорт очищенной диагностики ZIP, локальные <code>.lrc</code>/встроенные тексты офлайн (+ сдвиг <code>±0.5 с</code> и ручной поиск LRCLIB при включённой опции), визуальный Shuffle, единое «Избранное» и выбор акцента темы Custom.</li>
-          <li>Исправлена маршрутизация локальных HTTP-потоков Jellyfin в <code>SaveWaveMediaService</code> и перевод <code>EqUiState</code> на фиксированную 10-полосную ISO-модель.</li>
-          <li>Исправлен краш <code>ForegroundServiceStartNotAllowedException</code> на Android 15+ (ТВ) и воспроизведение облачных треков из очереди TV.</li>
+          <li>Исправлена маршрутизация локальных HTTP-потоков Jellyfin и стандартизация эквалайзера на фиксированную 10-полосную ISO-модель.</li>
+          <li>Исправлен сбой запуска фонового воспроизведения на Android 15+ (ТВ) и воспроизведение облачных треков из очереди TV.</li>
         </ul>
       </div>
       <div lang="en">
@@ -188,8 +188,8 @@
         <ul>
           <li>Upgraded <strong>TuneArk Player</strong> beyond a minimal Lite build: fixed 10-band ISO PEQ with <strong>AutoEQ</strong> presets and EqualizerAPO <code>.txt</code> import, <strong>ReplayGain</strong>, Smart Crossfade (0–12s), Skip Silence, and Stop-After-Current.</li>
           <li>Added <strong>Jellyfin</strong> support (password login or API key, playlists &amp; full library), <strong>OpenSubsonic / Navidrome</strong> full library import &amp; favorite sync, 2-way <strong>LAN Wi-Fi Sync</strong> (pull &amp; serve), JSON backup restore, opt-in sanitized diagnostics ZIP export, offline local <code>.lrc</code>/embedded lyrics (+ <code>±0.5s</code> offset &amp; opt-in manual LRCLIB search), Visual Shuffle, unified Favorites, and Custom theme accent swatches.</li>
-          <li>Fixed Jellyfin LAN HTTP origin routing in <code>SaveWaveMediaService</code> and standardized <code>EqUiState</code> to the fixed 10-band ISO model.</li>
-          <li>Fixed Android 15+ <code>ForegroundServiceStartNotAllowedException</code> on TV and queue playback of cloud tracks.</li>
+          <li>Fixed Jellyfin LAN HTTP stream routing and standardized the equalizer to the fixed 10-band ISO model.</li>
+          <li>Fixed Android 15+ background playback startup crash on TV and queue playback of cloud tracks.</li>
         </ul>
       </div>
     </article>

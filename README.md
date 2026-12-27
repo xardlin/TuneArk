@@ -69,6 +69,7 @@
 - **Опциональный E2EE-синк** шифрует данные на устройстве (`zero-knowledge`), поддерживается `SOCKS5`/`HTTP`-прокси.
 - Сверяйте контрольные суммы по `SHA256SUMS.txt`. Подробная страница проверки (VirusTotal, модель угроз E2EE, замер сети): **[tuneark.app/trust](https://tuneark.app/trust)** · [SECURITY.md](SECURITY.md). Для ручного импорта в Obtainium: `docs/obtainium-tuneark.json`.
 - *Этот публичный репозиторий — витрина документации и релизных бинарников; полный исходный код приложения сейчас ведётся приватно (компоненты Trust Core экспортируются под GPLv3).*
+- Есть идея или нашли ошибку? Напишите в [@tunearkbot](https://t.me/tunearkbot) — а если TuneArk оказался полезен, звезда (★) на GitHub поможет другим его найти.
 
 ---
 
@@ -110,3 +111,4 @@ All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https:
 - **Optional zero-knowledge E2EE sync** encrypts data on-device before upload (`PBKDF2-SHA256 210k + AES-256-GCM`); custom `SOCKS5`/`HTTP` proxies are supported. Not yet independently audited.
 - **Verification & repo scope:** this public repo hosts documentation, showcase assets, and release binaries (full app source is currently private; Trust Core components are exported under GPLv3). Always verify downloads with `SHA256SUMS.txt` and VirusTotal links on **[tuneark.app/trust](https://tuneark.app/trust)**.
 - **Links:** [tuneark.app](https://tuneark.app/) · [Trust & E2EE](https://tuneark.app/trust) · [Privacy](https://tuneark.app/privacy) · [Feature Guide (RU)](docs/FEATURES_RU.md) · [SECURITY.md](SECURITY.md) · [GitHub Issues](https://github.com/xardlin/TuneArk/issues) · [@tunearkbot](https://t.me/tunearkbot) · [Community Chat](https://t.me/+LpprjTt1bf84MDgy).
+- Feedback or bug reports are always welcome via [@tunearkbot](https://t.me/tunearkbot) — and if TuneArk is useful to you, a GitHub Star (★) helps others discover it.
