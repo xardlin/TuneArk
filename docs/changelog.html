@@ -116,6 +116,64 @@
       <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
     </aside>
 
+    <article class="release" id="v2.4.1">
+      <div class="rel-head">
+        <h2>v2.4.1 <span class="badge">Latest</span></h2>
+        <time datetime="2026-12-28">2026-12-28</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li><strong>Точный поиск по артисту и фильтры области:</strong> добавлены чипы <code>Все / Артист / Трек</code> на Android и ПК; клик по имени исполнителя теперь сразу ищет по артисту (Яндекс <code>type=all</code> + треки артиста, Deezer top tracks) с умным ранжированием без засорения одноимёнными песнями других авторов и сохранением вариантов написания (<code>P!nk</code> / <code>Pink</code>, <code>AC/DC</code> / <code>ACDC</code>).</li>
+          <li><strong>Понятное сохранение треков и «Оставить оба»:</strong> в расширенном окне «Улучшить качество» (выбор места сохранения, встроенная кнопка «Открыть», перемотка в предпрослушивании и маршрутизация потоков через прокси-релей с повтором при сетевом сбое) исправлены потеря копии, запись в импортированные плейлисты и скрытие оригинала за другой по длительности копией — дедупликация учитывает разницу >=15 с, копии получают безопасную пометку (<code>[YT 4:20]</code>, <code>[SC 4:06]</code>), а по умолчанию всё идёт в <code>Найденное (TuneArk)</code>. Ясные подсказки для системных «Загрузок».</li>
+          <li><strong>Единое название «Волна дня»:</strong> встроенная подборка везде (Android, TV, Desktop, 10 языков) переведена на «Волна дня» / <code>Daily Wave</code>; импортированные плейлисты с названием «Плейлист дня» больше не переименовываются и не помечаются как рекомендационные.</li>
+          <li><strong>Полировка интерфейса ПК:</strong> компактное окно «В плейлист» со встроенным созданием нового плейлиста, иконками, счётчиками треков и защитой от дублей (единое в инспекторе и очереди полноэкранного режима), плюс аккуратные иконки выравнивания и галочка активного пункта в меню панели «Сейчас играет».</li>
+          <li><strong>Обратная связь и добровольная статистика (только полная версия / Desktop):</strong> кнопка «Сообщить об ошибке» с автоматической очисткой секретов и путей, а также выключенный по умолчанию локальный переключатель 14 анонимных суточных счётчиков (без запросов, названий треков и ID устройства; полностью отсутствует в <code>ru.tuneark.player</code>).</li>
+          <li><strong>Честный замер памяти Desktop:</strong> по диагностике <code>jcmd</code> сама JVM-куча G1GC занимает ~47.5 МБ; остальной объём частной памяти приходится на нативный рендер Skia/Skiko и <code>libmpv</code>/FFmpeg.</li>
+          <li><strong>Включает весь пакет ниже:</strong> 10 языков интерфейса (2 077 ключей), коллажи 480 px, «Другие версии любимого» 2.0, перевод текстов (ML Kit / BYOK / импорт без неофициального Google Translate), исправление чтения/записи тегов <code>.m4a</code> в релизном Desktop.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li><strong>Artist-first online search &amp; scope chips:</strong> added <code>All / Artist / Track</code> chips on Android and Desktop; clicking an artist searches in Artist scope (Yandex <code>type=all</code> + artist tracks, Deezer top tracks) with smart ranking that stops title collisions from burying the band while preserving punctuation variants (<code>P!nk</code> / <code>Pink</code>, <code>AC/DC</code> / <code>ACDC</code>).</li>
+          <li><strong>Clear save destination &amp; "Keep both" fix:</strong> in the widened Quality Upgrade dialog (destination selector, inline Open button, preview seekbar, and stream-relay preview routing with bounded transient retry), fixed "Keep both" dropping matching copies, writing into synced playlists, or hiding liked originals behind different-length copies — dedup separates recordings >=15s apart, colliding copies get safe tags (<code>[YT 4:20]</code>, <code>[SC 4:06]</code>), and default routing goes to <code>Identified (TuneArk)</code>. Clearer OS Downloads tooltips.</li>
+          <li><strong>Unified "Daily Wave" naming:</strong> aligned TuneArk's built-in mix across Android, TV, Desktop, and all 10 locales to <code>Daily Wave</code>; imported playlists literally named "Плейлист дня" stay verbatim and are no longer misclassified.</li>
+          <li><strong>Desktop inspector polish:</strong> compact "Add to playlist" dialog with inline new playlist creation, icons, track counts, and duplicate guards (shared by Right Inspector and Fullscreen Queue), plus clean Material alignment icons and trailing check in the Now Playing inspector menu.</li>
+          <li><strong>Feedback &amp; opt-in usage stats (full app / Desktop only):</strong> manual anonymous issue report with client + server secret/path scrubbing, plus a default-OFF device-local toggle for 14 enum-only daily counters (zero queries, titles, or device IDs; strictly excluded from <code>ru.tuneark.player</code>).</li>
+          <li><strong>Honest Desktop RAM note:</strong> live <code>jcmd</code> shows the G1GC Java heap is ~47.5 MB used; remaining private RAM belongs to native Skia/Skiko rendering and <code>libmpv</code>/FFmpeg.</li>
+          <li><strong>Includes everything below:</strong> 10 UI languages (2,077 keys), 480 px playlist mosaics, Alternate Versions 2.0, opt-in lyrics translation (ML Kit / BYOK / import, no unofficial Google Translate), and Desktop release <code>.m4a</code> tag fix.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release" id="next-in-dev">
+      <div class="rel-head">
+        <h2>Детали пакета v2.4.1 <span class="badge">Included</span></h2>
+        <time datetime="2026-12-28">2026-12-28</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li><strong>10 языков интерфейса:</strong> добавлены <code>ES</code>, <code>PT-BR</code>, <code>DE</code>, <code>FR</code>, <code>TR</code>, <code>ZH-Hans</code>, <code>JA</code> и <code>KO</code> (плюс <code>RU</code>, <code>EN</code> и <code>Auto</code> — всего 2 077 ключей в едином словаре); <code>AR</code> (RTL) пока отложен. Массово вычищена зашитая кириллица в Android, Desktop, Android TV и TuneArk Player (включая подписи мини-плеера и префикс папок), обновлены прокручиваемые диалоги выбора языка.</li>
+          <li><strong>Чёткие коллажи плейлистов:</strong> увеличен размер мозаик 2×2 на телефонах и планшетах (<code>240 → 480 px</code> для обычных устройств; для слабых устройств сохранено экономное ограничение <code>192 px</code>).</li>
+          <li><strong>«Версии треков» и «Другие версии любимого» 2.0:</strong> отдельный плейлист <code>versions_tuneark</code> с кнопкой «Открыть», точная проверка лайков по ID записи, обновлённая карточка подборки с мозаикой обложек, 10 стилями с мультивыбором чипов и счётчиками, полным списком, сравнением с оригиналом, переходом «Ещё версии», скрытием и точечным добором.</li>
+          <li><strong>Desktop:</strong> полное контекстное меню <code>⋮</code> в правой панели «Сейчас играет» и полноэкранном режиме.</li>
+          <li><strong>Тексты и серверы:</strong> поддержка LRCLIB v2 с откатом на v1 и проверкой <code>lyricsfile</code>, пресет Bandcamp Official Subsonic API и тесты совместимости Navidrome <code>v0.66.0</code>.</li>
+          <li><strong>Перевод текстов (строго опт-ин):</strong> неофициальный <code>translate.googleapis.com</code> полностью удалён; добавлены режимы <strong>Оригинал / Перевод / Оба</strong> для синхронных и обычных текстов, локальный sidecar-кэш v2, ручной импорт <code>.lrc</code>/<code>.txt</code>, BYOK-провайдеры (OpenAI-compatible / DeepL / LibreTranslate с локальным хранением ключей без облачного синка) и офлайн ML Kit только на Android (<code>app.tuneark</code>).</li>
+          <li><strong>Планшет Android:</strong> устранён вертикальный шов фона на широких экранах в списке треков.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li><strong>10 UI languages:</strong> added <code>ES</code>, <code>PT-BR</code>, <code>DE</code>, <code>FR</code>, <code>TR</code>, <code>ZH-Hans</code>, <code>JA</code>, and <code>KO</code> (alongside <code>RU</code>, <code>EN</code>, and <code>Auto</code> — 2,077 unified keys; <code>AR</code> RTL remains parked). Swept hardcoded Russian strings across Android, Desktop, Android TV, and TuneArk Player (including mini-player accessibility labels and folder prefixes), and made all language pickers scroll/wrap cleanly.</li>
+          <li><strong>Sharper playlist collages:</strong> raised non-LOW 2×2 playlist crate mosaic resolution from <code>240</code> to <code>480 px</code> (LOW-tier devices stay lean at <code>192 px</code>).</li>
+          <li><strong>Track Versions &amp; Alternate Versions mix:</strong> dedicated <code>versions_tuneark</code> playlist with Open action, exact recording-ID heart matching (no accidental original unlike), and compact Home mix card.</li>
+          <li><strong>Desktop:</strong> full <code>⋮</code> track context menu in both Right Inspector and Fullscreen Stage.</li>
+          <li><strong>Lyrics &amp; servers:</strong> LRCLIB v2 search with v1 fallback and defensive <code>lyricsfile</code> check, Bandcamp Official Subsonic preset, and Navidrome <code>v0.66.0</code> contract tests.</li>
+          <li><strong>Opt-in lyrics translation:</strong> removed unofficial <code>translate.googleapis.com</code> completely; added <strong>Original / Translation / Both</strong> modes for synced and plain lyrics, local v2 sidecar cache, manual <code>.lrc</code>/<code>.txt</code> import, BYOK providers (OpenAI-compatible / DeepL / LibreTranslate with local-only key storage, never cloud-synced), and on-device ML Kit exclusively in Android <code>app.tuneark</code>.</li>
+          <li><strong>Android tablet:</strong> fixed wide-screen track backdrop left-edge seam.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="release" id="v2-4-0">
       <div class="rel-head">
         <h2>v2.4.0</h2>
