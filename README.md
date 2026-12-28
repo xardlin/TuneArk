@@ -10,6 +10,7 @@
   </p>
   <p>
     <a href="https://github.com/xardlin/TuneArk/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/xardlin/TuneArk?color=22d3ee&label=Release" /></a>
+    <a href="https://tuneark.en.uptodown.com/android"><img alt="Uptodown" src="https://img.shields.io/badge/Uptodown-Android-00AAD5" /></a>
     <img alt="Platforms" src="https://img.shields.io/badge/Platforms-Android%20%7C%20TV%20%7C%20Win%20%7C%20macOS%20%7C%20Linux%20%7C%20iOS%20PWA-0f172a" />
     <a href="https://t.me/tuneark"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-%40tuneark-26A5E4?logo=telegram" /></a>
     <a href="https://t.me/+LpprjTt1bf84MDgy"><img alt="Community" src="https://img.shields.io/badge/Telegram-%D0%A1%D0%BE%D0%BE%D0%B1%D1%89%D0%B5%D1%81%D1%82%D0%B2%D0%BE-0284c7?logo=telegram" /></a>
@@ -46,7 +47,7 @@
 
 ### Скачать релиз (v2.4.0)
 
-Все подписанные сборки и `SHA256SUMS.txt` доступны на **[tuneark.app](https://tuneark.app/)**, в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)** и канале **[@tuneark](https://t.me/tuneark)**.
+Все подписанные сборки и `SHA256SUMS.txt` доступны на **[tuneark.app](https://tuneark.app/)**, в **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**, на **[Uptodown](https://tuneark.en.uptodown.com/android)** и канале **[@tuneark](https://t.me/tuneark)**.
 
 > **Разовый переход с `<= v2.2.18` (Android / TV):** начиная с `v2.3.0` используется постоянный ключ подписи и пакеты `app.tuneark` / `app.tuneark.tv`. Сделайте бэкап (E2EE или JSON) → удалите старую версию → установите `v2.4.0` → восстановите копию.
 >
@@ -88,7 +89,7 @@
 
 ### Download (v2.4.0)
 
-All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https://tuneark.app/)**, **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**, and **[@tuneark](https://t.me/tuneark)**.
+All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https://tuneark.app/)**, **[GitHub Releases](https://github.com/xardlin/TuneArk/releases/latest)**, **[Uptodown](https://tuneark.en.uptodown.com/android)**, and **[@tuneark](https://t.me/tuneark)**.
 
 > **One-time upgrade from `<= v2.2.18` (Android / TV):** starting in `v2.3.0`, builds use a permanent signing key and package IDs `app.tuneark` / `app.tuneark.tv`. Back up (E2EE or JSON) → uninstall the old build → install `v2.4.0` → restore.
 >
