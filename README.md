@@ -82,10 +82,10 @@
 
 ### TuneArk in 30 seconds
 
-- **One offline library, many sources:** local folders (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), home servers (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (lazy stream URL re-resolve), playlist imports (VK, Yandex Music, SoundCloud, Zvuk, Spotify, Deezer, Apple Music, PromoDJ, public Telegram channels, and online video/music links).
+- **One offline library, many sources:** local folders (`FLAC`, `MP3`, `M4A`, `Opus`, `.m3u8`, `.cue`), home servers (**Navidrome / OpenSubsonic, Jellyfin, Music Assistant**), **Bandcamp** (lazy stream URL re-resolve), playlist imports (Spotify, Apple Music, Deezer, SoundCloud, PromoDJ, VK, Yandex Music, Zvuk, public Telegram channels, and online video/music links).
 - **Zero-bloat 30-second onboarding:** first launch shows one clean screen (pick a local folder / 1-tap import / home server / skip). Advanced tools stay tucked inside settings tabs.
 - **Audio, Daily Wave & scrobbling:** `Media3 ExoPlayer` (Android) and `libmpv` (Desktop), 10-band PEQ/AutoEQ, crossfade, synced `.lrc` lyrics, Audio Healer, on-device **Daily Wave** discovery (via independent global similarity graphs ListenBrainz / MusicBrainz, Deezer, and iTunes rather than a single regional catalog; playback uses your own/available sources), plus **Last.fm** and **ListenBrainz** scrobbling on Desktop with an offline retry queue.
-- **Every device:** Android, Android TV, Windows, macOS, Linux, iPhone (PWA), TuneArk Player (`ru.tuneark.player`, ~3.8 MB), LAN Wi-Fi Sync, Google Cast, DLNA, and Yandex Station (Glagol). **Zero ads, zero subscriptions, zero trackers.**
+- **Every device:** Android, Android TV, Windows, macOS, Linux, iPhone (PWA), TuneArk Player (`ru.tuneark.player`, ~3.8 MB), Google Cast, DLNA, LAN Wi-Fi Sync, and Yandex Station (Glagol). **Zero ads, zero subscriptions, zero trackers.**
 
 ### Download (v2.4.0)
 
@@ -102,9 +102,9 @@ All signed binaries and `SHA256SUMS.txt` are published on **[tuneark.app](https:
 | **Android TV** | `TuneArk-v2.4.0-AndroidTV.apk` | `app.tuneark.tv` — standalone Leanback app, instant cloud-queue streaming, fixed Shuffle |
 | **Windows x64 (Setup)** | `TuneArk-v2.4.0-Windows-x64-Setup.exe` | Inno Setup installer, stores data in `%APPDATA%\TuneArk` |
 | **Windows x64 (Portable)** | `TuneArk-v2.4.0-Windows-x64-Portable.zip` | Portable archive with `portable.flag` → stores data next to app in `./data/` |
-| **macOS (Apple Silicon)** | `TuneArk-v2.3.1-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — native Compose Desktop + `libmpv` |
-| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.3.1-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, system tray, Drag-and-Drop |
-| **iPhone (iOS 17+)** | [Web App (PWA)](https://xardlin.github.io/TuneArk/pwa/) | Safari → Share → Add to Home Screen. Local files + OpenSubsonic / Navidrome |
+| **macOS (Apple Silicon)** | `TuneArk-v2.4.0-macOS-AppleSilicon-arm64.dmg` | `app.tuneark.desktop` — native Compose Desktop + `libmpv` |
+| **Linux (Ubuntu / Debian x64)** | `TuneArk-v2.4.0-Linux-Ubuntu-Debian-amd64.deb` | `libmpv`, MPRIS2 D-Bus, system tray, Drag-and-Drop |
+| **iPhone (iOS 17+)** | [Web App (PWA)](https://tuneark.app/pwa/) | Safari → Share → Add to Home Screen. Local files + OpenSubsonic / Navidrome |
 
 ### Privacy, Transparency & Support
 
