@@ -44,17 +44,84 @@
     return pending;
   }
 
-  async function txRun(storeName, mode, fn) {
-    const db = await openDb();
+  function isIdbRequest(val) {
+    return (typeof IDBRequest !== "undefined" && val instanceof IDBRequest) ||
+      (Boolean(val) && typeof val === "object" && "readyState" in val && "result" in val);
+  }
+
+  function resolveTxOutput(out) {
+    if (isIdbRequest(out)) return out.result;
+    if (out && typeof out === "object" && out.result !== undefined) return out.result;
+    return out;
+  }
+
+  function isInvalidStateError(err) {
+    return Boolean(err && err.name === "InvalidStateError");
+  }
+
+  function resetDbIfCurrent(pending) {
+    if (dbPromise === pending) dbPromise = null;
+  }
+
+  async function runTxOnce(storeNames, mode, fn, isMulti) {
+    const pending = openDb();
+    const db = await pending;
+    let tx;
+    try {
+      tx = db.transaction(storeNames, mode);
+    } catch (e) {
+      if (isInvalidStateError(e)) resetDbIfCurrent(pending);
+      throw e;
+    }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, mode);
-      const store = tx.objectStore(storeName);
+      let settled = false;
+      const doneResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const doneReject = (err) => {
+        if (settled) return;
+        settled = true;
+        if (isInvalidStateError(err)) resetDbIfCurrent(pending);
+        reject(err);
+      };
       let out;
-      try { out = fn(store); } catch (e) { reject(e); return; }
-      tx.oncomplete = () => resolve(out && out.result !== undefined ? out.result : out);
-      tx.onerror = () => reject(tx.error || new Error("IndexedDB error"));
-      tx.onabort = () => reject(tx.error || new Error("IndexedDB aborted"));
+      try {
+        if (isMulti) {
+          const stores = {};
+          for (const name of storeNames) stores[name] = tx.objectStore(name);
+          out = fn(stores, tx);
+        } else {
+          out = fn(tx.objectStore(storeNames), tx);
+        }
+      } catch (e) {
+        try { tx.abort(); } catch {}
+        doneReject(e);
+        return;
+      }
+      tx.oncomplete = () => doneResolve(resolveTxOutput(out));
+      tx.onerror = () => doneReject(tx.error || new Error("IndexedDB error"));
+      tx.onabort = () => doneReject(tx.error || new Error("IndexedDB aborted"));
     });
+  }
+
+  async function execWithRetry(storeNames, mode, fn, isMulti) {
+    try {
+      return await runTxOnce(storeNames, mode, fn, isMulti);
+    } catch (e) {
+      if (!isInvalidStateError(e)) throw e;
+      return runTxOnce(storeNames, mode, fn, isMulti);
+    }
+  }
+
+  async function txRun(storeName, mode, fn) {
+    return execWithRetry(storeName, mode, fn, false);
+  }
+
+  async function txRunMulti(storeNames, mode, fn) {
+    const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+    return execWithRetry(names, mode, fn, true);
   }
 
   async function getAll(storeName) {
@@ -73,6 +140,13 @@
   async function deleteItem(storeName, key) {
     return txRun(storeName, "readwrite", (s) => s.delete(key));
   }
+  async function deleteItemsBatch(storeName, keys) {
+    if (!keys || !keys.length) return 0;
+    return txRun(storeName, "readwrite", (s) => {
+      for (const key of keys) s.delete(key);
+      return keys.length;
+    });
+  }
   async function putBlob(id, blob) {
     return txRun("blobs", "readwrite", (s) => s.put(blob, id));
   }
@@ -89,5 +163,18 @@
     return { usage: 0, quota: 0 };
   }
 
-  root.TuneArkDb = { openDb, getAll, putItem, putItemsBatch, deleteItem, putBlob, getBlob, deleteBlob, estimateUsage };
+  root.TuneArkDb = {
+    openDb,
+    txRun,
+    txRunMulti,
+    getAll,
+    putItem,
+    putItemsBatch,
+    deleteItem,
+    deleteItemsBatch,
+    putBlob,
+    getBlob,
+    deleteBlob,
+    estimateUsage
+  };
 })(typeof globalThis !== "undefined" ? globalThis : this);
