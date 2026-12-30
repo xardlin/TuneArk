@@ -87,4 +87,24 @@
   <url>
     <loc>https://tuneark.app/guides/m3u-backup-library</loc>
   </url>
+  <url>
+    <loc>https://tuneark.app/web-player/</loc>
+    <lastmod>2026-12-30</lastmod>
+  </url>
+  <url>
+    <loc>https://tuneark.app/en/web-player/</loc>
+    <lastmod>2026-12-30</lastmod>
+  </url>
+  <url>
+    <loc>https://tuneark.app/tools/</loc>
+    <lastmod>2026-12-30</lastmod>
+  </url>
+  <url>
+    <loc>https://tuneark.app/tools/m3u-converter/</loc>
+    <lastmod>2026-12-30</lastmod>
+  </url>
+  <url>
+    <loc>https://tuneark.app/en/tools/m3u-converter/</loc>
+    <lastmod>2026-12-30</lastmod>
+  </url>
 </urlset>

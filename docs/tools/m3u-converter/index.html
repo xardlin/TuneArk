@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Конвертер M3U, M3U8, XSPF, PLS и TXT онлайн (без загрузки на сервер) | TuneArk</title>
+  <meta name="description" content="Бесплатный локальный конвертер и дедупликатор плейлистов .m3u, .m3u8, .xspf, .pls и .txt прямо в браузере. Поддержка UTF-8 и Windows-1251, ноль отправок на сервер (CSP connect-src 'none').">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/tools/m3u-converter/">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/tools/m3u-converter/">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/tools/m3u-converter/">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/tools/m3u-converter/">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <link rel="stylesheet" href="/tools/m3u-converter/converter.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:url" content="https://tuneark.app/tools/m3u-converter/">
+  <meta property="og:title" content="Конвертер и дедупликатор плейлистов M3U / XSPF / PLS / TXT">
+  <meta property="og:description" content="100% локально в браузере: UTF-8 и Windows-1251, удаление дубликатов, без отправки файлов на сервер.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Навигация">
+          <a href="/">Главная</a>
+          <a href="/guides/">Гайды</a>
+          <a href="/tools/" aria-current="page">Инструменты</a>
+          <a href="/web-player/">Web PWA</a>
+          <a href="/compare/">Сравнения</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Язык">
+          <a href="/tools/m3u-converter/" aria-current="page">RU</a>
+          <a href="/en/tools/m3u-converter/">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/">TuneArk</a> / <a href="/tools/">Инструменты</a> / Конвертер плейлистов</div>
+    <section class="hero tool-hero-tight">
+      <span class="eyebrow">100% локально в браузере · CSP connect-src 'none' · Оригиналы не меняются</span>
+      <h1>Конвертер и дедупликатор плейлистов M3U, M3U8, XSPF, PLS и TXT</h1>
+      <p class="lead">Переводите текстовые списки треков между форматами и убирайте дубликаты прямо на своём устройстве. Файлы никуда не загружаются — это гарантируется и кодом страницы, и политикой безопасности браузера.</p>
+    </section>
+
+    <section class="tool-panel" aria-label="Рабочая область конвертера">
+      <div id="drop-zone" class="tool-drop">
+        <div class="tool-row">
+          <label class="tool-field" for="file-input">
+            Выберите файл плейлиста (до 5 МБ, до 50 000 треков)
+            <input id="file-input" type="file" accept=".m3u,.m3u8,.xspf,.pls,.txt,text/plain,audio/x-mpegurl,application/xspf+xml">
+          </label>
+          <label class="tool-field" for="enc-select">
+            Кодировка входа
+            <select id="enc-select">
+              <option value="auto">Авто (UTF-8 → Windows-1251)</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="windows-1251">Windows-1251 (кириллица)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="tool-field" for="text-input">
+          Или вставьте содержимое плейлиста текстом
+          <textarea id="text-input" class="tool-textarea" placeholder="#EXTM3U&#10;#EXTINF:210,Исполнитель - Название&#10;Music/Track.flac"></textarea>
+        </label>
+
+        <div class="tool-row">
+          <label class="tool-field" for="dedupe-select">
+            Удаление дубликатов
+            <select id="dedupe-select">
+              <option value="none">Не удалять</option>
+              <option value="location">По пути / URI (точно, сохраняя параметры)</option>
+              <option value="artist_title">По «Исполнитель — Название» (без учёта регистра)</option>
+            </select>
+          </label>
+          <label class="tool-field" for="out-format">
+            Формат сохранения
+            <select id="out-format">
+              <option value="m3u8">.m3u8 (UTF-8, рекомендуется для TuneArk)</option>
+              <option value="m3u">.m3u (расширенный)</option>
+              <option value="xspf">.xspf (XML Shareable Playlist)</option>
+              <option value="pls">.pls (INI playlist)</option>
+              <option value="txt">.txt (Исполнитель — Название)</option>
+            </select>
+          </label>
+          <button id="btn-convert" class="tool-btn primary" type="button">Конвертировать и проверить</button>
+          <button id="btn-download" class="tool-btn" type="button" disabled>Скачать файл</button>
+          <button id="btn-clear" class="tool-btn" type="button">Очистить</button>
+        </div>
+      </div>
+
+      <div id="status-box" class="tool-status" role="status" aria-live="polite">
+        Выберите файл или вставьте текст плейлиста и нажмите «Конвертировать и проверить». Потоковые HLS-манифесты (<code>#EXT-X-*</code>) намеренно отклоняются.
+      </div>
+      <div id="stats-row" class="tool-stats tool-hidden"></div>
+      <ul id="warn-list" class="tool-warn-list tool-hidden"></ul>
+
+      <div id="preview-wrap" class="table-wrap tool-hidden">
+        <table class="tool-table">
+          <thead>
+            <tr><th>#</th><th>Исполнитель</th><th>Название</th><th>Длит.</th><th>Путь / URI (как текст)</th></tr>
+          </thead>
+          <tbody id="preview-body"></tbody>
+        </table>
+      </div>
+      <p id="preview-note" class="dl-meta tool-hidden"></p>
+    </section>
+
+    <h2>Ограничения и честные заметки по форматам</h2>
+    <div class="grid">
+      <div class="card"><h3>Без HLS и скачивания</h3><p>Инструмент работает только с обычными текстовыми списками локальных треков. Стриминговые манифесты HLS (<code>#EXT-X-*</code>) и DTD/XML-сущности отклоняются.</p></div>
+      <div class="card"><h3>Потери при конвертации</h3><p>Формат <code>.m3u8</code> и <code>.pls</code> не хранят поле «Альбом» отдельно, а <code>.txt</code> отбрасывает длительность и может потерять пути, если их не было во входе. Кодировка Windows-1251 определяется эвристически — проверьте кириллицу в предпросмотре.</p></div>
+      <div class="card"><h3>Импорт в TuneArk</h3><p>Сохраните результат как <code>.m3u8</code> и откройте его в TuneArk на Android, Windows, macOS или Linux, чтобы сопоставить список с вашей офлайн-папкой или сервером Navidrome / Jellyfin.</p></div>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="/">Скачать TuneArk v2.5.1</a>
+      <a class="btn-ghost" href="/guides/m3u-backup-library">Гайд по бэкапам M3U</a>
+      <a class="btn-ghost" href="/web-player/">Открыть Web PWA</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · 100% браузерная обработка (connect-src 'none')</div>
+    <div><a href="/">Главная</a> · <a href="/tools/">Инструменты</a> · <a href="/trust.html">Проверка</a> · <a href="/privacy.html">Приватность</a> · <a href="/en/tools/m3u-converter/">English</a></div>
+  </footer>
+  <script src="/tools/m3u-converter/converter.js" defer></script>
+  <script src="/tools/m3u-converter/converter-ui.js" defer></script>
+</body>
+</html>

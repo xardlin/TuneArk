@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local M3U, M3U8, XSPF, PLS &amp; TXT Playlist Converter (No Upload) | TuneArk</title>
+  <meta name="description" content="Free browser-local playlist converter and deduplicator for .m3u, .m3u8, .xspf, .pls and .txt files. UTF-8 and Windows-1251 support, zero server uploads (enforced via CSP connect-src 'none').">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/en/tools/m3u-converter/">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/tools/m3u-converter/">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/tools/m3u-converter/">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/tools/m3u-converter/">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <link rel="stylesheet" href="/tools/m3u-converter/converter.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://tuneark.app/en/tools/m3u-converter/">
+  <meta property="og:title" content="M3U / M3U8 / XSPF / PLS / TXT Playlist Converter &amp; Deduplicator">
+  <meta property="og:description" content="100% browser-local conversion and deduplication with zero uploads and strict CSP connect-src 'none'.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/en/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="/en/">Home</a>
+          <a href="/en/tools/m3u-converter/" aria-current="page">M3U Converter</a>
+          <a href="/en/web-player/">Web PWA</a>
+          <a href="/en/compare/">Compare</a>
+          <a href="/trust.html">Trust</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a href="/tools/m3u-converter/">RU</a>
+          <a href="/en/tools/m3u-converter/" aria-current="page">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/en/">TuneArk</a> / M3U Playlist Converter</div>
+    <section class="hero tool-hero-tight">
+      <span class="eyebrow">100% Browser-Local · CSP connect-src 'none' · Originals Preserved</span>
+      <h1>M3U, M3U8, XSPF, PLS &amp; TXT Playlist Converter &amp; Deduplicator</h1>
+      <p class="lead">Convert plain playlist files between formats and remove duplicates locally on your device. Nothing is uploaded — enforced by both the code and the browser's Content Security Policy.</p>
+    </section>
+
+    <section class="tool-panel" aria-label="Playlist converter workspace">
+      <div id="drop-zone" class="tool-drop">
+        <div class="tool-row">
+          <label class="tool-field" for="file-input">
+            Choose playlist file (max 5 MiB, max 50,000 tracks)
+            <input id="file-input" type="file" accept=".m3u,.m3u8,.xspf,.pls,.txt,text/plain,audio/x-mpegurl,application/xspf+xml">
+          </label>
+          <label class="tool-field" for="enc-select">
+            Input encoding
+            <select id="enc-select">
+              <option value="auto">Auto (UTF-8 → Windows-1251)</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="windows-1251">Windows-1251 (Cyrillic)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="tool-field" for="text-input">
+          Or paste playlist text
+          <textarea id="text-input" class="tool-textarea" placeholder="#EXTM3U&#10;#EXTINF:210,Artist - Title&#10;Music/Track.flac"></textarea>
+        </label>
+
+        <div class="tool-row">
+          <label class="tool-field" for="dedupe-select">
+            Deduplication
+            <select id="dedupe-select">
+              <option value="none">Keep all tracks</option>
+              <option value="location">By path / URI (exact, keeps query params)</option>
+              <option value="artist_title">By Artist — Title (case-insensitive)</option>
+            </select>
+          </label>
+          <label class="tool-field" for="out-format">
+            Output format
+            <select id="out-format">
+              <option value="m3u8">.m3u8 (UTF-8, recommended for TuneArk)</option>
+              <option value="m3u">.m3u (extended)</option>
+              <option value="xspf">.xspf (XML Shareable Playlist)</option>
+              <option value="pls">.pls (INI playlist)</option>
+              <option value="txt">.txt (Artist — Title)</option>
+            </select>
+          </label>
+          <button id="btn-convert" class="tool-btn primary" type="button">Convert &amp; Preview</button>
+          <button id="btn-download" class="tool-btn" type="button" disabled>Download File</button>
+          <button id="btn-clear" class="tool-btn" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="status-box" class="tool-status" role="status" aria-live="polite">
+        Choose a file or paste playlist text and click “Convert &amp; Preview”. HLS streaming manifests (<code>#EXT-X-*</code>) are intentionally rejected.
+      </div>
+      <div id="stats-row" class="tool-stats tool-hidden"></div>
+      <ul id="warn-list" class="tool-warn-list tool-hidden"></ul>
+
+      <div id="preview-wrap" class="table-wrap tool-hidden">
+        <table class="tool-table">
+          <thead>
+            <tr><th>#</th><th>Artist</th><th>Title</th><th>Length</th><th>Path / URI (inert text)</th></tr>
+          </thead>
+          <tbody id="preview-body"></tbody>
+        </table>
+      </div>
+      <p id="preview-note" class="dl-meta tool-hidden"></p>
+    </section>
+
+    <h2>Honest Format Notes &amp; Safety Limits</h2>
+    <div class="grid">
+      <div class="card"><h3>No HLS or Fetching</h3><p>Only plain text playlist lists are accepted. Streaming HLS manifests (<code>#EXT-X-*</code>) and XML DTD/entity declarations are rejected before parsing.</p></div>
+      <div class="card"><h3>Conversion Trade-offs</h3><p><code>.m3u8</code> and <code>.pls</code> do not store album tags as separate fields, and <code>.txt</code> drops track durations. Windows-1251 fallback is heuristic — verify characters in the preview table.</p></div>
+      <div class="card"><h3>Open in TuneArk</h3><p>Export as <code>.m3u8</code> and import it into TuneArk on Android, Windows, macOS or Linux to match your playlist against local files or Navidrome / Jellyfin.</p></div>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="/en/">Download TuneArk v2.5.1</a>
+      <a class="btn-ghost" href="/en/web-player/">Try Web Player (PWA)</a>
+      <a class="btn-ghost" href="/en/compare/">Compare Players</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · 100% browser-local (connect-src 'none')</div>
+    <div><a href="/en/">Home</a> · <a href="/en/web-player/">Web PWA</a> · <a href="/trust.html">Trust</a> · <a href="/privacy.html">Privacy</a> · <a href="/tools/m3u-converter/">Русская версия</a></div>
+  </footer>
+  <script src="/tools/m3u-converter/converter.js" defer></script>
+  <script src="/tools/m3u-converter/converter-ui.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+/* Styles for TuneArk browser-local tools (loaded under strict style-src 'self'). */
+.tool-panel { display: grid; gap: 16px; margin-top: 16px; }
+.tool-drop {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 14px;
+  padding: 20px;
+  background: rgba(10, 15, 28, 0.56);
+  display: grid;
+  gap: 10px;
+}
+.tool-drop.drag-over { border-color: var(--accent2); background: rgba(108, 233, 190, 0.08); }
+.tool-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.tool-field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 170px; flex: 1; }
+.tool-field select, .tool-field input[type="file"], .tool-textarea {
+  width: 100%;
+  background: var(--surface-solid);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13.5px;
+}
+.tool-textarea {
+  min-height: 150px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: rgba(122, 179, 255, 0.14);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+.tool-btn:hover:not(:disabled) { border-color: var(--accent); background: rgba(122, 179, 255, 0.22); }
+.tool-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tool-btn.primary {
+  border: 0;
+  background: linear-gradient(135deg, #5492ff, #3ed0a6);
+  color: #05101d;
+  font-weight: 700;
+}
+.tool-status {
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(10, 15, 28, 0.66);
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.tool-status.err { border-color: rgba(255, 110, 110, 0.55); background: rgba(255, 90, 90, 0.10); color: #ffd4d4; }
+.tool-status.ok { border-color: rgba(108, 233, 190, 0.45); background: rgba(108, 233, 190, 0.08); color: #d8fff0; }
+.tool-warn-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--warn); }
+.tool-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.tool-stat {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.tool-stat strong { color: var(--text); }
+.tool-table { font-size: 13px; }
+.tool-table td { word-break: break-word; }
+.tool-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.tool-hidden { display: none; }
+.tool-hero-tight { padding-top: 10px; padding-bottom: 12px; }
+.tool-cta-center { justify-content: center; }
+.tool-note-tight { margin-top: 10px; }
+.tool-subhead { margin-top: 22px; }

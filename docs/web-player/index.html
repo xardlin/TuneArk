@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TuneArk Web Player (PWA) — офлайн-плеер для iPhone и браузера без App Store</title>
+  <meta name="description" content="Веб-плеер TuneArk (PWA) для iPhone, Android и ПК: локальные аудиофайлы и ваш сервер Navidrome / OpenSubsonic без установки из App Store, рекламы и подписок. Честные ограничения браузера.">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="apple-touch-icon" href="/assets/tuneark-avatar.png">
+  <link rel="canonical" href="https://tuneark.app/web-player/">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/web-player/">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/web-player/">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/web-player/">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:url" content="https://tuneark.app/web-player/">
+  <meta property="og:title" content="TuneArk Web Player (PWA) — плеер для iPhone и браузера">
+  <meta property="og:description" content="Слушайте свои файлы и Navidrome / OpenSubsonic без App Store и 7-дневного переподписания. Работает локально в браузере.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "TuneArk Web Player (PWA)",
+        "url": "https://tuneark.app/web-player/",
+        "installUrl": "https://tuneark.app/pwa/",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "iOS (Safari PWA), Android, Windows, macOS, Linux (Web)",
+        "inLanguage": "ru",
+        "description": "Бесплатный веб-плеер и PWA для своих аудиофайлов и серверов Navidrome / OpenSubsonic без рекламы и подписок.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "RUB" }
+      },
+      {
+        "@type": "HowTo",
+        "name": "Как установить TuneArk PWA на iPhone без App Store",
+        "step": [
+          {
+            "@type": "HowToStep",
+            "name": "Откройте веб-плеер в Safari",
+            "text": "Перейдите на https://tuneark.app/pwa/ в Safari на iPhone или iPad."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Добавьте на экран «Домой»",
+            "text": "Нажмите «Поделиться» и выберите «На экран „Домой“», чтобы запускать плеер как отдельное окно."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Выберите файлы или подключите HTTPS-сервер",
+            "text": "Импортируйте аудиофайлы с устройства или укажите HTTPS-адрес вашего сервера Navidrome / OpenSubsonic с включённым CORS."
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Навигация">
+          <a href="/">Главная</a>
+          <a href="/guides/">Гайды</a>
+          <a href="/tools/">Инструменты</a>
+          <a href="/web-player/" aria-current="page">Web PWA</a>
+          <a href="/compare/">Сравнения</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Язык">
+          <a href="/web-player/" aria-current="page">RU</a>
+          <a href="/en/web-player/">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/">TuneArk</a> / Веб-плеер (PWA)</div>
+    <section class="hero" style="padding-top:10px;">
+      <span class="eyebrow">Без App Store · Без переподписания · Без рекламы и трекеров</span>
+      <h1>TuneArk Web Player (PWA) для iPhone и браузера</h1>
+      <p class="lead">Открывайте локальные аудиофайлы с устройства или подключайте свой <strong>Navidrome / OpenSubsonic</strong> прямо в браузере — без подписки, установки из магазина и 7-дневного переподписания IPA. Оболочка плеера работает локально и не отправляет ваши файлы на наш сервер.</p>
+      <div class="cta-row" style="justify-content:center;">
+        <a class="btn-primary" href="/pwa/">Открыть веб-плеер (/pwa/)</a>
+        <a class="btn-ghost" href="/tools/m3u-converter/">Конвертер плейлистов M3U</a>
+      </div>
+      <p class="dl-meta">Для максимального качества, 10-полосного PEQ, <code>.lrc</code> и Яндекс Станции используйте <a href="/">нативные приложения TuneArk</a>.</p>
+    </section>
+
+    <h2>Как установить за 30 секунд</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>iPhone / iPad (Safari)</h3>
+        <p>Откройте <a href="/pwa/">tuneark.app/pwa/</a> в Safari → нажмите «Поделиться» → <strong>«На экран „Домой“»</strong>. Плеер запускается в отдельном окне без App Store и переподписания каждые 7 дней.</p>
+      </div>
+      <div class="card">
+        <h3>Android (Chrome / Edge)</h3>
+        <p>Откройте <code>/pwa/</code> в браузере → меню ⋮ → «Добавить на главный экран» или «Установить приложение». Для полного офлайн-режима и FLAC-DSP лучше поставить <a href="/">APK</a>.</p>
+      </div>
+      <div class="card">
+        <h3>ПК (Windows / macOS / Linux)</h3>
+        <p>Запускайте напрямую в браузере или установите как веб-приложение, если браузер поддерживает установку PWA. На ПК для больших библиотек удобнее нативный плеер на <code>libmpv</code>.</p>
+      </div>
+    </div>
+
+    <h2>Скриншоты интерфейса</h2>
+    <div class="shots">
+      <img src="/assets/screenshots/phone-home.png" alt="Главная экрана TuneArk" width="917" height="1910" loading="eager">
+      <img src="/assets/screenshots/phone-player.png" alt="Экран воспроизведения TuneArk" width="917" height="1910" loading="lazy">
+      <img src="/assets/screenshots/phone-library.png" alt="Медиатека и плейлисты TuneArk" width="917" height="1910" loading="lazy">
+      <img src="/assets/screenshots/phone-settings.png" alt="Настройки TuneArk" width="917" height="1910" loading="lazy">
+    </div>
+    <p class="dl-meta">На скриншотах показана нативная версия Android; мобильный веб-плеер <code>/pwa/</code> повторяет базовую структуру вкладок («Главная», «Треки», «Сервер», «Плеер») в компактной оболочке.</p>
+
+    <h2>Честные ограничения браузера</h2>
+    <div class="note warn-note">
+      <strong>Что важно знать до переезда на PWA:</strong> веб-приложение ограничено правилами браузера и iOS Safari — мы честно перечисляем все нюансы ниже.
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Кодеки и форматы</h3><p>Хорошо поддерживаются MP3, M4A, AAC, FLAC, WAV и ALAC. Воспроизведение Ogg Vorbis (<code>.ogg</code>) и некоторых контейнеров зависит от версии iOS/Safari и браузера.</p></div>
+      <div class="card"><h3>Очистка кэша iOS</h3><p>Импортированные треки и офлайн-копии хранятся в браузерном хранилище (IndexedDB). Система может очистить кэш на iOS при нехватке памяти — держите оригиналы файлов у себя.</p></div>
+      <div class="card"><h3>HTTPS и CORS для сервера</h3><p>Потоки Navidrome / OpenSubsonic требуют <code>https://</code>: iOS Safari блокирует небезопасные <code>http://</code> адреса в локальной сети (Mixed Content). На сервере также должен быть включён CORS для <code>https://tuneark.app</code>.</p></div>
+      <div class="card"><h3>Фоновое воспроизведение</h3><p>Используется один постоянный <code>&lt;audio&gt;</code> элемент, но при жёсткой экономии памяти iOS может приостановить вкладку в фоне. Пароль сервера не сохраняется — хранится только солёный токен OpenSubsonic.</p></div>
+    </div>
+
+    <h2>Веб-плеер (PWA) или нативный TuneArk?</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Возможность</th><th>Web Player (PWA)</th><th>Нативный TuneArk (Android / ПК / TV)</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>Установка</th><td>Без магазина, через Safari / браузер</td><td>APK / Setup.exe / Portable.zip / DMG / DEB</td></tr>
+          <tr><th>Локальные файлы</th><td>Да (через браузерное хранилище)</td><td>Да (напрямую с диска, без лимита браузера)</td></tr>
+          <tr><th>Navidrome / OpenSubsonic</th><td>Да (только HTTPS + CORS)</td><td>Да (HTTPS и локальный HTTP + Jellyfin)</td></tr>
+          <tr><th>10-пол. PEQ / AutoEQ</th><td>Нет</td><td>Да (Android, ПК)</td></tr>
+          <tr><th>Синхронные .lrc и теги</th><td>Базовые метаданные</td><td>Полная поддержка .lrc, обложек и M3U/CUE</td></tr>
+          <tr><th>LAN Wi-Fi Sync / Cast / Станция</th><td>Нет</td><td>Да (ECDH + AES-GCM, Cast, DLNA, Glagol)</td></tr>
+          <tr><th>Сценарий</th><td>iPhone, быстрый доступ, чужой ПК</td><td>Основная ежедневная медиатека и Hi-Fi</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="/pwa/">Запустить TuneArk Web Player</a>
+      <a class="btn-ghost" href="/">Скачать нативную версию v2.5.1</a>
+      <a class="btn-ghost" href="/guides/m3u-backup-library">Гайд по бэкапам M3U</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · Бесплатно, без рекламы и трекеров</div>
+    <div><a href="/">Главная</a> · <a href="/tools/">Инструменты</a> · <a href="/trust.html">Проверка и E2EE</a> · <a href="/privacy.html">Приватность</a> · <a href="/en/web-player/">English</a></div>
+  </footer>
+</body>
+</html>
