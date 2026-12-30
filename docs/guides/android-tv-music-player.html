@@ -76,6 +76,15 @@
     details p { margin:0; padding:0 14px 12px; color:var(--muted); }
     .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+
+    /* visual-enriched */
+    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
+    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
+    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
+    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
+    ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
   </style>
 </head>
 <body>
@@ -91,8 +100,12 @@
     <main>
       <h1>Музыкальный плеер для Android TV без рекламы</h1>
       <p>Большинство мобильных плееров неудобны на телевизоре. TuneArk TV — это отдельное Leanback-приложение для ТВ-приставок и Smart TV с крупным интерфейсом под пульт, быстрым запуском очереди и поддержкой домашних серверов.</p>
+            <div class="shot-grid">
+        <figure class="shot"><img src="../assets/demo-tuneark-poster.webp" alt="Интерфейс TuneArk на Android TV" loading="lazy"><figcaption>Адаптивный экран для пульта D-pad, быстрый доступ к медиатеке и избранному</figcaption></figure>
+        <figure class="shot"><img src="../assets/screenshots/phone-home.png" alt="TuneArk на Android для привязки ТВ" loading="lazy"><figcaption>Быстрая привязка телевизора по QR-коду с телефона</figcaption></figure>
+      </div>
       <h2>Установка и настройка</h2>
-      <ol>
+      <ol class="steps-visual">
         <li><strong>Установите TuneArk TV APK.</strong> Скачайте <code>TuneArk-v2.5.0-AndroidTV.apk</code> с tuneark.app или GitHub Releases и установите на приставку или телевизор.</li>
         <li><strong>Отсканируйте QR-код с телефона.</strong> На стартовом экране ТВ появится QR-код для быстрой передачи плейлистов и настроек домашнего сервера.</li>
         <li><strong>Слушайте с пульта.</strong> Используйте крупные карточки, перемешивание очереди (Shuffle), избранное и экран текстов без мыши.</li>

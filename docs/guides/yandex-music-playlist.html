@@ -86,6 +86,15 @@
     details p { margin:0; padding:0 14px 12px; color:var(--muted); }
     .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+
+    /* visual-enriched */
+    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
+    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
+    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
+    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
+    ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
   </style>
 </head>
 <body>
@@ -102,8 +111,12 @@
       <h1>Как перенести плейлист из Яндекс Музыки в TuneArk</h1>
       <p>Если вы хотите собрать любимые подборки в единой офлайн-медиатеке или сделать независимую резервную копию списка треков, перенос из Яндекс Музыки занимает пару минут.</p>
       <div class="note">TuneArk — независимое приложение, не связанное с Яндексом или Яндекс Музыкой. Названия сервисов используются исключительно в информационных целях.</div>
+            <div class="shot-grid">
+        <figure class="shot"><img src="../assets/screenshots/desktop-library.png" alt="Медиатека TuneArk на Windows с плейлистами и поиском" loading="lazy"><figcaption>Единая офлайн-медиатека на ПК — импортированные списки и локальные файлы</figcaption></figure>
+        <figure class="shot"><img src="../assets/screenshots/phone-home.png" alt="Главный экран TuneArk на Android" loading="lazy"><figcaption>Быстрый доступ к любимым плейлистам и подборкам на телефоне</figcaption></figure>
+      </div>
       <h2>Пошаговый перенос списка треков</h2>
-      <ol>
+      <ol class="steps-visual">
         <li><strong>Откройте раздел «Импорт».</strong> Запустите TuneArk на Android или Windows/macOS/Linux и перейдите на вкладку «Импорт».</li>
         <li><strong>Вставьте ссылку на плейлист или войдите.</strong> Добавьте ссылку на публичный плейлист Яндекс Музыки или откройте карточку сервиса, чтобы прочитать список ваших треков.</li>
         <li><strong>Сопоставьте с медиатекой.</strong> TuneArk сохранит названия, исполнителей и порядок композиций, а также сопоставит их с локальными файлами или домашним сервером.</li>

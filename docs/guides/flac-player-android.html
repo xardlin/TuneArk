@@ -76,6 +76,15 @@
     details p { margin:0; padding:0 14px 12px; color:var(--muted); }
     .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+
+    /* visual-enriched */
+    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
+    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
+    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
+    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
+    ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
   </style>
 </head>
 <body>
@@ -91,8 +100,12 @@
     <main>
       <h1>FLAC и Hi-Fi плеер для Android и ПК без рекламы</h1>
       <p>TuneArk воспроизводит локальную коллекцию в форматах FLAC, ALAC, WAV, MP3, M4A и Opus полностью офлайн — без аккаунта, подписок и встроенных трекеров.</p>
+            <div class="shot-grid">
+        <figure class="shot"><img src="../assets/screenshots/phone-player.png" alt="Экран плеера TuneArk на Android с FLAC и текстом" loading="lazy"><figcaption>Воспроизведение FLAC/Hi-Res, синхронный текст и управление очередью</figcaption></figure>
+        <figure class="shot"><img src="../assets/screenshots/phone-settings.png" alt="Настройки звука и эквалайзера TuneArk" loading="lazy"><figcaption>10-полосный PEQ, AutoEQ, ReplayGain и параметры качества</figcaption></figure>
+      </div>
       <h2>Настройка за 3 шага</h2>
-      <ol>
+      <ol class="steps-visual">
         <li><strong>Добавьте локальную папку.</strong> На первом экране TuneArk выберите папку с FLAC, MP3, M4A, Opus или образами <code>.cue</code>.</li>
         <li><strong>Включите 10-полосный PEQ или AutoEQ.</strong> Откройте настройки звука и выберите профиль под ваши наушники или настройте полосы вручную.</li>
         <li><strong>Активируйте ReplayGain и кроссфейд.</strong> Выровняйте громкость между альбомами разных лет и включите плавный переход при желании.</li>

@@ -89,6 +89,15 @@
     details p { margin:0; padding:0 14px 12px; color:var(--muted); }
     .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+
+    /* visual-enriched */
+    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
+    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
+    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
+    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
+    ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
   </style>
 </head>
 <body>
@@ -105,8 +114,12 @@
       <h1>Как перенести и сохранить плейлист из ВК Музыки</h1>
       <p>Плейлист — это список музыкальных композиций и их порядок. В этом руководстве разберём, как сохранить структуру плейлиста ВК Музыки, перенести список треков в TuneArk и чем резервное копирование отличается от скачивания аудиофайлов.</p>
       <div class="note">TuneArk — независимое приложение, не являющееся официальным продуктом ВКонтакте или VK Музыки. Названия сервисов используются исключительно в информационных целях.</div>
+            <div class="shot-grid">
+        <figure class="shot"><img src="../assets/screenshots/phone-library.png" alt="Медиатека и плейлисты TuneArk на Android" loading="lazy"><figcaption>Локальная коллекция и перенесённые списки треков на Android</figcaption></figure>
+        <figure class="shot"><img src="../assets/screenshots/desktop-library.png" alt="Медиатека TuneArk на компьютере" loading="lazy"><figcaption>Синхронизация структуры плейлистов и поиск по всей коллекции</figcaption></figure>
+      </div>
       <h2>Пошаговый перенос и резервная копия</h2>
-      <ol>
+      <ol class="steps-visual">
         <li><strong>Откройте вкладку «Импорт».</strong> В TuneArk выберите раздел импорта плейлистов на Android или ПК.</li>
         <li><strong>Укажите плейлист или откройте вход.</strong> Вставьте ссылку на открытый плейлист или подключите чтение вашего списка треков.</li>
         <li><strong>Проверьте порядок и сопоставление.</strong> TuneArk покажет список композиций и свяжет их с файлами из вашей локальной папки или домашнего сервера.</li>

@@ -41,6 +41,11 @@
     .item strong { display:block; font-size:16px; color:var(--accent2); margin-bottom:6px; }
     .item span { font-size:13.5px; color:var(--muted); }
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+
+    /* visual-enriched */
+    .item { padding:0; overflow:hidden; display:flex; flex-direction:column; }
+    .item .thumb { width:100%; aspect-ratio:16/9; object-fit:cover; object-position:center top; display:block; background:#050810; border-bottom:1px solid var(--border); }
+    .item .item-body { padding:14px 16px 16px; }
   </style>
 </head>
 <body>
@@ -59,32 +64,39 @@
       <p class="lead">Практические руководства по переносу списков треков, резервному копированию медиатеки в M3U, настройке FLAC и эквалайзера, трансляции на Яндекс Станцию и запуску на Android TV. Без рекламы, подписок и скрытых условий.</p>
       <div class="grid">
         <a class="item" href="yandex-music-playlist.html">
-          <strong>Плейлисты Яндекс Музыки</strong>
-          <span>Перенос списка треков, сопоставление с вашими файлами и ответы на частые вопросы об офлайн-прослушивании.</span>
+          <img class="thumb" src="../assets/screenshots/desktop-library.png" alt="Плейлисты Яндекс Музыки в TuneArk" loading="lazy">
+          <div class="item-body"><strong>Плейлисты Яндекс Музыки</strong>
+          <span>Перенос списка треков, сопоставление с вашими файлами и ответы на частые вопросы об офлайн-прослушивании.</span></div>
         </a>
         <a class="item" href="vk-music-playlist.html">
-          <strong>Плейлисты ВК Музыки</strong>
-          <span>Как сохранить структуру плейлиста ВКонтакте, сделать резервную копию M3U и в чём отличие от скачивания аудио.</span>
+          <img class="thumb" src="../assets/screenshots/phone-library.png" alt="Плейлисты ВК Музыки в TuneArk" loading="lazy">
+          <div class="item-body"><strong>Плейлисты ВК Музыки</strong>
+          <span>Как сохранить структуру плейлиста ВКонтакте, сделать резервную копию M3U и в чём отличие от скачивания аудио.</span></div>
         </a>
         <a class="item" href="spotify-playlist.html">
-          <strong>Перенос плейлистов из Spotify</strong>
-          <span>Переезд коллекции в локальную офлайн-медиатеку с сохранением порядка треков и обложек.</span>
+          <img class="thumb" src="../assets/screenshots/desktop-library.png" alt="Перенос плейлистов из Spotify" loading="lazy">
+          <div class="item-body"><strong>Перенос плейлистов из Spotify</strong>
+          <span>Переезд коллекции в локальную офлайн-медиатеку с сохранением порядка треков и обложек.</span></div>
         </a>
         <a class="item" href="flac-player-android.html">
-          <strong>FLAC и Hi-Fi плеер на Android</strong>
-          <span>10-полосный PEQ, пресеты AutoEQ, синхронные тексты .lrc и ReplayGain без рекламы.</span>
+          <img class="thumb" src="../assets/screenshots/phone-player.png" alt="FLAC и Hi-Fi плеер на Android" loading="lazy">
+          <div class="item-body"><strong>FLAC и Hi-Fi плеер на Android</strong>
+          <span>10-полосный PEQ, пресеты AutoEQ, синхронные тексты .lrc и ReplayGain без рекламы.</span></div>
         </a>
         <a class="item" href="yandex-station-cast.html">
-          <strong>Своя музыка на Яндекс Станции</strong>
-          <span>Локальная трансляция через Glagol, радио, подкасты и автоматическая маршрутизация стереопары.</span>
+          <img class="thumb" src="../assets/screenshots/phone-player.png" alt="Трансляция на Яндекс Станцию" loading="lazy">
+          <div class="item-body"><strong>Своя музыка на Яндекс Станции</strong>
+          <span>Локальная трансляция через Glagol, радио, подкасты и автоматическая маршрутизация стереопары.</span></div>
         </a>
         <a class="item" href="android-tv-music-player.html">
-          <strong>Музыкальный плеер для Android TV</strong>
-          <span>Управление очередью с пульта, быстрая привязка по QR-коду и облачные серверы.</span>
+          <img class="thumb" src="../assets/demo-tuneark-poster.webp" alt="TuneArk для Android TV" loading="lazy">
+          <div class="item-body"><strong>Музыкальный плеер для Android TV</strong>
+          <span>Управление очередью с пульта, быстрая привязка по QR-коду и облачные серверы.</span></div>
         </a>
         <a class="item" href="m3u-backup-library.html">
-          <strong>M3U и резервные копии библиотеки</strong>
-          <span>Экспорт/импорт .m3u8 и .cue, локальные бэкапы JSON и опциональный E2EE-синк.</span>
+          <img class="thumb" src="../assets/screenshots/phone-settings.png" alt="M3U и резервные копии библиотеки" loading="lazy">
+          <div class="item-body"><strong>M3U и резервные копии библиотеки</strong>
+          <span>Экспорт/импорт .m3u8 и .cue, локальные бэкапы JSON и опциональный E2EE-синк.</span></div>
         </a>
       </div>
     </main>
