@@ -14,48 +14,75 @@
   <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
   <script type="application/ld+json">
   {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-          {"@type": "ListItem", "position": 1, "name": "TuneArk", "item": "https://tuneark.app/"},
-          {"@type": "ListItem", "position": 2, "name": "Гайды", "item": "https://tuneark.app/guides/"},
-          {"@type": "ListItem", "position": 3, "name": "Яндекс Станция и стереопара", "item": "https://tuneark.app/guides/yandex-station-cast"}
-        ]
-      },
-      {
-        "@type": "HowTo",
-        "name": "Как транслировать свою музыку на Яндекс Станцию",
-        "step": [
-          {"@type": "HowToStep", "name": "Подключитесь к одной сети Wi-Fi", "text": "Телефон или компьютер и Яндекс Станция должны находиться в одной локальной сети."},
-          {"@type": "HowToStep", "name": "Авторизуйтесь в настройках колонки", "text": "В TuneArk откройте раздел «Сеть и Cast» и войдите в аккаунт Яндекса для обнаружения колонок и получения локальных токенов Glagol."},
-          {"@type": "HowToStep", "name": "Выберите колонку или стереопару", "text": "Нажмите на кнопку вывода звука и выберите нужную Станцию. При выборе ведомой колонки стереопары TuneArk сам направит поток на ведущую."}
-        ]
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Можно ли включить свою музыку с ПК на Яндекс Станции без подписки?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Да, TuneArk передаёт ваши локальные файлы (а также потоки Subsonic, радио и подкасты) напрямую по локальной сети Wi-Fi через протокол Glagol."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Работает ли стереопара из двух Яндекс Станций?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Да, если две одинаковые Станции объединены в стереопару в приложении «Дом с Алисой». TuneArk автоматически распознаёт ведущую и ведомую колонки и перенаправляет поток на ведущую."
-            }
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "TuneArk",
+          "item": "https://tuneark.app/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Гайды",
+          "item": "https://tuneark.app/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Яндекс Станция и стереопара",
+          "item": "https://tuneark.app/guides/yandex-station-cast"
+        }
+      ]
+    },
+    {
+      "@type": "HowTo",
+      "name": "Как транслировать свою музыку на Яндекс Станцию",
+      "step": [
+        {
+          "@type": "HowToStep",
+          "name": "Откройте «Локальная сеть и Вечеринка»",
+          "text": "Подключите телефон или ПК и Яндекс Станцию к одной сети Wi-Fi и зайдите в настройки."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Найдите Станцию в Wi-Fi и войдите через OAuth",
+          "text": "В блоке «Умная колонка (Станция)» нажмите «Найти в Wi-Fi» и авторизуйтесь для токенов Glagol."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Выберите Станцию или стереопару",
+          "text": "В окне «Трансляция и вывод звука» нажмите нужную колонку — поток на стереопару уйдёт на ведущую."
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Можно ли включить свою музыку с ПК на Яндекс Станции без подписки?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Да, TuneArk передаёт ваши локальные файлы (а также потоки Subsonic, радио и подкасты) напрямую по локальной сети Wi-Fi через протокол Glagol."
           }
-        ]
-      }
-    ]
-  }
+        },
+        {
+          "@type": "Question",
+          "name": "Работает ли стереопара из двух Яндекс Станций?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Да, если две одинаковые Станции объединены в стереопару в приложении «Дом с Алисой». TuneArk автоматически распознаёт ведущую и ведомую колонки и перенаправляет поток на ведущую."
+          }
+        }
+      ]
+    }
+  ]
+}
   </script>
   <style>
     :root { --bg:#070a14; --card:rgba(20,27,46,.82); --border:rgba(148,178,255,.2); --text:#edf2ff; --muted:#aebad6; --accent:#7ab3ff; --accent2:#6ce9be; }
@@ -92,7 +119,7 @@
     ol.steps-visual li { counter-increment:step; margin:0; padding:14px; position:relative; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.6); font-size:14px; display:flex; flex-direction:column; gap:12px; }
     ol.steps-visual li .step-head { position:relative; padding-left:34px; flex:1; line-height:1.5; }
     ol.steps-visual li .step-head::before { content:counter(step); position:absolute; left:0; top:2px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
-    .step-shot-wrap { display:block; border-radius:10px; overflow:hidden; border:1px solid rgba(148,178,255,.18); background:rgba(6,10,20,.8); transition:border-color .15s ease, transform .15s ease; }
+    .step-shot-wrap { display:block; width:100%; padding:0; margin:0; cursor:zoom-in; border-radius:10px; overflow:hidden; border:1px solid rgba(148,178,255,.18); background:rgba(6,10,20,.8); transition:border-color .15s ease, transform .15s ease; }
     .step-shot-wrap:hover { border-color:var(--accent); transform:translateY(-1px); }
     .step-shot { width:100%; aspect-ratio:16/9.6; object-fit:cover; object-position:center top; display:block; }
     @media (max-width:680px) {
@@ -116,12 +143,12 @@
       <h1>Как включить свою музыку на Яндекс Станции и стереопаре</h1>
       <p>TuneArk позволяет передавать локальные файлы, треки с домашних серверов (Navidrome, Jellyfin), интернет-радио и подкасты на Яндекс Станции напрямую по Wi-Fi через протокол Glagol — с Android и Windows/macOS/Linux.</p>
       <div class="note">Неподдерживаемая мульти-группа: две несвязанные между собой колонки не объединяются по Wi-Fi во избежание рассинхрона. Для стерео используйте штатную стереопару в приложении «Дом с Алисой».</div>
-      <figure class="shot-hero"><img src="../assets/guides/yandex-station-glagol-cast.webp?v=20261230b" alt="Окно выбора Яндекс Станции и трансляции по Glagol в TuneArk" loading="lazy"><figcaption>Окно «Трансляция и вывод звука»: Станция Яндекс (Glagol) и DLNA / Cast / ТВ</figcaption></figure>
+      <figure class="shot-hero"><img src="../assets/guides/yandex-station-glagol-cast.webp?v=20261230c" alt="Окно выбора Яндекс Станции и трансляции по Glagol в TuneArk" loading="lazy"><figcaption>Окно «Трансляция и вывод звука»: Станция Яндекс (Glagol) и DLNA / Cast / ТВ</figcaption></figure>
       <h2>Подключение за 3 шага</h2>
       <ol class="steps-visual steps-3">
-        <li><div class="step-head"><strong>Подключитесь к одной сети Wi-Fi.</strong> Телефон или компьютер и Яндекс Станция должны находиться в одной локальной сети.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-lan-qr.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-lan-qr.webp?v=20261230b" alt="Настройки локальной сети Wi-Fi, стереопары и LAN Sync" loading="lazy"></a></li>
-        <li><div class="step-head"><strong>Авторизуйтесь в настройках колонки.</strong> В TuneArk откройте раздел «Сеть и Cast» и войдите в аккаунт Яндекса для обнаружения колонок и получения локальных токенов Glagol.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-settings-hub.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-settings-hub.webp?v=20261230b" alt="Переход к разделу «Сеть и Cast» в настройках TuneArk" loading="lazy"></a></li>
-        <li><div class="step-head"><strong>Выберите колонку или стереопару.</strong> Нажмите на кнопку вывода звука и выберите нужную Станцию. При выборе ведомой колонки стереопары TuneArk сам направит поток на ведущую.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-home-quick-access.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-home-quick-access.webp?v=20261230b" alt="Кнопка трансляции и выбора Яндекс Станции на главном экране" loading="lazy"></a></li>
+        <li><div class="step-head"><strong>Откройте «Локальная сеть и Вечеринка».</strong> Подключите телефон или ПК и Яндекс Станцию к одной сети Wi-Fi и зайдите в настройки.</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Меню настроек TuneArk с разделом «Локальная сеть и Вечеринка»"><img class="step-shot" src="../assets/guides/steps/step-settings-hub.webp?v=20261230c" alt="Меню настроек TuneArk с разделом «Локальная сеть и Вечеринка»" loading="lazy"></button></li>
+        <li><div class="step-head"><strong>Найдите Станцию в Wi-Fi и войдите через OAuth.</strong> В блоке «Умная колонка (Станция)» нажмите «Найти в Wi-Fi» и авторизуйтесь для токенов Glagol.</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Настройки локальной сети: поиск Яндекс Станции в Wi-Fi и вход OAuth"><img class="step-shot" src="../assets/guides/steps/step-lan-qr.webp?v=20261230c" alt="Настройки локальной сети: поиск Яндекс Станции в Wi-Fi и вход OAuth" loading="lazy"></button></li>
+        <li><div class="step-head"><strong>Выберите Станцию или стереопару.</strong> В окне «Трансляция и вывод звука» нажмите нужную колонку — поток на стереопару уйдёт на ведущую.</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Окно «Трансляция и вывод звука» с выбором Яндекс Станции Мини 2"><img class="step-shot" src="../assets/guides/steps/step-glagol-cast.webp?v=20261230c" alt="Окно «Трансляция и вывод звука» с выбором Яндекс Станции Мини 2" loading="lazy"></button></li>
       </ol>
       
       <div class="phone-split">
@@ -146,5 +173,6 @@
     </main>
     <footer><a href="../index.html">tuneark.app</a> · <a href="index.html">Гайды</a> · <a href="../privacy.html">Приватность</a></footer>
   </div>
+  <script src="../assets/lightbox.js?v=20261230c" defer></script>
 </body>
 </html>

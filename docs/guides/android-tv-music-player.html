@@ -14,48 +14,75 @@
   <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
   <script type="application/ld+json">
   {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-          {"@type": "ListItem", "position": 1, "name": "TuneArk", "item": "https://tuneark.app/"},
-          {"@type": "ListItem", "position": 2, "name": "Гайды", "item": "https://tuneark.app/guides/"},
-          {"@type": "ListItem", "position": 3, "name": "Музыка на Android TV", "item": "https://tuneark.app/guides/android-tv-music-player"}
-        ]
-      },
-      {
-        "@type": "HowTo",
-        "name": "Как запустить свою музыку на Android TV в TuneArk",
-        "step": [
-          {"@type": "HowToStep", "name": "Установите TuneArk TV APK", "text": "Скачайте TuneArk-v2.5.0-AndroidTV.apk с tuneark.app или GitHub Releases и установите на приставку или телевизор."},
-          {"@type": "HowToStep", "name": "Отсканируйте QR-код с телефона", "text": "На стартовом экране ТВ появится QR-код для быстрой передачи плейлистов и настроек домашнего сервера."},
-          {"@type": "HowToStep", "name": "Слушайте с пульта", "text": "Используйте крупные карточки, перемешивание очереди (Shuffle), избранное и экран текстов без мыши."}
-        ]
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Подходит ли TuneArk TV для обычного пульта без аэромыши?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Да, app.tuneark.tv — отдельное Leanback-приложение, спроектированное под D-pad и кнопки стандартного пульта Android TV."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Можно ли слушать на ТВ музыку с Navidrome или Jellyfin?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Да, поддерживается мгновенный запуск облачной очереди с домашнего сервера Navidrome/OpenSubsonic и Jellyfin."
-            }
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "TuneArk",
+          "item": "https://tuneark.app/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Гайды",
+          "item": "https://tuneark.app/guides/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Музыка на Android TV",
+          "item": "https://tuneark.app/guides/android-tv-music-player"
+        }
+      ]
+    },
+    {
+      "@type": "HowTo",
+      "name": "Как запустить свою музыку на Android TV в TuneArk",
+      "step": [
+        {
+          "@type": "HowToStep",
+          "name": "Соберите медиатеку на ПК или телефоне",
+          "text": "Подготовьте плейлисты с обложками в TuneArk Desktop или на Android."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Передайте коллекцию на ТВ по LAN Wi-Fi Sync / QR",
+          "text": "Используйте раздел «Локальная сеть и QR» для передачи треков и настроек без облака."
+        },
+        {
+          "@type": "HowToStep",
+          "name": "Включите автосинхронизацию плейлистов",
+          "text": "При желании активируйте проверку новинок и скробблинг в разделе «Облако и сервисы»."
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Подходит ли TuneArk TV для обычного пульта без аэромыши?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Да, app.tuneark.tv — отдельное Leanback-приложение, спроектированное под D-pad и кнопки стандартного пульта Android TV."
           }
-        ]
-      }
-    ]
-  }
+        },
+        {
+          "@type": "Question",
+          "name": "Можно ли слушать на ТВ музыку с Navidrome или Jellyfin?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Да, поддерживается мгновенный запуск облачной очереди с домашнего сервера Navidrome/OpenSubsonic и Jellyfin."
+          }
+        }
+      ]
+    }
+  ]
+}
   </script>
   <style>
     :root { --bg:#070a14; --card:rgba(20,27,46,.82); --border:rgba(148,178,255,.2); --text:#edf2ff; --muted:#aebad6; --accent:#7ab3ff; --accent2:#6ce9be; }
@@ -91,7 +118,7 @@
     ol.steps-visual li { counter-increment:step; margin:0; padding:14px; position:relative; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.6); font-size:14px; display:flex; flex-direction:column; gap:12px; }
     ol.steps-visual li .step-head { position:relative; padding-left:34px; flex:1; line-height:1.5; }
     ol.steps-visual li .step-head::before { content:counter(step); position:absolute; left:0; top:2px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
-    .step-shot-wrap { display:block; border-radius:10px; overflow:hidden; border:1px solid rgba(148,178,255,.18); background:rgba(6,10,20,.8); transition:border-color .15s ease, transform .15s ease; }
+    .step-shot-wrap { display:block; width:100%; padding:0; margin:0; cursor:zoom-in; border-radius:10px; overflow:hidden; border:1px solid rgba(148,178,255,.18); background:rgba(6,10,20,.8); transition:border-color .15s ease, transform .15s ease; }
     .step-shot-wrap:hover { border-color:var(--accent); transform:translateY(-1px); }
     .step-shot { width:100%; aspect-ratio:16/9.6; object-fit:cover; object-position:center top; display:block; }
     @media (max-width:680px) {
@@ -114,12 +141,12 @@
     <main>
       <h1>Музыкальный плеер для Android TV без рекламы</h1>
       <p>Большинство мобильных плееров неудобны на телевизоре. TuneArk TV — это отдельное Leanback-приложение для ТВ-приставок и Smart TV с крупным интерфейсом под пульт, быстрым запуском очереди и поддержкой домашних серверов.</p>
-      <figure class="shot-hero"><img src="../assets/guides/android-tv-music-player-dpad.webp?v=20261230b" alt="Интерфейс музыкального плеера TuneArk на Android TV с управлением с пульта D-pad" loading="lazy"><figcaption>Адаптивный экран для пульта D-pad, быстрый доступ к медиатеке и избранному</figcaption></figure>
+      <figure class="shot-hero"><img src="../assets/guides/android-tv-music-player-dpad.webp?v=20261230c" alt="Интерфейс музыкального плеера TuneArk на Android TV с управлением с пульта D-pad" loading="lazy"><figcaption>Адаптивный экран для пульта D-pad, быстрый доступ к медиатеке и избранному</figcaption></figure>
       <h2>Установка и настройка</h2>
       <ol class="steps-visual steps-3">
-        <li><div class="step-head"><strong>Установите TuneArk TV APK.</strong> Скачайте <code>TuneArk-v2.5.0-AndroidTV.apk</code> с tuneark.app или GitHub Releases и установите на приставку или телевизор.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-desktop-playlists.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-desktop-playlists.webp?v=20261230b" alt="Коллекция плейлистов на ПК для синхронизации с TuneArk TV" loading="lazy"></a></li>
-        <li><div class="step-head"><strong>Отсканируйте QR-код с телефона.</strong> На стартовом экране ТВ появится QR-код для быстрой передачи плейлистов и настроек домашнего сервера.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-lan-qr.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-lan-qr.webp?v=20261230b" alt="Настройки локальной сети и QR-подключения между устройствами" loading="lazy"></a></li>
-        <li><div class="step-head"><strong>Слушайте с пульта.</strong> Используйте крупные карточки, перемешивание очереди (Shuffle), избранное и экран текстов без мыши.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-player-queue.webp?v=20261230b" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-player-queue.webp?v=20261230b" alt="Плейлисты и полноэкранный плеер TuneArk с активной обложкой" loading="lazy"></a></li>
+        <li><div class="step-head"><strong>Соберите медиатеку на ПК или телефоне.</strong> Подготовьте плейлисты с обложками в TuneArk Desktop или на Android.</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Коллекция плейлистов с обложками в TuneArk Desktop"><img class="step-shot" src="../assets/guides/steps/step-desktop-playlists.webp?v=20261230c" alt="Коллекция плейлистов с обложками в TuneArk Desktop" loading="lazy"></button></li>
+        <li><div class="step-head"><strong>Передайте коллекцию на ТВ по LAN Wi-Fi Sync / QR.</strong> Используйте раздел «Локальная сеть и QR» для передачи треков и настроек без облака.</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Настройки LAN Wi-Fi Sync и QR-подключения между устройствами"><img class="step-shot" src="../assets/guides/steps/step-lan-qr.webp?v=20261230c" alt="Настройки LAN Wi-Fi Sync и QR-подключения между устройствами" loading="lazy"></button></li>
+        <li><div class="step-head"><strong>Включите автосинхронизацию плейлистов.</strong> При желании активируйте проверку новинок и скробблинг в разделе «Облако и сервисы».</div><button type="button" class="step-shot-wrap" aria-label="Увеличить скриншот: Автосинхронизация плейлистов и облачные сервисы в TuneArk"><img class="step-shot" src="../assets/guides/steps/step-cloud-e2ee.webp?v=20261230c" alt="Автосинхронизация плейлистов и облачные сервисы в TuneArk" loading="lazy"></button></li>
       </ol>
       
       <div class="phone-split">
@@ -144,5 +171,6 @@
     </main>
     <footer><a href="../index.html">tuneark.app</a> · <a href="index.html">Гайды</a> · <a href="../privacy.html">Приватность</a></footer>
   </div>
+  <script src="../assets/lightbox.js?v=20261230c" defer></script>
 </body>
 </html>
