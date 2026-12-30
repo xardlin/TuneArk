@@ -70,7 +70,7 @@
     :root { --bg:#070a14; --card:rgba(20,27,46,.82); --border:rgba(148,178,255,.2); --text:#edf2ff; --muted:#aebad6; --accent:#7ab3ff; --accent2:#6ce9be; }
     * { box-sizing:border-box; }
     body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif; color:var(--text); background:radial-gradient(60% 45% at 15% 6%,rgba(79,134,255,.22),transparent 60%),var(--bg); line-height:1.62; }
-    .wrap { max-width:860px; margin:0 auto; padding:26px 18px 60px; }
+    .wrap { max-width:960px; margin:0 auto; padding:26px 18px 60px; }
     header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
     .brand { color:var(--text); text-decoration:none; font-weight:700; font-size:19px; }
     nav a { color:var(--muted); text-decoration:none; margin-left:14px; font-size:14px; }
@@ -99,10 +99,14 @@
     .phone-frame { margin:0; padding:8px; border:1px solid var(--border); border-radius:20px; background:rgba(10,15,28,.7); }
     .phone-frame img { width:100%; height:auto; border-radius:14px; display:block; }
     .phone-frame figcaption { margin-top:8px; font-size:12px; color:var(--muted); text-align:center; line-height:1.35; }
-    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:16px 0 8px; }
     ol.steps-visual.steps-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
-    ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
-    ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
+    ol.steps-visual li { counter-increment:step; margin:0; padding:14px; position:relative; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.6); font-size:14px; display:flex; flex-direction:column; gap:12px; }
+    ol.steps-visual li .step-head { position:relative; padding-left:34px; flex:1; line-height:1.5; }
+    ol.steps-visual li .step-head::before { content:counter(step); position:absolute; left:0; top:2px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
+    .step-shot-wrap { display:block; border-radius:10px; overflow:hidden; border:1px solid rgba(148,178,255,.18); background:rgba(6,10,20,.8); transition:border-color .15s ease, transform .15s ease; }
+    .step-shot-wrap:hover { border-color:var(--accent); transform:translateY(-1px); }
+    .step-shot { width:100%; aspect-ratio:16/9.6; object-fit:cover; object-position:center top; display:block; }
     @media (max-width:680px) {
       ol.steps-visual, ol.steps-visual.steps-3 { grid-template-columns:1fr; }
       .phone-split { grid-template-columns:1fr; }
@@ -127,10 +131,10 @@
       <figure class="shot-hero"><img src="../assets/guides/vk-music-playlist-import-tuneark.webp" alt="Раздел импорта плейлистов Я.Музыка, ВКонтакте, Звук и Spotify в TuneArk" loading="lazy"><figcaption>Единый экран импорта: Я.Музыка, ВКонтакте, Звук, Spotify и свой сервер</figcaption></figure>
       <h2>Пошаговый перенос и резервная копия</h2>
       <ol class="steps-visual">
-        <li><strong>Откройте вкладку «Импорт».</strong> В TuneArk выберите раздел импорта плейлистов на Android или ПК.</li>
-        <li><strong>Укажите плейлист или откройте вход.</strong> Вставьте ссылку на открытый плейлист или подключите чтение вашего списка треков.</li>
-        <li><strong>Проверьте порядок и сопоставление.</strong> TuneArk покажет список композиций и свяжет их с файлами из вашей локальной папки или домашнего сервера.</li>
-        <li><strong>Создайте резервную копию M3U.</strong> Экспортируйте плейлист в <code>.m3u8</code> или общий бэкап библиотеки, чтобы список сохранился на вашем устройстве.</li>
+        <li><div class="step-head"><strong>Откройте вкладку «Импорт».</strong> В TuneArk выберите раздел импорта плейлистов на Android или ПК.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-desktop-playlists.webp" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-desktop-playlists.webp" alt="Интерфейс TuneArk Desktop с импортированными плейлистами ВК и Яндекс Музыки" loading="lazy"></a></li>
+        <li><div class="step-head"><strong>Укажите плейлист или откройте вход.</strong> Вставьте ссылку на открытый плейлист или подключите чтение вашего списка треков.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-home-quick-access.webp" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-home-quick-access.webp" alt="Главный экран TuneArk с переходом к импорту плейлистов" loading="lazy"></a></li>
+        <li><div class="step-head"><strong>Проверьте порядок и сопоставление.</strong> TuneArk покажет список композиций и свяжет их с файлами из вашей локальной папки или домашнего сервера.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-playlists-mosaics.webp" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-playlists-mosaics.webp" alt="Сетка плейлистов с обложками и активной очередью треков" loading="lazy"></a></li>
+        <li><div class="step-head"><strong>Создайте резервную копию M3U.</strong> Экспортируйте плейлист в <code>.m3u8</code> или общий бэкап библиотеки, чтобы список сохранился на вашем устройстве.</div><a class="step-shot-wrap" href="../assets/guides/steps/step-backup-m3u.webp" target="_blank" rel="noopener" title="Открыть скриншот в полном размере"><img class="step-shot" src="../assets/guides/steps/step-backup-m3u.webp" alt="Сохранение резервной копии плейлиста в .m3u8 и Music/TuneArk" loading="lazy"></a></li>
       </ol>
       <h2>Перенос плейлиста и скачивание музыки: в чём разница</h2>
       <table>
