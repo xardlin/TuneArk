@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TuneArk vs Poweramp — Free Cross-Platform Alternative?</title>
+  <meta name="description" content="Honest comparison of TuneArk and Poweramp: free desktop + Android + TV library with Navidrome/Jellyfin and LAN sync vs Poweramp's paid Android-only audio engine.">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/en/compare/tuneark-vs-poweramp">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/compare/tuneark-vs-poweramp">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/compare/tuneark-vs-poweramp">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/compare/tuneark-vs-poweramp">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://tuneark.app/en/compare/tuneark-vs-poweramp">
+  <meta property="og:title" content="TuneArk vs Poweramp — Side-by-Side Comparison">
+  <meta property="og:description" content="How TuneArk compares to Poweramp on pricing, platforms, self-hosted servers, PEQ/AutoEQ and casting.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "TuneArk", "item": "https://tuneark.app/en/"},
+      {"@type": "ListItem", "position": 2, "name": "Compare", "item": "https://tuneark.app/en/compare/"},
+      {"@type": "ListItem", "position": 3, "name": "TuneArk vs Poweramp", "item": "https://tuneark.app/en/compare/tuneark-vs-poweramp"}
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/en/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="/en/">Home</a>
+          <a href="/en/compare/">Compare</a>
+          <a href="/trust.html">Trust</a>
+          <a href="/changelog.html">Changelog</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a href="/compare/tuneark-vs-poweramp">RU</a>
+          <a href="/en/compare/tuneark-vs-poweramp" aria-current="page">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/en/">TuneArk</a> / <a href="/en/compare/">Compare</a> / TuneArk vs Poweramp</div>
+    <h1>TuneArk vs Poweramp</h1>
+    <p class="lead">Poweramp is one of the most capable paid music players exclusively on Android, prized for its custom 64-bit audio engine, DVC and deep output configuration for wired DACs. TuneArk focuses on a free, ad-free ecosystem spanning Android, desktop, TV and home servers.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Criteria</th><th>TuneArk v2.5.1</th><th>Poweramp</th></tr></thead>
+        <tbody>
+          <tr><th>Price</th><td>Free, no trial or in-app purchases</td><td>Paid license after trial</td></tr>
+          <tr><th>Platforms</th><td>Android, Android TV, Windows, macOS, Linux, iPhone PWA</td><td>Android only</td></tr>
+          <tr><th>Audio engine / DSP</th><td>Media3 ExoPlayer (Android), libmpv (Desktop), 10-band PEQ + AutoEQ</td><td>Custom 64-bit DSP, Hi-Res/AAudio output, DVC, configurable resampler</td></tr>
+          <tr><th>Self-hosted servers</th><td>Navidrome / OpenSubsonic, Jellyfin, Music Assistant, WebDAV</td><td>Local files &amp; folders focus</td></tr>
+          <tr><th>Desktop ↔ Phone sync</th><td>Built-in LAN Wi-Fi Sync (6-digit PIN, ECDH + AES-256-GCM)</td><td>No companion desktop app</td></tr>
+          <tr><th>Casting</th><td>Google Cast, DLNA, Yandex Station (Glagol)</td><td>Chromecast</td></tr>
+          <tr><th>Car &amp; TV</th><td>Car Mode + dedicated Android TV app</td><td>Android Auto integration</td></tr>
+          <tr><th>Maturity / distribution</th><td>Newer indie project (GitHub Releases / Uptodown)</td><td>Long-running Google Play flagship</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h3>Choose Poweramp if…</h3>
+        <p>You listen exclusively to local files on Android, run wired DACs/IEMs and want granular hardware-output tweaking (DVC, resampler, audio focus options) plus mature Android Auto support.</p>
+      </div>
+      <div class="card">
+        <h3>Choose TuneArk if…</h3>
+        <p>You want a completely free player on both phone and desktop (Windows, macOS, Linux), native Navidrome / Jellyfin access, cable-free LAN Wi-Fi Sync and 10-band PEQ/AutoEQ without paying for a license.</p>
+      </div>
+    </div>
+
+    <h2>Zero lock-in migration</h2>
+    <p>TuneArk reads standard Android music folders via MediaStore/SAF and imports/exports plain <code>.m3u8</code> playlists, embedded tags and <code>.lrc</code> lyrics locally. Windows binaries are currently unsigned — always verify SHA-256 against <code>SHA256SUMS.txt</code>.</p>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="https://github.com/xardlin/TuneArk/releases/latest" rel="noopener noreferrer">Download TuneArk v2.5.1</a>
+      <a class="btn-ghost" href="/trust.html">Verify SHA-256</a>
+      <a class="btn-ghost" href="/en/compare/">All comparisons</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · Closed source, verified via <a href="/trust.html">SHA-256 &amp; VirusTotal</a></div>
+    <div><a href="/en/">Home</a> · <a href="/en/compare/tuneark-vs-aimp">vs AIMP</a> · <a href="/en/compare/tuneark-vs-foobar2000">vs foobar2000</a> · <a href="/en/compare/tuneark-vs-symfonium">vs Symfonium</a></div>
+  </footer>
+</body>
+</html>
