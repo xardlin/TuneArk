@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FLAC и Hi-Fi плеер для Android без рекламы и интернета | TuneArk</title>
+  <meta name="description" content="Бесплатный офлайн FLAC-плеер для Android и ПК: 10-полосный параметрический эквалайзер PEQ, пресеты AutoEQ, синхронные тексты .lrc, ReplayGain и поддержка CUE.">
+  <link rel="icon" type="image/png" href="../assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/guides/flac-player-android">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://tuneark.app/guides/flac-player-android">
+  <meta property="og:title" content="FLAC и Hi-Fi плеер для Android без рекламы | TuneArk">
+  <meta property="og:description" content="Как настроить FLAC, 10-полосный PEQ/AutoEQ, ReplayGain и офлайн-тексты .lrc в бесплатном плеере TuneArk.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {"@type": "ListItem", "position": 1, "name": "TuneArk", "item": "https://tuneark.app/"},
+          {"@type": "ListItem", "position": 2, "name": "Гайды", "item": "https://tuneark.app/guides/"},
+          {"@type": "ListItem", "position": 3, "name": "FLAC и Hi-Fi плеер", "item": "https://tuneark.app/guides/flac-player-android"}
+        ]
+      },
+      {
+        "@type": "HowTo",
+        "name": "Как настроить FLAC и эквалайзер PEQ в TuneArk",
+        "step": [
+          {"@type": "HowToStep", "name": "Добавьте локальную папку", "text": "На первом экране TuneArk выберите папку с FLAC, MP3, M4A, Opus или образами .cue."},
+          {"@type": "HowToStep", "name": "Включите 10-полосный PEQ или AutoEQ", "text": "Откройте настройки звука и выберите профиль под ваши наушники или настройте полосы вручную."},
+          {"@type": "HowToStep", "name": "Активируйте ReplayGain и кроссфейд", "text": "Выровняйте громкость между альбомами разных лет и включите плавный переход при желании."}
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Какой аудиодвижок использует TuneArk для FLAC?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "На Android и Android TV работает Media3 ExoPlayer, а на Windows, macOS и Linux — нативный libmpv без тяжёлого Electron."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Есть ли в RuStore-версии 10-полосный PEQ и поддержка FLAC?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Да, TuneArk Player для RuStore (~4 МБ) полностью поддерживает локальные файлы FLAC, 10-полосный PEQ, AutoEQ, Jellyfin, Navidrome и LAN Sync без рекламы и трекеров."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#070a14; --card:rgba(20,27,46,.82); --border:rgba(148,178,255,.2); --text:#edf2ff; --muted:#aebad6; --accent:#7ab3ff; --accent2:#6ce9be; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif; color:var(--text); background:radial-gradient(60% 45% at 15% 6%,rgba(79,134,255,.22),transparent 60%),var(--bg); line-height:1.62; }
+    .wrap { max-width:860px; margin:0 auto; padding:26px 18px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
+    .brand { color:var(--text); text-decoration:none; font-weight:700; font-size:19px; }
+    nav a { color:var(--muted); text-decoration:none; margin-left:14px; font-size:14px; }
+    a { color:var(--accent); }
+    main { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:26px; }
+    h1 { margin:0 0 10px; font-size:clamp(24px,4vw,32px); }
+    h2 { margin-top:26px; padding-top:16px; border-top:1px solid var(--border); font-size:20px; color:var(--accent2); }
+    ol, ul { padding-left:22px; }
+    li { margin:8px 0; }
+    details { margin:10px 0; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.5); }
+    summary { cursor:pointer; padding:12px 14px; font-weight:600; }
+    details p { margin:0; padding:0 14px 12px; color:var(--muted); }
+    .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
+    footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="index.html">← Все гайды</a>
+      <nav aria-label="Навигация">
+        <a href="../index.html">Главная</a>
+        <a href="../features.html">Функции</a>
+        <a href="https://github.com/xardlin/TuneArk/releases/latest" rel="noopener noreferrer">Скачать</a>
+      </nav>
+    </header>
+    <main>
+      <h1>FLAC и Hi-Fi плеер для Android и ПК без рекламы</h1>
+      <p>TuneArk воспроизводит локальную коллекцию в форматах FLAC, ALAC, WAV, MP3, M4A и Opus полностью офлайн — без аккаунта, подписок и встроенных трекеров.</p>
+      <h2>Настройка за 3 шага</h2>
+      <ol>
+        <li><strong>Добавьте локальную папку.</strong> На первом экране TuneArk выберите папку с FLAC, MP3, M4A, Opus или образами <code>.cue</code>.</li>
+        <li><strong>Включите 10-полосный PEQ или AutoEQ.</strong> Откройте настройки звука и выберите профиль под ваши наушники или настройте полосы вручную.</li>
+        <li><strong>Активируйте ReplayGain и кроссфейд.</strong> Выровняйте громкость между альбомами разных лет и включите плавный переход при желании.</li>
+      </ol>
+      <h2>Дополнительные возможности для меломанов</h2>
+      <ul>
+        <li>Синхронные тексты <code>.lrc</code> (включая LRCLIB v2) и опциональный перевод на устройстве.</li>
+        <li>Подключение домашних серверов Navidrome / OpenSubsonic, Jellyfin и Music Assistant.</li>
+        <li>Передача файлов и текстов по локальному Wi-Fi (LAN Sync с ECDH + AES-256-GCM).</li>
+      </ul>
+      <h2>Частые вопросы</h2>
+      <details open>
+        <summary>Какой аудиодвижок использует TuneArk для FLAC?</summary>
+        <p>На Android и Android TV работает Media3 ExoPlayer, а на Windows, macOS и Linux — нативный libmpv без тяжёлого Electron.</p>
+      </details>
+      <details>
+        <summary>Есть ли в RuStore-версии 10-полосный PEQ и поддержка FLAC?</summary>
+        <p>Да, TuneArk Player для RuStore (~4 МБ) полностью поддерживает локальные файлы FLAC, 10-полосный PEQ, AutoEQ, Jellyfin, Navidrome и LAN Sync без рекламы и трекеров.</p>
+      </details>
+      <div class="links">
+        <a href="m3u-backup-library.html">M3U и бэкапы →</a>
+        <a href="yandex-station-cast.html">Яндекс Станция →</a>
+        <a href="android-tv-music-player.html">Android TV →</a>
+      </div>
+    </main>
+    <footer><a href="../index.html">tuneark.app</a> · <a href="index.html">Гайды</a> · <a href="../privacy.html">Приватность</a></footer>
+  </div>
+</body>
+</html>

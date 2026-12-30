@@ -199,7 +199,8 @@
         <nav class="nav" aria-label="Основная навигация" data-i18n-aria="navAria">
           <a href="#features" data-i18n="navFeatures">Возможности</a>
           <a href="#demo" data-i18n="navDemo">Демо</a>
-          <a href="#faq" data-i18n="navFaq">Гайды и FAQ</a>
+          <a href="#faq" data-i18n="navFaq">FAQ</a>
+          <a href="guides/">Гайды</a>
           <a href="#privacy" data-i18n="navPrivacy">Приватность</a>
           <a href="trust.html">Доверие</a>
           <a href="privacy.html">Политика</a>
@@ -313,6 +314,21 @@
       </ol>
     </section>
 
+    <section id="guides-hub" class="sec card" aria-labelledby="guides-hub-title">
+      <h2 id="guides-hub-title" data-i18n="guidesHubTitle">Пошаговые гайды</h2>
+      <p data-i18n="guidesHubLead">Перенос списков треков, резервные копии M3U, настройка FLAC/PEQ и трансляция на колонки и ТВ:</p>
+      <div class="comm-links" style="margin-top:10px;">
+        <a href="guides/yandex-music-playlist.html">Плейлисты Яндекс Музыки</a>
+        <a href="guides/vk-music-playlist.html">Плейлисты ВК Музыки</a>
+        <a href="guides/spotify-playlist.html">Spotify</a>
+        <a href="guides/flac-player-android.html">FLAC и PEQ на Android</a>
+        <a href="guides/yandex-station-cast.html">Яндекс Станция</a>
+        <a href="guides/android-tv-music-player.html">Android TV</a>
+        <a href="guides/m3u-backup-library.html">M3U и бэкап</a>
+        <a href="guides/">Все гайды →</a>
+      </div>
+    </section>
+
     <section id="faq" class="sec">
       <h2 class="sec-title" data-i18n="faqTitle">Гайды и частые вопросы</h2>
 
@@ -413,6 +429,7 @@
   <footer class="topbar-inner" style="padding-bottom:32px;border-top:1px solid var(--border);margin-top:24px;flex-wrap:wrap;color:var(--muted);font-size:13px;">
     <div data-i18n-html="footLeft">© TuneArk · Бесплатно и без рекламы · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a></div>
     <div>
+      <a href="guides/">Гайды</a> ·
       <a href="trust.html">Проверка и E2EE</a> ·
       <a href="privacy.html">Политика конфиденциальности</a> ·
       <a href="changelog.html" data-i18n="footChangelog">Changelog</a> ·
@@ -435,7 +452,9 @@
         navAria: "Primary navigation",
         navFeatures: "Features",
         navDemo: "Demo",
-        navFaq: "Guides & FAQ",
+        navFaq: "FAQ",
+        guidesHubTitle: "Step-by-step guides",
+        guidesHubLead: "Playlist transfer, M3U backups, FLAC/PEQ setup, and casting to speakers and TV:",
         navPrivacy: "Privacy",
         navChangelog: "Changelog",
         navFullList: "All features",

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>M3U/M3U8 плейлисты и резервная копия медиатеки | TuneArk</title>
+  <meta name="description" content="Как открыть, создать и экспортировать M3U/M3U8 и CUE плейлисты на Android и ПК, сделать локальный JSON-бэкап и включить опциональную E2EE-синхронизацию.">
+  <link rel="icon" type="image/png" href="../assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/guides/m3u-backup-library">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://tuneark.app/guides/m3u-backup-library">
+  <meta property="og:title" content="M3U/M3U8 плейлисты и резервная копия медиатеки | TuneArk">
+  <meta property="og:description" content="Полное руководство по импорту/экспорту M3U8, CUE, JSON-копиям и zero-knowledge E2EE-синку в TuneArk.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {"@type": "ListItem", "position": 1, "name": "TuneArk", "item": "https://tuneark.app/"},
+          {"@type": "ListItem", "position": 2, "name": "Гайды", "item": "https://tuneark.app/guides/"},
+          {"@type": "ListItem", "position": 3, "name": "M3U и бэкап библиотеки", "item": "https://tuneark.app/guides/m3u-backup-library"}
+        ]
+      },
+      {
+        "@type": "HowTo",
+        "name": "Как сделать резервную копию плейлистов в M3U8 и JSON",
+        "step": [
+          {"@type": "HowToStep", "name": "Откройте раздел Плейлисты или Настройки", "text": "Выберите нужный плейлист для экспорта в .m3u8 либо перейдите к резервному копированию всей медиатеки."},
+          {"@type": "HowToStep", "name": "Сохраните файл копии", "text": "Экспортируйте структуру плейлистов и избранного в JSON или .m3u8 на локальный диск или флешку."},
+          {"@type": "HowToStep", "name": "При необходимости включите E2EE-синк", "text": "Zero-knowledge синхронизация шифрует данные ключом на устройстве (PBKDF2-SHA256 + AES-256-GCM) перед отправкой."}
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Содержит ли файл M3U или M3U8 сами аудиозаписи?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Нет. M3U/M3U8 — это текстовый список треков и относительных/абсолютных путей к вашим файлам. Его удобно хранить как лёгкую резервную копию и переносить между плеерами."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Как перенести базу TuneArk со старого телефона на новый?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Сделайте экспорт JSON или включите E2EE-синхронизацию, установите TuneArk на новое устройство и восстановите копию. Для локальных треков также доступен Wi-Fi LAN Sync."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#070a14; --card:rgba(20,27,46,.82); --border:rgba(148,178,255,.2); --text:#edf2ff; --muted:#aebad6; --accent:#7ab3ff; --accent2:#6ce9be; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Arial,sans-serif; color:var(--text); background:radial-gradient(60% 45% at 15% 6%,rgba(79,134,255,.22),transparent 60%),var(--bg); line-height:1.62; }
+    .wrap { max-width:860px; margin:0 auto; padding:26px 18px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
+    .brand { color:var(--text); text-decoration:none; font-weight:700; font-size:19px; }
+    nav a { color:var(--muted); text-decoration:none; margin-left:14px; font-size:14px; }
+    a { color:var(--accent); }
+    main { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:26px; }
+    h1 { margin:0 0 10px; font-size:clamp(24px,4vw,32px); }
+    h2 { margin-top:26px; padding-top:16px; border-top:1px solid var(--border); font-size:20px; color:var(--accent2); }
+    ol { padding-left:22px; }
+    li { margin:8px 0; }
+    details { margin:10px 0; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.5); }
+    summary { cursor:pointer; padding:12px 14px; font-weight:600; }
+    details p { margin:0; padding:0 14px 12px; color:var(--muted); }
+    .links { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px; font-size:14px; }
+    footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="index.html">← Все гайды</a>
+      <nav aria-label="Навигация">
+        <a href="../index.html">Главная</a>
+        <a href="../features.html">Функции</a>
+        <a href="https://github.com/xardlin/TuneArk/releases/latest" rel="noopener noreferrer">Скачать</a>
+      </nav>
+    </header>
+    <main>
+      <h1>M3U/M3U8 плейлисты и резервное копирование медиатеки</h1>
+      <p>Хранение плейлистов в открытых форматах гарантирует, что вы не потеряете коллекцию при смене телефона, переустановке системы или уходе стримингового сервиса.</p>
+      <h2>Как сделать бэкап</h2>
+      <ol>
+        <li><strong>Откройте раздел «Плейлисты» или «Настройки».</strong> Выберите нужный плейлист для экспорта в <code>.m3u8</code> либо перейдите к резервному копированию всей медиатеки.</li>
+        <li><strong>Сохраните файл копии.</strong> Экспортируйте структуру плейлистов и избранного в JSON или <code>.m3u8</code> на локальный диск или флешку.</li>
+        <li><strong>При необходимости включите E2EE-синк.</strong> Zero-knowledge синхронизация шифрует данные ключом на устройстве (<code>PBKDF2-SHA256 + AES-256-GCM</code>) перед отправкой.</li>
+      </ol>
+      <h2>Частые вопросы</h2>
+      <details open>
+        <summary>Содержит ли файл M3U или M3U8 сами аудиозаписи?</summary>
+        <p>Нет. M3U/M3U8 — это текстовый список треков и относительных/абсолютных путей к вашим файлам. Его удобно хранить как лёгкую резервную копию и переносить между плеерами.</p>
+      </details>
+      <details>
+        <summary>Как перенести базу TuneArk со старого телефона на новый?</summary>
+        <p>Сделайте экспорт JSON или включите E2EE-синхронизацию, установите TuneArk на новое устройство и восстановите копию. Для локальных треков также доступен Wi-Fi LAN Sync.</p>
+      </details>
+      <div class="links">
+        <a href="yandex-music-playlist.html">Яндекс Музыка →</a>
+        <a href="vk-music-playlist.html">ВК Музыка →</a>
+        <a href="spotify-playlist.html">Spotify →</a>
+        <a href="flac-player-android.html">FLAC и PEQ →</a>
+      </div>
+    </main>
+    <footer><a href="../index.html">tuneark.app</a> · <a href="index.html">Гайды</a> · <a href="../privacy.html">Приватность</a></footer>
+  </div>
+</body>
+</html>
