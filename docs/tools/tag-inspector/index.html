@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Инспектор тегов FLAC/MP3/OGG, обложек и текстов .lrc (локально) | TuneArk</title>
+  <meta name="description" content="Бесплатная локальная проверка тегов ID3v2/ID3v1, Vorbis/Opus, обложек и синхронных текстов .lrc прямо в браузере. Ноль загрузок на сервер (CSP connect-src 'none').">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/tools/tag-inspector/">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/tools/tag-inspector/">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/tools/tag-inspector/">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/tools/tag-inspector/">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <link rel="stylesheet" href="/tools/m3u-converter/converter.css">
+  <link rel="stylesheet" href="/tools/tag-inspector/inspector.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:url" content="https://tuneark.app/tools/tag-inspector/">
+  <meta property="og:title" content="Локальный инспектор тегов FLAC/MP3/OGG, обложек и .lrc">
+  <meta property="og:description" content="Только чтение прямо в браузере: ID3v2.2/2.3/2.4, Vorbis Comments, проверка обложек и таймингов .lrc.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Навигация">
+          <a href="/">Главная</a>
+          <a href="/guides/">Гайды</a>
+          <a href="/tools/" aria-current="page">Инструменты</a>
+          <a href="/web-player/">Web PWA</a>
+          <a href="/compare/">Сравнения</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Язык">
+          <a href="/tools/tag-inspector/" aria-current="page">RU</a>
+          <a href="/en/tools/tag-inspector/">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/">TuneArk</a> / <a href="/tools/">Инструменты</a> / Инспектор тегов и .lrc</div>
+    <section class="hero tool-hero-tight">
+      <span class="eyebrow">100% локально · Только чтение · CSP connect-src 'none' · Без воспроизведения</span>
+      <h1>Инспектор тегов FLAC, MP3, OGG, обложек и текстов .lrc</h1>
+      <p class="lead">Проверьте метаданные, встроенную обложку (MIME, размеры, вес) и синтаксис синхронного текста <code>.lrc</code> прямо на своём устройстве. Читаются только заголовки файлов (через <code>Blob.slice</code>) — трек целиком в память не грузится и никуда не отправляется.</p>
+    </section>
+
+    <section class="tool-panel" aria-label="Рабочая область инспектора">
+      <div id="drop-zone" class="tool-drop">
+        <div class="tool-row">
+          <label class="tool-field" for="file-input">
+            Выберите файл .flac, .mp3, .ogg, .opus или .lrc (только чтение)
+            <input id="file-input" type="file" accept=".flac,.mp3,.ogg,.opus,.oga,.lrc,audio/flac,audio/mpeg,audio/ogg,text/plain">
+          </label>
+          <label class="tool-field" for="lrc-enc">
+            Кодировка для .lrc
+            <select id="lrc-enc">
+              <option value="auto">Авто (UTF-8 → UTF-16 BOM → Windows-1251)</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="windows-1251">Windows-1251 (кириллица)</option>
+            </select>
+          </label>
+          <button id="btn-clear" class="tool-btn" type="button">Очистить</button>
+        </div>
+      </div>
+
+      <div id="status-box" class="tool-status" role="status" aria-live="polite">
+        Выберите или перетащите аудиофайл (<code>.flac</code>, <code>.mp3</code>, <code>.ogg</code>, <code>.opus</code>) либо файл текста <code>.lrc</code>. Изменения в файлы не вносятся.
+      </div>
+      <div id="stats-row" class="tool-stats tool-hidden"></div>
+      <ul id="warn-list" class="tool-warn-list tool-hidden"></ul>
+
+      <div id="results-wrap" class="tool-hidden">
+        <h2 class="ti-section-title">Параметры контейнера</h2>
+        <div id="summary-grid" class="ti-summary"></div>
+
+        <div id="covers-section" class="tool-hidden">
+          <h2 class="ti-section-title">Встроенные обложки</h2>
+          <div id="cover-grid" class="ti-cover-grid"></div>
+        </div>
+
+        <div id="tags-section" class="tool-hidden">
+          <h2 class="ti-section-title">Теги и метаданные</h2>
+          <div class="table-wrap">
+            <table class="tool-table">
+              <thead><tr><th class="ti-table-tag">Поле</th><th>Значение (как текст)</th></tr></thead>
+              <tbody id="tags-body"></tbody>
+            </table>
+          </div>
+          <p id="tags-note" class="dl-meta tool-hidden"></p>
+        </div>
+
+        <div id="lyrics-section" class="tool-hidden">
+          <h2 class="ti-section-title">Встроенный текст (USLT / LYRICS)</h2>
+          <div id="lyrics-box" class="ti-lyrics-box"></div>
+        </div>
+
+        <div id="lrc-section" class="tool-hidden">
+          <h2 class="ti-section-title">Проверка таймингов .lrc</h2>
+          <div class="table-wrap">
+            <table class="tool-table">
+              <thead><tr><th class="ti-table-ts">Тайминг</th><th>Строка</th><th class="ti-table-status">Статус</th></tr></thead>
+              <tbody id="lrc-body"></tbody>
+            </table>
+          </div>
+          <p id="lrc-note" class="dl-meta tool-hidden"></p>
+        </div>
+      </div>
+    </section>
+
+    <h2>Безопасность и честные ограничения</h2>
+    <div class="grid">
+      <div class="card"><h3>Жёсткие лимиты памяти</h3><p>Теги читаются до 16 МБ (<code>Blob.slice</code>), тексты <code>.lrc</code> — до 2 МБ. Предпросмотр обложек проверяется по сигнатуре байтов (JPEG, PNG, WebP, GIF) и размерам (до 16 МП, до 5 МБ на превью). SVG и внешние ссылки (<code>--&gt;</code>) блокируются.</p></div>
+      <div class="card"><h3>Ограничения парсера</h3><p>Инструмент не проверяет аудиопоток целиком, не считает CRC страниц Ogg и не редактирует файлы. Сжатые/зашифрованные фреймы ID3 безопасно пропускаются.</p></div>
+      <div class="card"><h3>Исправить в TuneArk</h3><p>TuneArk на Android и ПК сам читает теги FLAC/MP3/OGG, показывает встроенные и внешние <code>.lrc</code> и помогает привести обложки и метаданные в порядок офлайн.</p></div>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="/">Скачать TuneArk v2.5.1</a>
+      <a class="btn-ghost" href="/tools/m3u-converter/">Конвертер M3U</a>
+      <a class="btn-ghost" href="/guides/flac-player-android">Гайд по FLAC и PEQ</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · 100% локально в браузере (connect-src 'none')</div>
+    <div><a href="/">Главная</a> · <a href="/tools/">Инструменты</a> · <a href="/trust.html">Проверка</a> · <a href="/privacy.html">Приватность</a> · <a href="/en/tools/tag-inspector/">English</a></div>
+  </footer>
+  <script src="/tools/tag-inspector/inspector.js" defer></script>
+  <script src="/tools/tag-inspector/inspector-ui.js" defer></script>
+</body>
+</html>

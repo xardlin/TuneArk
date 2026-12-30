@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local FLAC, MP3 &amp; OGG Tag, Cover Art &amp; .lrc Lyrics Inspector | TuneArk</title>
+  <meta name="description" content="Free browser-local, read-only inspector for ID3v2/ID3v1, FLAC Vorbis/Picture, OGG Vorbis/Opus metadata, cover art MIME/dimensions and synced .lrc lyrics. Zero uploads (CSP connect-src 'none').">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/en/tools/tag-inspector/">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/tools/tag-inspector/">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/tools/tag-inspector/">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/tools/tag-inspector/">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <link rel="stylesheet" href="/tools/m3u-converter/converter.css">
+  <link rel="stylesheet" href="/tools/tag-inspector/inspector.css">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:url" content="https://tuneark.app/en/tools/tag-inspector/">
+  <meta property="og:title" content="Local Audio Tag, Cover Art &amp; .lrc Lyrics Inspector">
+  <meta property="og:description" content="Read-only inspection inside your browser: ID3v2.2/2.3/2.4, FLAC, OGG Vorbis/Opus, magic-byte cover check and .lrc timing validator.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/en/"><img src="/assets/favicon.png" alt="" width="26" height="26"><span>TuneArk</span></a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="/en/">Home</a>
+          <a href="/en/tools/m3u-converter/">M3U Converter</a>
+          <a href="/en/tools/tag-inspector/" aria-current="page">Tag Inspector</a>
+          <a href="/en/web-player/">Web PWA</a>
+          <a href="/en/compare/">Compare</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a href="/tools/tag-inspector/">RU</a>
+          <a href="/en/tools/tag-inspector/" aria-current="page">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap card-main">
+    <div class="crumbs"><a href="/en/">TuneArk</a> / Tag &amp; .lrc Inspector</div>
+    <section class="hero tool-hero-tight">
+      <span class="eyebrow">100% Browser-Local · Read-Only · CSP connect-src 'none' · No Playback</span>
+      <h1>FLAC, MP3, OGG Tag, Cover Art &amp; .lrc Lyrics Inspector</h1>
+      <p class="lead">Inspect audio metadata, embedded artwork (real MIME, dimensions, byte size) and synced <code>.lrc</code> timestamps privately on your device. Only header slices are read via <code>Blob.slice</code> — full audio files are never uploaded or loaded into RAM.</p>
+    </section>
+
+    <section class="tool-panel" aria-label="Tag inspector workspace">
+      <div id="drop-zone" class="tool-drop">
+        <div class="tool-row">
+          <label class="tool-field" for="file-input">
+            Choose .flac, .mp3, .ogg, .opus or .lrc file (read-only)
+            <input id="file-input" type="file" accept=".flac,.mp3,.ogg,.opus,.oga,.lrc,audio/flac,audio/mpeg,audio/ogg,text/plain">
+          </label>
+          <label class="tool-field" for="lrc-enc">
+            .lrc encoding
+            <select id="lrc-enc">
+              <option value="auto">Auto (UTF-8 → UTF-16 BOM → Windows-1251)</option>
+              <option value="utf-8">UTF-8</option>
+              <option value="windows-1251">Windows-1251 (Cyrillic)</option>
+            </select>
+          </label>
+          <button id="btn-clear" class="tool-btn" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="status-box" class="tool-status" role="status" aria-live="polite">
+        Select or drop an audio file (<code>.flac</code>, <code>.mp3</code>, <code>.ogg</code>, <code>.opus</code>) or a <code>.lrc</code> lyrics file. No file is ever modified.
+      </div>
+      <div id="stats-row" class="tool-stats tool-hidden"></div>
+      <ul id="warn-list" class="tool-warn-list tool-hidden"></ul>
+
+      <div id="results-wrap" class="tool-hidden">
+        <h2 class="ti-section-title">Container Details</h2>
+        <div id="summary-grid" class="ti-summary"></div>
+
+        <div id="covers-section" class="tool-hidden">
+          <h2 class="ti-section-title">Embedded Cover Art</h2>
+          <div id="cover-grid" class="ti-cover-grid"></div>
+        </div>
+
+        <div id="tags-section" class="tool-hidden">
+          <h2 class="ti-section-title">Tags &amp; Metadata</h2>
+          <div class="table-wrap">
+            <table class="tool-table">
+              <thead><tr><th class="ti-table-tag">Field</th><th>Value (inert text)</th></tr></thead>
+              <tbody id="tags-body"></tbody>
+            </table>
+          </div>
+          <p id="tags-note" class="dl-meta tool-hidden"></p>
+        </div>
+
+        <div id="lyrics-section" class="tool-hidden">
+          <h2 class="ti-section-title">Embedded Lyrics (USLT / LYRICS)</h2>
+          <div id="lyrics-box" class="ti-lyrics-box"></div>
+        </div>
+
+        <div id="lrc-section" class="tool-hidden">
+          <h2 class="ti-section-title">.lrc Timing Validation</h2>
+          <div class="table-wrap">
+            <table class="tool-table">
+              <thead><tr><th class="ti-table-ts">Timestamp</th><th>Line</th><th class="ti-table-status">Status</th></tr></thead>
+              <tbody id="lrc-body"></tbody>
+            </table>
+          </div>
+          <p id="lrc-note" class="dl-meta tool-hidden"></p>
+        </div>
+      </div>
+    </section>
+
+    <h2>Safety Limits &amp; Honest Notes</h2>
+    <div class="grid">
+      <div class="card"><h3>Bounded Memory</h3><p>Audio tags are sliced up to 16 MiB via <code>Blob.slice</code>; <code>.lrc</code> files up to 2 MiB. Previews require magic-byte verification (JPEG, PNG, WebP, GIF) plus header dimensions (&le;16 MP, &le;5 MiB per preview). SVG and linked URLs (<code>--&gt;</code>) are blocked.</p></div>
+      <div class="card"><h3>Parser Scope</h3><p>The tool does not decode audio streams, verify Ogg page CRCs, or write changes back to disk. Compressed or encrypted ID3 frames are safely skipped.</p></div>
+      <div class="card"><h3>Open in TuneArk</h3><p>TuneArk on Android and desktop reads FLAC/MP3/OGG tags natively, displays synced <code>.lrc</code> lyrics, and helps keep covers and local metadata tidy offline.</p></div>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-primary" href="/en/">Download TuneArk v2.5.1</a>
+      <a class="btn-ghost" href="/en/tools/m3u-converter/">M3U Converter</a>
+      <a class="btn-ghost" href="/en/web-player/">Web Player (PWA)</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · 100% browser-local (connect-src 'none')</div>
+    <div><a href="/en/">Home</a> · <a href="/en/tools/m3u-converter/">M3U Converter</a> · <a href="/trust.html">Trust</a> · <a href="/privacy.html">Privacy</a> · <a href="/tools/tag-inspector/">Русская версия</a></div>
+  </footer>
+  <script src="/tools/tag-inspector/inspector.js" defer></script>
+  <script src="/tools/tag-inspector/inspector-ui.js" defer></script>
+</body>
+</html>
