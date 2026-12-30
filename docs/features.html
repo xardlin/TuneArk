@@ -5,29 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TuneArk — полный обзор функций и FAQ</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="canonical" href="https://tuneark.app/features">
   <meta name="description" content="Подробный справочник и FAQ по всем возможностям TuneArk на Android, RuStore Lite, Android TV, Windows, macOS, Linux и iPhone (PWA).">
+  <meta property="og:url" content="https://tuneark.app/features">
+  <meta property="og:title" content="TuneArk — полный обзор функций и FAQ">
+  <meta property="og:description" content="Матрица платформ, PEQ/AutoEQ, Navidrome/Jellyfin, Яндекс Станция (Glagol), LAN Wi-Fi Sync, Audio Healer и FAQ.">
+  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
   <style>
-    :root {
-      --bg: #070a14;
-      --card: rgba(20, 27, 46, 0.78);
-      --border: rgba(148, 178, 255, 0.2);
-      --text: #edf2ff;
-      --muted: #b0bdda;
-      --accent: #7ab3ff;
-      --accent2: #7ef0c7;
-    }
+    :root { --bg: #070a14; --card: rgba(20, 27, 46, 0.78); --border: rgba(148, 178, 255, 0.2); --text: #edf2ff; --muted: #b0bdda; --accent: #7ab3ff; --accent2: #7ef0c7; }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
-      color: var(--text);
-      background:
-        radial-gradient(60% 45% at 15% 6%, rgba(79, 134, 255, 0.22), transparent 60%),
-        radial-gradient(50% 40% at 88% 12%, rgba(65, 224, 178, 0.16), transparent 60%),
-        var(--bg);
-      line-height: 1.6;
-    }
+    body { margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif; color: var(--text); background: radial-gradient(60% 45% at 15% 6%, rgba(79, 134, 255, 0.22), transparent 60%), radial-gradient(50% 40% at 88% 12%, rgba(65, 224, 178, 0.16), transparent 60%), var(--bg); line-height: 1.6; }
     .skip { position: absolute; left: -9999px; }
     .skip:focus { position: static; display: inline-block; margin: 12px; padding: 8px 12px; background: var(--accent); color: #06101f; border-radius: 8px; }
     .wrap { max-width: 980px; margin: 0 auto; padding: 28px 20px 64px; }
@@ -36,13 +23,7 @@
     nav a { color: var(--muted); text-decoration: none; margin-left: 14px; font-size: 14px; }
     nav a:hover, nav a:focus-visible { color: var(--text); }
     a { color: var(--accent); }
-    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
-    main {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 24px 26px;
-    }
+    main { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 24px 26px; }
     h1 { margin-top: 0; font-size: clamp(24px, 4vw, 34px); }
     h2 { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 21px; color: var(--accent2); }
     ul, ol { padding-left: 22px; }
@@ -56,6 +37,7 @@
     .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 16px 0; }
     .shots img { width: 100%; border-radius: 12px; border: 1px solid var(--border); }
     .shot-wide { width: 100%; max-width: 780px; border-radius: 12px; border: 1px solid var(--border); display: block; margin: 14px auto; }
+    .caption { text-align: center; color: var(--muted); font-size: 13px; margin-top: -6px; }
     footer { margin-top: 26px; color: var(--muted); font-size: 13px; text-align: center; }
     @media (max-width: 600px) { main { padding: 18px 16px; } nav a { margin: 0 10px 0 0; } }
   </style>
@@ -64,164 +46,173 @@
   <a class="skip" href="#doc">Перейти к содержанию</a>
   <div class="wrap">
     <header>
-      <a class="brand" href="index.html">← TuneArk</a>
+      <a class="brand" href="/">← TuneArk</a>
       <nav aria-label="Навигация">
-        <a href="index.html">Главная</a>
-        <a href="FEATURES_RU.md">Открыть Markdown</a>
-        <a href="https://github.com/xardlin/TuneArk/releases/latest" target="_blank" rel="noopener noreferrer">Скачать</a>
+        <a href="/">Главная</a>
+        <a href="/guides/">Гайды</a>
+        <a href="/compare/">Сравнения</a>
+        <a href="/trust">Доверие</a>
+        <a href="/en/">EN</a>
       </nav>
     </header>
     <main id="doc">
-      <p id="loading">Загрузка актуального справочника из <code>FEATURES_RU.md</code>…</p>
-      <noscript>Для интерактивного просмотра включите JavaScript или откройте <a href="FEATURES_RU.md">FEATURES_RU.md напрямую</a>.</noscript>
+      <h1 id="tuneark-полный-обзор-функций-и-faq">TuneArk — полный обзор функций и FAQ</h1>
+      <p>Единый справочник по возможностям TuneArk: за что отвечает каждая функция, где её найти и на каких платформах она работает. <strong>0 рекламы, 0 подписок, 0 трекеров.</strong></p>
+      <blockquote><strong>Правило актуальности:</strong> этот файл — единственный источник истины о пользовательских функциях. При любом добавлении, изменении или удалении функции эта страница обновляется в том же коммите.</blockquote>
+      <h2 id="оглавление">Оглавление</h2>
+      <ol>
+      <li><a href="#матрица-платформ">Матрица платформ</a></li>
+      <li><a href="#быстрый-старт">Быстрый старт</a></li>
+      <li><a href="#источники-импорт-и-автосинхронизация">Источники, импорт и автосинхронизация</a></li>
+      <li><a href="#плеер-звук-peq-и-autoeq">Плеер, звук, PEQ и AutoEQ</a></li>
+      <li><a href="#медиатека-плейлисты-и-audio-healer">Медиатека, плейлисты и Audio Healer</a></li>
+      <li><a href="#темы-студия-стиля-и-кастомизация">Темы, Студия стиля и кастомизация</a></li>
+      <li><a href="#трансляция-яндекс-станция-google-cast-и-dlna">Трансляция: Яндекс Станция, Google Cast и DLNA</a></li>
+      <li><a href="#тексты-песен-караоке-и-shazam">Тексты песен, караоке и Shazam</a></li>
+      <li><a href="#синхронизация-e2ee-и-telegram-бот">Синхронизация, E2EE и Telegram-бот</a></li>
+      <li><a href="#отличия-редакций">Отличия редакций</a></li>
+      <li><a href="#частые-вопросы-и-решение-проблем-faq">Частые вопросы и решение проблем (FAQ)</a></li>
+      </ol>
+      <h2 id="матрица-платформ">Матрица платформ</h2>
+      <p>Обозначения: <code>✅</code> доступно · <code>⚠️</code> частично / зависит от ОС · <code>—</code> нет в этой редакции.</p>
+      <div class="table-wrap"><table><thead><tr><th>Функция</th><th>Android Full</th><th>TuneArk Player (RuStore)</th><th>Android TV</th><th>Windows / macOS / Linux</th><th>iPhone (PWA)</th></tr></thead><tbody>
+      <tr><td>Офлайн-воспроизведение (FLAC / MP3 / M4A / Opus)</td><td>✅</td><td>✅</td><td>✅</td><td>✅ (<code>libmpv</code>)</td><td>✅</td></tr>
+      <tr><td>Локальные папки и выбор конкретной папки</td><td>✅ (SAF)</td><td>✅</td><td>✅</td><td>✅ (+ Drag-and-Drop)</td><td>✅</td></tr>
+      <tr><td>Импорт из VK / ЯМ / SC / Spotify / Deezer и онлайн-ссылок</td><td>✅</td><td>—</td><td>⚠️ (через облако/очередь)</td><td>✅</td><td>—</td></tr>
+      <tr><td>Фоновая автосинхронизация плейлистов</td><td>✅</td><td>—</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>Navidrome / OpenSubsonic</td><td>✅</td><td>✅ (полная коллекция + лайки)</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>Jellyfin (стриминг и импорт плейлистов)</td><td>✅</td><td>✅</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>Last.fm и ListenBrainz скробблинг</td><td>—</td><td>—</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>Music Assistant / WebDAV E2EE</td><td>✅</td><td>—</td><td>⚠️ (облако)</td><td>✅</td><td>—</td></tr>
+      <tr><td>10-полосный PEQ и AutoEQ</td><td>✅</td><td>✅ (+ EqualizerAPO <code>.txt</code>, ReplayGain, кроссфейд)</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>Audio Healer (замена битых/удалённых треков)</td><td>✅</td><td>—</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>Синхронные тексты <code>.lrc</code> / перевод (опт-ин)</td><td>✅ (ML Kit + BYOK + импорт)</td><td>✅ (BYOK + импорт <code>.lrc</code>/<code>.txt</code>)</td><td>✅ (вкладка «Текст»)</td><td>✅ (BYOK + импорт + AI-караоке)</td><td>—</td></tr>
+      <tr><td>Shazam-распознавание / виджет / плитка</td><td>✅</td><td>—</td><td>—</td><td>✅ (теги / Inbox)</td><td>—</td></tr>
+      <tr><td>13 тем оформления и Студия стиля</td><td>✅</td><td>✅ (компактный набор)</td><td>⚠️ (ТВ-тема)</td><td>✅</td><td>—</td></tr>
+      <tr><td>Компактный режим окна (<code>Ctrl+Shift+M</code>)</td><td>—</td><td>—</td><td>—</td><td>✅ (8 скинов, 3 макета, автосворачивание)</td><td>—</td></tr>
+      <tr><td>Настройка положения полосы перемотки</td><td>—</td><td>—</td><td>—</td><td>✅ (3 варианта)</td><td>—</td></tr>
+      <tr><td>Раздел «Плейлисты», сворачиваемый список и ПКМ</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+      <tr><td>Настройка видимых пунктов бокового меню</td><td>—</td><td>—</td><td>—</td><td>✅</td><td>—</td></tr>
+      <tr><td>LAN Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>)</td><td>✅</td><td>✅ (раздача и приём)</td><td>✅</td><td>✅</td><td>—</td></tr>
+      <tr><td>Яндекс Станция (Glagol) / Google Cast / DLNA</td><td>✅</td><td>—</td><td>✅ (приёмник/управление)</td><td>✅ (обложки + синхро-UI)</td><td>—</td></tr>
+      <tr><td>Радио (Radio Browser) и подкасты RSS</td><td>✅</td><td>—</td><td>—</td><td>✅</td><td>—</td></tr>
+      </tbody></table></div>
+      <h2 id="быстрый-старт">Быстрый старт</h2>
+      <blockquote><strong>Принцип 30-секундного старта (против перегруза интерфейса):</strong> при первом запуске TuneArk показывает только один простой экран с четырьмя вариантами: <strong>локальная папка</strong>, <strong>импорт плейлиста в 1 клик</strong>, <strong>домашний сервер</strong> (Navidrome / Jellyfin) или <strong>«Пропустить»</strong>. Все продвинутые функции (скробблинг, VPN/прокси, кастомные темы, тонкая настройка облака) убраны во вкладки настроек и не загромождают главный экран.</blockquote>
+      <ul>
+      <li><strong>Android Full / TV:</strong> скачайте APK из <a href="https://github.com/xardlin/TuneArk/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>, установите и выберите действие на первом экране (либо <code>Треки</code> → <code>⋮</code> → «Импорт по папкам…»). Доступно живое переключение <strong>10 языков интерфейса</strong> без перезапуска (<strong>RU, EN, ES, PT-BR, DE, FR, TR, ZH-Hans, JA, KO</strong> + <code>Auto</code>; <strong>2 077</strong> общих ключей, <code>AR</code> RTL пока отложен); порядок источников в разделе «Добавить музыку» подстраивается под выбранный язык (в EN впереди домашний сервер, Spotify, YouTube / Music, SoundCloud, Deezer, Apple Music, Bandcamp; российские сервисы убраны в сворачиваемый раздел <code>Regional services (RU)</code>). Несущественные фоновые задачи на старте Android отложены за первый кадр для ускорения запуска.</li>
+      <li><strong>TuneArk Player (`ru.tuneark.player`, ~3.8 МБ):</strong> автономный офлайн-плеер для RuStore (10-полосный PEQ/AutoEQ, ReplayGain, Jellyfin, OpenSubsonic/Navidrome, LAN Wi-Fi Sync, 0 рекламы и трекеров). Пакет <code>.aab</code> используется строго внутри RuStore Console и не публикуется в GitHub Releases.</li>
+      <li><strong>Windows (Setup vs Portable):</strong> <strong>Setup (`.exe`)</strong> ставится штатно через Inno Setup и хранит данные в <code>%APPDATA%\TuneArk</code>; <strong>Portable (`.zip`)</strong> содержит маркер <code>portable.flag</code> и держит библиотеку и кеш рядом с программой в <code>./data/</code>. Если сработает Windows SmartScreen (у сборки нет платного EV-сертификата), сверьте хеш по <code>SHA256SUMS.txt</code> и нажмите «Подробнее → Выполнить в любом случае».</li>
+      <li><strong>macOS / Linux:</strong> скачайте <code>.dmg</code> (Apple Silicon) или <code>.deb</code> (Ubuntu/Debian), перетащите папку с музыкой прямо в окно или нажмите «Добавить музыку».</li>
+      <li><strong>iPhone (PWA):</strong> откройте <a href="https://tuneark.app/pwa/" target="_blank" rel="noopener noreferrer">tuneark.app/pwa/</a> в Safari → «Поделиться» → «На экран „Домой“».</li>
+      <li><strong>Двуязычный лендинг (RU / EN):</strong> главная страница <a href="https://tuneark.app/" target="_blank" rel="noopener noreferrer">tuneark.app</a> поддерживает переключатель языка <code>RU / EN</code> (сохраняется локально, понимает <code>?lang=en</code>), автоопределение вашей ОС для главной кнопки загрузки и секцию FAQ/приватности без аналитики и сторонних скриптов.</li>
+      </ul>
+      <div class="shots"><img src="assets/screenshots/phone-home.png" alt="Главная TuneArk на Android" loading="lazy"></div>
+      <div class="shots"><img src="assets/screenshots/phone-player.png" alt="Плеер TuneArk на Android" loading="lazy"></div>
+      <div class="shots"><img src="assets/screenshots/phone-library.png" alt="Плейлисты TuneArk на Android" loading="lazy"></div>
+      <div class="shots"><img src="assets/screenshots/phone-settings.png" alt="Настройки TuneArk на Android" loading="lazy"></div>
+      <p class="caption">Реальные скриншоты Android-версии (v2.2.x).</p>
+      <h2 id="источники-импорт-и-автосинхронизация">Источники, импорт и автосинхронизация</h2>
+      <ul>
+      <li><strong>Импорт плейлистов и ссылок</strong> — <em>что делает:</em> переносит списки треков из VK, Яндекс Музыки, SoundCloud, Звука, Spotify, Deezer, Apple Music, Bandcamp, PromoDJ, публичных Telegram-каналов и онлайн-ссылок на видео/музыку. Для <strong>Spotify</strong> (лимит embed ~100 треков) и <strong>Deezer</strong> (до 10 страниц / 1000 треков, а также ошибки пагинации) явно выводится предупреждение о частичном импорте без тихого обрезания; улучшен парсинг обложек Spotify/Deezer, JSON-LD Apple Music (альбомы, <code>?i=</code>, ISO-длительность) и числовых HTML-сущностей Bandcamp. Для <strong>Bandcamp</strong> при истёкшей или пустой ссылке потока плеер выполняет ленивое автообновление (<code>re-resolve</code>) со страницы трека перед обращением к Audio Healer. <em>Где найти:</em> «Добавить музыку» (ПК, полностью переведён на RU/EN в реальном времени) или меню <code>⋮</code> → «Импорт из ЯМ / ВК / ссылки…» (Android).</li>
+      <li><strong>Импорт по папкам (Android / RuStore Lite)</strong> — <em>что делает:</em> открывает диалог со списком найденных папок (на Android 10+ — чеклист с количеством треков, кнопками <strong>«Все» / «Ничего»</strong> и <strong>«Импортировать выбранные (N)»</strong>), кнопкой <strong>«Выбрать другую папку…»</strong> (через системный SAF-пикер, без лишних аудиофайлов с телефона) и <strong>«Сканировать всё устройство»</strong>. <em>Где найти:</em> <code>Треки</code> → <code>⋮</code> → «Импорт по папкам…» (Android) или «По папкам» (RuStore Lite).</li>
+      <li><strong>Локальные форматы и списки</strong> — <em>что делает:</em> читает <code>FLAC</code>, <code>MP3</code>, <code>M4A</code>, <code>Opus</code>, <code>OGG</code>, <code>AAC</code>, <code>WAV</code>, <code>M4B</code>, плейлисты <code>.m3u</code> / <code>.m3u8</code> (UTF-8 BOM) и <code>.cue</code> (включая Windows-1251). На ПК работает Drag-and-Drop файлов и папок.</li>
+      <li><strong>Фоновая автосинхронизация плейлистов</strong> — <em>что делает:</em> проверяет подключённые источники на новинки (на Android включена по умолчанию по Wi-Fi с безопасными повторами; на ПК настраивается интервал и автозагрузка).</li>
+      <li><strong>Домашние серверы</strong> — <em>что делает:</em> прямое подключение к <strong>Navidrome / OpenSubsonic</strong> (с быстрой подсказкой-пресетом), <strong>Jellyfin</strong> и <strong>Music Assistant</strong> со стримингом, офлайн-кешем и синхронизацией лайков (включая строгий удалённый поиск совпадения <code>артист + название + ±2с</code> в OpenSubsonic/Navidrome для треков из «Волны дня»). Для <strong>Jellyfin</strong> поддерживаются вход по API-ключу или логину/паролю, проверка соединения, импорт плейлистов/медиатеки и разрешение потоков <code>jellyfin://item/{id}</code> строго в памяти (токен хранится зашифрованно локально на Android и Desktop). Кнопка <strong>«Найти MA в сети»</strong> на Android и Desktop работает даже при пустом или публичном DDNS-адресе Subsonic (с автоматическим сканированием локальной подсети <code>/24</code> и кнопкой <strong>«Открыть MA»</strong>, ведущей сразу на страницу <code>#/settings/profile/security</code> для создания токена). Лайки на Desktop и Android автоматически ищутся в Navidrome/OpenSubsonic по названию (и связке «исполнитель + название») с точной проверкой длительности <code>±2 с</code>.</li>
+      <li><strong>Локальная «Волна дня», «Другие версии» и умный онлайн-поиск</strong> — <em>что делает:</em> поиск по исполнителю (<code>Все / Артист / Трек</code>) с приоритетом реального артиста (Яндекс <code>type=all</code> + треки артиста, Deezer top tracks) и понятным сохранением в «Найденное (TuneArk)» или системные «Загрузки». В диалоге «Улучшить качество» кнопка «Оставить оба» добавляет копию по ID/URL (не теряя её при совпадении артиста и названия), запускает загрузку и открывает нужный плейлист. <em>Где найти:</em> «Поиск», меню трека <code>⋮</code> → «Улучшить качество».</li>
+      <li><strong>Обратная связь и добровольная статистика (только полная версия / Desktop)</strong> — <em>что делает:</em> кнопка «Сообщить об ошибке» в настройках с автоматической очисткой секретов/путей, а также выключенный по умолчанию тумблер анонимных 14 счётчиков (без запросов, названий треков и ID устройства; полностью отсутствует в RuStore <code>ru.tuneark.player</code>).</li>
+      <li><strong>Скробблинг (Desktop: Last.fm и ListenBrainz)</strong> — <em>что делает:</em> отправляет статус «Сейчас играет» и скробблы после 50% трека или 4 минут (для треков от 30 сек). Токены и ключи хранятся в защищённом локальном хранилище Desktop (<code>savewave_secrets.json</code>), при отсутствии сети события копятся в очереди с кнопкой <strong>«Отправить сейчас»</strong>. <em>Где найти:</em> <code>Настройки → Синхронизация и бэкапы → Скробблинг</code>.</li>
+      <li><strong>Радио и подкасты</strong> — <em>что делает:</em> каталог онлайн-радио (Radio Browser) с обложками и RSS-подкасты с запоминанием позиции прослушивания.</li>
+      </ul>
+      <h2 id="плеер-звук-peq-и-autoeq">Плеер, звук, PEQ и AutoEQ</h2>
+      <ul>
+      <li><strong>Звуковой движок</strong> — на Android используется <code>Media3 ExoPlayer</code>, на ПК — <code>libmpv</code>. Поддерживаются плавный кроссфейд, пропуск тишины, ReplayGain, регулировка скорости/тональности, петля A–B и таймер сна.</li>
+      <li><strong>10-полосный параметрический эквалайзер (PEQ) и BassBoost</strong> — точная ручная настройка АЧХ, пресеты и защита от перегруза.</li>
+      <li><strong>AutoEQ</strong> — встроенный каталог профилей коррекции под популярные модели наушников.</li>
+      <li><strong>«Волна дня», «Другие версии любимого» 2.0 и профиль вкуса</strong> — ежедневная персональная подборка по вашей медиатеке, лайкам и дизлайкам (с регуляторами настроения/характера/языка), плюс обновлённая карточка <strong>«Другие версии любимого»</strong> с мозаикой обложек, <strong>10 стилями</strong> (акустика, концерт, каверы, оркестр, ремиксы, рок/метал, другие издания, минус, акапелла, Slowed/8D), мультивыбором чипов с мгновенной локальной фильтрацией и счётчиками, кнопкой «Найти ещё» (точечный добор до 6 запросов), полным окном списка версий, переключением «Оригинал», переходом «Ещё версии» и скрытием неудачных вариантов (до 36–48 треков, 72-часовой cooldown по seed-трекам, прогрессивная подгрузка и 12-часовой кэш; появляется только после накопления лайков/прослушиваний). Вкусовой профиль считается локально на устройстве (на диаграмме-радаре выровнены подписи вершин и исправлен расчёт доли <code>Любимые%</code>), а поиск похожей музыки идёт через независимые глобальные каталоги и графы похожести (<strong>ListenBrainz / MusicBrainz, Deezer, метаданные iTunes</strong>, плюс подключённый ротор Яндекс Музыки). Подбор не ограничен одним региональным каталогом; воспроизведение идёт из вашей медиатеки, домашнего сервера или доступных источников (без обхода блокировок, DRM или ограничений прав).</li>
+      <li><strong>Визуальный Shuffle и быстрое перемешивание в 1 клик (Desktop и Android)</strong> — при включении перемешивания очередь отображается именно в том порядке, в котором треки будут играть, без изменения исходного плейлиста. По умолчанию в медиатеке/плейлистах Desktop и по нажатию в заголовке плейлиста на Android действует режим <strong>«Сразу перемешать и играть»</strong> (1 клик); долгое нажатие переключает режим, а на Desktop поведение клика также настраивается в Студии стиля (<code>Кнопка «Перемешать» в медиатеке</code>).</li>
+      <li><strong>Кнопка «Исправить (N)» (Desktop)</strong> — в строке действий медиатеки отображается полная кнопка с подписью <code>Исправить (N)</code> (или <code>Отменить исправление</code>), открывающая пакетное исправление метаданных и названий.</li>
+      <li><strong>Полоса перемотки (Desktop)</strong> — <em>где найти:</em> <code>Настройки → Студия стиля → Шкала перемотки и кнопка Play</code>. Доступны 3 положения: <strong>Под кнопками</strong> (по умолчанию), <strong>Над кнопками</strong>, <strong>Полоса сверху дока</strong> (на всю ширину нижней панели).</li>
+      <li><strong>Компактный режим окна (Desktop)</strong> — промежуточный формат между полным окном и мини-виджетом. Переключение кнопкой в нижней панели, из Студии или клавишами <strong>`Ctrl+Shift+M`</strong> (<code>Cmd+Shift+M</code> на macOS). Безрамочное окно (с откатом на тёмную системную рамку) с <strong>8 скинами</strong> (<strong>Стекло</strong>, <strong>Студия</strong>, <strong>Винил</strong> с вращением диска, <strong>Постер</strong> с обложкой на весь фон, <strong>Кассета</strong> с анимированными катушками, <strong>Неон</strong>, <strong>Минимал</strong>, <strong>Аврора</strong>), <strong>3 раскладками</strong> (<strong>Горизонтальный</strong>, <strong>Вертикальный</strong>, <strong>Мини-полоса</strong>) и <strong>3 размерами (`S/M/L`)</strong>. По умолчанию главное окно аккуратно скрывается в трей при открытии компактного и возвращается назад при его закрытии (отключается в Студии); единый координатор <code>DesktopNowPlayingCoordinator</code> обновляет обложки, тексты и бейдж качества в компактном окне даже при скрытом основном окне, с очисткой кэша скрытых обложек, лимитами LRU (<code>32 MB</code> / <code>12 MB</code>), флагами возврата памяти G1 и ленивым запуском/выгрузкой Windows SMTC при простое. В настройках также регулируются непрозрачность, скругление углов, фон из обложки, строка LRC-текста, громкость и «Поверх всех окон». Живая синхронизация состояния с основным плеером, живая шкала перемотки (<code>DesktopCometSeekRow</code>), подсветка активного <strong>Shuffle</strong>, Repeat, лайк, громкость (ползунок/колесо мыши), раскрывающаяся вниз шторка очереди с миниатюрами обложек и быстрое меню скинов прямо в окне.</li>
+      <li><strong>Горячие клавиши и кнопки мыши (Desktop)</strong> — <code>Space</code> / <code>K</code> (пауза/пуск), <code>Pause/Break</code> и системные медиа-клавиши (работают даже в полях ввода), <code>←/→</code> (±5 с), <code>Shift+←/→</code> (±15 с), <code>J/L</code> (±10 с), <code>0…9</code> (переход к 0–90%), <code>Ctrl/Cmd+←/→</code> (пред./след. трек), <code>Ctrl/Cmd+↑/↓</code> или <code>+/−</code> (громкость ±5%), <code>M</code> (без звука с запоминанием уровня), <code>Ctrl/Cmd+L</code> (лайк), <code>S</code> / <code>Ctrl+Shift+S</code> (перемешать), <code>R</code> / <code>Ctrl+Shift+R</code> (повтор), <code>Ctrl/Cmd+F</code> или <code>/</code> (поиск), <code>Esc</code> (снять фокус / закрыть окно), <code>Alt+←</code> (назад), <code>Ctrl+Shift+M</code> (компактный режим), <code>Ctrl+B</code> (панель), <strong>`F1` / `?`</strong> (справка по клавишам). Работают в русской и английской раскладках; одиночные клавиши автоматически отключаются при реальном фокусе в поле ввода. В Студии можно включить переключение треков боковыми кнопками мыши (<code>Mouse4/5</code>).</li>
+      <li><strong>Умное кадрирование обложек на «Главной» (Desktop и Android)</strong> — на широком баннере «Продолжить» и плитках «Быстрый доступ» теперь отображается чёткая квадратная обложка без обрезки по краям, а фон мягко окрашивается её размытой копией со смещением по наиболее выразительной области (<code>ArtworkFraming</code>). На узких телефонах кнопка Play аккуратно накладывается на обложку, сохраняя ширину заголовка.</li>
+      <li><strong>Правая панель «Сейчас играет» и удаление треков (Desktop)</strong> — содержимое панели полностью настраивается в <strong>Студии стиля</strong> и через кнопку настроек (⚙) в заголовке панели: вертикальное выравнивание (<strong>По центру</strong> по умолчанию или <strong>Сверху</strong>), показ кодека/битрейта, чипов альбома/года/источника, кнопок действий, превью строки текста и блока <strong>«Далее в очереди»</strong> (выключен по умолчанию). Диалог удаления чётко разделяет <strong>«Удалить из медиатеки»</strong> (навсегда) и <strong>«Не предлагать»</strong> (только скрыть из рекомендаций).</li>
+      <li><strong>Переход на постоянный ключ подписи (Android)</strong> — если при обновлении со старой беты (<code>&lt;= v2.2.18</code>) подпись APK не совпадает, открывается диалог безопасной миграции с напоминанием про бэкап / E2EE, ссылкой на релиз GitHub и пошаговой инструкцией (проверка подписи не отключается).</li>
+      </ul>
+      <blockquote>📷 Скриншоты компактного режима (горизонтальный и вертикальный), Android TV и PEQ будут добавлены после чистой съёмки.</blockquote>
+      <h2 id="медиатека-плейлисты-и-audio-healer">Медиатека, плейлисты и Audio Healer</h2>
+      <ul>
+      <li><strong>Раздел «Любимые» (Android, Desktop, Android TV, TuneArk Player)</strong> — закреплённая плитка <code>♥ Любимые</code> всегда отображается рядом со «Все треки». По умолчанию в «Любимые» попадают <strong>только треки, отмеченные ♥ вручную</strong>. В меню/настройках любого плейлиста (VK, Яндекс Музыка, папка, пользовательский) есть переключатель <strong>«Включать в „Любимые“»</strong> — при включении все треки этого плейлиста попадают в «Любимые» и получают сердечки везде, а отдельный трек можно снять точечно (<code>unlikedTrackKeys</code>). Единый подсчёт (<code>HomeFeedEngine.collectLikedTracks</code>) исключает дубли и совпадает между «Главной» и медиатекой.</li>
+      <li><strong>Офлайн-индикация и длительность в минималистичных строках (Desktop)</strong> — аккуратная иконка <code>DownloadDone</code> вместо яркого кружка и показ длительности трека во всех стилях плиток.</li>
+      <li><strong>Скрытие плейлистов в боковой панели (Desktop)</strong> — правый клик по плейлисту в левой панели (или меню карточки на вкладке «Плейлисты») → <strong>«Скрыть плейлист»</strong> (синхронизируется через общий <code>isArchived</code> с Android и E2EE). Внизу списка появляется кнопка <strong>«Скрытые (N)»</strong> для быстрого просмотра и возврата.</li>
+      <li><strong>Улучшенный поиск текстов песен (Desktop и Android)</strong> — Яндекс Музыка (<code>format=LRC → format=TEXT → /supplement</code>), поиск <strong>LRCLIB v2</strong> (<code>/api/v2/search → /api/get/{id}</code> с безопасной проверкой пословной разметки <code>lyricsfile</code> и откатом на v1 <code>/api/search</code>) и автоматический сброс устаревшего 24-часового negative-кэша при обновлении парсера или подключении токена ЯМ.</li>
+      <li><strong>Защита от зависаний загрузки (Desktop)</strong> — автоматический сброс устаревшего статуса <code>HEALING</code> при запуске/отмене и жёсткие таймауты (45 с на источник, 120 с на трек).</li>
+      <li><strong>Trust Core (выборочный открытый код), бренд и безопасность</strong> — политика товарного знака <code>TRADEMARK.md</code> (GPLv3 §7(e)), граница открываемого ядра <code>docs/TRUST_CORE.md</code> (E2EE-синк, очищенный sync-сервер и лёгкий плеер RuStore Lite без трекеров), экспорт с проверкой утечек <code>scripts/export_trust_core.py</code> и инструкция по домену <code>tuneark.app</code> на Cloudflare Pages (<code>docs/CUSTOM_DOMAIN_SETUP.md</code>). На сайте усилены заголовки безопасности (<code>docs/_headers</code>: HSTS, COOP/CORP, двухуровневая CSP со строгим <code>script-src &#x27;self&#x27;</code> на <code>/pwa/*</code> без <code>upgrade-insecure-requests</code>, чтобы не ломать LAN HTTP-серверы), а в сборке Desktop ProGuard удалён атрибут <code>MethodParameters</code> с сохранением <code>SourceFile</code> и <code>LineNumberTable</code> для диагностики.</li>
+      <li><strong>Раздел «Плейлисты» (Desktop)</strong> — отдельная страница со всеми плейлистами, поиском, сортировкой (недавние / А–Я / по трекам), закреплёнными списками сверху и быстрыми кнопками «Играть» / «Перемешать». Кнопка <strong>«Все плейлисты →»</strong> на «Главной» ведёт прямо сюда.</li>
+      <li><strong>Сворачиваемый список и ПКМ (Desktop)</strong> — секция «ПЛЕЙЛИСТЫ» в левой панели сворачивается и запоминает состояние. Правый клик по любому плейлисту открывает меню: «Воспроизвести», «Перемешать», «Закрепить / Открепить», «Переименовать…», «Удалить…» (локальные аудиофайлы на диске остаются нетронутыми).</li>
+      <li><strong>Настройка пунктов бокового меню (Desktop)</strong> — в <code>Студии стиля → Пункты бокового меню</code> можно скрывать/показывать «Плейлисты», «Поиск онлайн», «Радио и эфир», «Любимые», «Инсайты», «Сеть и Cast». «Главная», «Медиатека» и «Настройки» всегда остаются доступными.</li>
+      <li><strong>Локальный поиск с подсказками и фильтрами (Android и Desktop)</strong> — мгновенные офлайн-подсказки при вводе (с учётом <code>ё</code>/<code>е</code> и без запросов в сеть), чипы фильтрации по полям (<strong>Все / Исполнитель / Трек / Альбом / Год</strong>), переключатель <strong>«Офлайн»</strong> и сохраняемая история последних запросов (с удалением и очисткой).</li>
+      <li><strong>Audio Healer</strong> — автоматически ищет и подменяет удалённые/заблокированные треки с проверкой длительности, ищет дубли по качеству и звуковому отпечатку, исправляет кривые названия и догружает обложки/тексты.</li>
+      <li><strong>«Найти версии» и плейлист «Версии треков (TuneArk)» (Android и Desktop)</strong> — расширение прежнего «Найти оригинал»: широкое окно с <strong>12 режимами поиска версий трека</strong> (<strong>Все версии</strong>, <strong>Оригинал</strong>, <strong>Акустика</strong>, <strong>Концерт</strong>, <strong>Каверы</strong>, <strong>Другие издания</strong>, <strong>Ремиксы</strong>, <strong>Минус</strong>, <strong>Оркестр / Пиано</strong>, <strong>Акапелла</strong>, <strong>Рок / Метал</strong>, <strong>Slowed / 8D</strong>) + строка ручного уточнения запроса (например, старое название группы вроде <code>ТонкаяКраснаяНить</code> и год <code>2009</code>). Встроена <strong>полоса перемотки прямо в превью</strong> и <strong>кнопка ♥ («В любимые»)</strong> с точной идентификацией записи (лайк акустической версии больше не задевает оригинал). В режиме «Оригинал» сохраняется безопасная замена с откатом; в остальных режимах кнопка <strong>«Добавить»</strong> сохраняет трек в отдельный плейлист <strong>«Версии треков (TuneArk)»</strong> (<code>versions_tuneark</code>) с защитой от дублей и уведомлением <strong>«Открыть»</strong>. На ПК также добавлено полное контекстное меню <strong>`⋮`</strong> в правой панели «Сейчас играет» и полноэкранном режиме.</li>
+      <li><strong>Действие при нажатии на текущий трек (Android и Desktop)</strong> — в настройках звука/воспроизведения можно выбрать поведение клика по уже играющему треку в списке: <strong>«Включить заново»</strong> (перемотка на 0:00 и воспроизведение; по умолчанию на Desktop), <strong>«Пауза / продолжить»</strong> или <strong>«Открыть плеер»</strong> (по умолчанию на телефонах Android). Кнопка Play/Pause на строке и Android TV всегда сохраняют привычное переключение паузы/пуска.</li>
+      <li><strong>Меню `⋮` в библиотеке (Android)</strong> — у каждого действия теперь есть свой значок для быстрой навигации.</li>
+      </ul>
+      <h2 id="темы-студия-стиля-и-кастомизация">Темы, Студия стиля и кастомизация</h2>
+      <ul>
+      <li><strong>13 полноценных тем дизайна:</strong> Aurora, AMOLED, Midnight, Emerald, Sunset, Daylight, Nothing OS, Vinyl Hi-Fi, Editorial Paper, Cyber Terminal, Neo Brutal, Walkman Retro и собственная HSV-палитра со своими обоями.</li>
+      <li><strong>Визуальный конструктор (Студия стиля):</strong> 10 стилей шкалы перемотки, 3 положения полосы перемотки на ПК, плотность списков треков (<code>Компактно / Обычно / Просторно</code>), 9 стилей кнопки Play, 5 анимаций свайпа обложки, настройка шрифтов/скруглений/стекла и «облегчённый режим» для слабых устройств. На Android во вкладке <strong>«Приложение»</strong> добавлено сворачиваемое закреплённое живое превью (с отображением мини-плеера и его кнопок) над областью прокрутки и встроенная карточка предпросмотра прямо в блоке <strong>«Мини-плеер»</strong>.</li>
+      <li><strong>Виджеты и шторка (Android):</strong> 6+ форматов виджетов (включая 1-тап виджет Shazam), плитки в шторке быстрых настроек («Плеер» и «Распознать трек»).</li>
+      <li><strong>Плотность списков треков (Desktop)</strong> — <code>Студия стиля → Стиль плиток треков</code>: 3 пресета (<strong>Компактно / Обычно / Просторно</strong>).</li>
+      <li><strong>Скриншот-пример ПК-библиотеки (внимание):</strong> на текущем файле <code>assets/screenshots/desktop-library.png</code> присутствуют старые тестовые записи («Artist A - Song One», плейлист «1»). Будет переснят на чистой медиатеке в следующем цикле оформления.</li>
+      </ul>
+      <img class="shot-wide" src="assets/screenshots/desktop-library.png" alt="TuneArk Desktop (пример интерфейса, есть тестовые треки)" loading="lazy">
+      <h2 id="трансляция-яндекс-станция-google-cast-и-dlna">Трансляция: Яндекс Станция, Google Cast и DLNA</h2>
+      <ul>
+      <li><strong>Единые плитки «Где играет»</strong> — одна карточка на колонку/ТВ с выбором протокола (<strong>Glagol / Google Cast / DLNA</strong>) без дублей и плавной передачей позиции.</li>
+      <li><strong>Яндекс Станция (Glagol) и изолированная громкость Cast</strong> — проверка фактического запуска потока при трансляции на колонку и отдельная громкость Cast, не перезаписывающая локальный уровень устройства/ПК.</li>
+      <li><strong>Google Cast на Desktop</strong> — локальный защищённый HTTP-сервер раздаёт трек и обложку (с проверкой IP приёмника и TTL), а нижняя панель/сцена/компактное окно показывают живой статус Cast (пауза, перемотка, громкость, переключение треков и автопереход).</li>
+      <li><strong>Яндекс Станция: нативная стереопара</strong> — (1) соберите стереопару в приложении «Дом с Алисой» из двух одинаковых Яндекс Станций (Яндекс назначит ведущую и ведомую и разведёт каналы Л/П); (2) подключите телефон/ПК и обе колонки к одной сети Wi-Fi; (3) в TuneArk откройте <strong>Настройки колонки</strong> (или экран трансляции на Яндекс Станцию) и войдите в тот же аккаунт Яндекса — появятся бейджи «Ведущая» / «Ведомая» и счётчик распознанных колонок пары в блоке «Маршрутизация стереопары»; (4) выберите <strong>любую</strong> колонку пары на Android или Desktop — при выборе ведомой TuneArk автоматически направит поток на ведущую и покажет уведомление <em>«Звук идёт через ведущую колонку: …»</em>, а обе колонки синхронно сыграют стерео нативно. <em>Примечание:</em> две несвязанные в стереопару колонки (или разные модели) одновременно не объединяются — мульти-каст по Wi-Fi даёт рассинхрон и намеренно не включался.</li>
+      </ul>
+      <h2 id="тексты-песен-караоке-и-shazam">Тексты песен, караоке и Shazam</h2>
+      <ul>
+      <li><strong>Синхронные `.lrc`-тексты и перевод (строго по нажатию)</strong> — загрузка через <code>lrclib.net</code>, ручной поиск и закрепление нужной версии, сдвиг тайминга <code>±0.5с</code>, режимы <strong>Оригинал / Перевод / Оба</strong> (для синхронных и обычных текстов), локальный sidecar-кэш v2, ручной импорт <code>.lrc</code>/<code>.txt</code>-переводов, BYOK-провайдеры (<strong>OpenAI-compatible / DeepL / LibreTranslate</strong>, ключи хранятся только локально и не синхронизируются), а на Android (<code>app.tuneark</code>) — дополнительно <strong>офлайн ML Kit</strong>. Неофициальный <code>translate.googleapis.com</code> полностью удалён.</li>
+      <li><strong>Ночная AI-студия караоке (Desktop)</strong> — подготовка и редактирование текстов прямо в приложении.</li>
+      <li><strong>Shazam и `Bot Inbox`</strong> — встроенное распознавание (включая автотеги неизвестных треков), Share Sheet без лишних разрешений и опциональный <code>NotificationListenerService</code> для автоматической отправки найденных в Shazam песен в <code>Bot Inbox</code>.</li>
+      </ul>
+      <h2 id="синхронизация-e2ee-и-telegram-бот">Синхронизация, E2EE и Telegram-бот</h2>
+      <ul>
+      <li><strong>LAN Wi-Fi Sync</strong> — прямое зашифрованное (<code>ECDH P-256 + AES-256-GCM</code>) копирование треков, плейлистов и <code>.lrc</code> между телефоном, ПК и ТВ в локальной сети.</li>
+      <li><strong>E2EE-облако</strong> — опциональная сквозная синхронизация через WebDAV (например, Яндекс.Диск) или self-hosted сервер (на сервер уходит только шифртекст). Поддерживаются:</li>
+      <li><strong>Изоляция локальных плейлистов устройства</strong> — плейлисты локальных файлов (<code>local_library</code>, <code>desktop_local</code>, <code>local_dir_*</code>) остаются строго на своём устройстве и не смешиваются/не удаляются при облачной синхронизации.</li>
+      <li><strong>Выбор при первом входе</strong> — если в облаке и на устройстве уже есть разные плейлисты, приложение показывает счётчики и предлагает выбор: <strong>«Загрузить из облака (сохранив лайки)»</strong> (по умолчанию) или <strong>«Объединить всё»</strong>.</li>
+      <li><strong>Ключ восстановления (Recovery Key) и смена пароля E2EE</strong> — кнопка <strong>«Ключ и пароль E2EE»</strong> / <strong>«Пароль и ключ E2EE»</strong> на Android и Desktop позволяет посмотреть/скопировать Recovery Key (если он сохранён на этом устройстве), сменить пароль шифрования (не связан с паролем Telegram) и выпустить новый Recovery Key атомарно (<code>/v1/auth/key-bundle</code>).</li>
+      <li><strong>Настраиваемый интервал и автосинк при лайке</strong> — выбор пресета (<code>Вручную / 15м / 30м / 1ч / 3ч / 6ч / 12ч / 24ч</code>) или произвольного значения в минутах (<code>≥15</code> на Android, <code>≥5</code> на Desktop) и отдельный переключатель <strong>«Автосинк при лайке / дизлайке»</strong> (с объединением быстрых нажатий через ~5 сек и учётом режима «Только Wi-Fi» на Android). На ПК периодическая проверка также автоматически доотправляет отложенные правки после временного сбоя сети.</li>
+      <li><strong>Общая «Волна дня» (E2EE, по выбору)</strong> — по умолчанию выключена (подборка формируется локально на каждом устройстве). При включении <strong>«Общая «Волна дня» (E2EE)»</strong> в настройках облака телефон, ПК и ТВ получают единую подборку дня (<code>dailyMix.items</code> + <code>dateKey</code>), при этом локальная история прослушиваний остаётся строго на устройстве.</li>
+      <li><strong>Telegram-бот (`@tunearkbot`)</strong> — пересылка ссылок, аудиофайлов, голосовых и кружков прямо в медиатеку (<code>Bot Inbox</code>). На ПК карточка показывает живой статус подключения без нерабочего переключателя при облачном входе. Все результаты OCR по скриншотам (даже 1 строка) и подписи к фото/видео теперь запрашивают явное подтверждение <strong>`[✅ Добавить / ❌ Отмена]`</strong> и не попадают в медиатеку случайно; в ответе <code>/start login_</code> бот сразу подсказывает следующий шаг для нового и существующего аккаунта, а экран входа показывает 3 шага и ошибку сети после 3 неудачных проверок.</li>
+      </ul>
+      <h2 id="отличия-редакций">Отличия редакций</h2>
+      <ul>
+      <li><strong>TuneArk Full (Android APK):</strong> все функции, импорт из сервисов, автосинхронизация, Audio Healer, PEQ/AutoEQ, Cast/Glagol/DLNA, LAN/E2EE sync.</li>
+      <li><strong>TuneArk Player (RuStore, `ru.tuneark.player`):</strong> полноценный офлайн &amp; Hi-Fi плеер без экстракторов и VPN — 10-полосный ISO PEQ + пресеты AutoEQ + импорт EqualizerAPO <code>.txt</code>, ReplayGain, умный кроссфейд (0–12 с), пропуск тишины, «Стоп после текущего», OpenSubsonic/Navidrome (полная коллекция и лайки), Jellyfin (вход/API-ключ, плейлисты и коллекция), двусторонний LAN Wi-Fi Sync, экспорт и восстановление бэкапов JSON (M3U8-экспорт), локальные <code>.lrc</code> и встроенные тексты офлайн (+ сдвиг <code>±0.5 с</code> и ручной поиск LRCLIB при включённой опции), честный визуальный Shuffle, единый подсчёт «Избранного», 13 тем с выбором акцента Custom, выборочный импорт по папкам (SAF, <code>.cue</code>/<code>.m3u8</code>), добровольный экспорт очищенной диагностики ZIP, 0 рекламы, 0 подписок, 0 трекеров.</li>
+      <li><strong>TuneArk TV (`app.tuneark.tv`):</strong> отдельное Leanback-приложение под пульт, раздел «Любимые», QR-вход прямо на пустой главной, мгновенный стриминг облачной очереди (сначала быстрый поиск совпадения в OpenSubsonic/Navidrome <code>±2 с</code>, затем подбор потока с таймаутом 45 с; при ошибке ручного выбора не перескакивает молча), вкладка «Текст», отступ результатов поиска под экранную клавиатуру, защита от фонового FGS-краша на Android 15+, приём трансляций.</li>
+      <li><strong>TuneArk Desktop (Win / macOS / Linux):</strong> <code>libmpv</code>, Drag-and-Drop, Студия стиля, Компактный режим (<code>Ctrl+Shift+M</code>), AI-караоке, виджет, MPRIS2 (Linux), Google Cast с обложками.</li>
+      <li><strong>iPhone PWA:</strong> веб-приложение без App Store (локальные файлы + Navidrome / OpenSubsonic).</li>
+      </ul>
+      <h2 id="частые-вопросы-и-решение-проблем-faq">Частые вопросы и решение проблем (FAQ)</h2>
+      <ul>
+      <li><strong>Нужны ли аккаунт, облако или Telegram?</strong> Нет — TuneArk полностью работает локально и без регистрации.</li>
+      <li><strong>Почему часть треков из ВК не скачивается?</strong> Правообладатель мог ограничить доступ к записи; Audio Healer пытается подобрать замену автоматически.</li>
+      <li><strong>На macOS появилось окно «заблокировано при попытке внести изменения в приложения»?</strong> Откройте <em>Системные настройки → Конфиденциальность и безопасность → Управление приложениями</em> и разрешите <code>TuneArk</code>.</li>
+      <li><strong>После «Импорт по папкам» добавилась вся музыка с телефона?</strong> В новых версиях открывается выбор: «Выбрать папку…» (добавит только выбранную папку через SAF) или «Сканировать всё устройство».</li>
+      <li><strong>Синхронизируются ли лайки, дизлайки и Music Assistant между устройствами?</strong> Да — при входе через Telegram/E2EE облако лайки и дизлайки (включая скрытых артистов) синхронизируются с разрешением конфликтов по времени (<code>LWW</code>), на Desktop включена отложенная автоотправка изменений, а <strong>Music Assistant (`:8095`)</strong> автоматически находится в локальной сети (<code>Найти MA в сети</code> рядом с адресом OpenSubsonic) и при включении опции «Синхронизировать ключи сервисов» передаётся в зашифрованном E2EE-хранилище.</li>
+      <li><strong>Что нового в `v2.3.0`?</strong> Поддержка <strong>Jellyfin</strong> (Android и Desktop), пресеты <strong>Navidrome</strong>, скробблинг <strong>Last.fm / ListenBrainz</strong> на ПК, ленивое обновление потоков <strong>Bandcamp</strong>, <strong>30-секундный стартовый экран</strong> без лишнего шума, разделение Windows на <strong>Setup (`.exe`) и Portable (`.zip` с `portable.flag`)</strong>, двуязычный лендинг <code>RU / EN</code> с автоопределением ОС и основа локализации <code>values-en</code>. Плюс мгновенный старт стриминга на Android TV (таймаут 45 с и отступы под клавиатуру), автопоиск Music Assistant в локальной подсети <code>/24</code>, исправление отступа IME на Android 15+ и полировка RuStore Lite.</li>
+      <li><strong>При обновлении с `&lt;= v2.2.18` пишет «Подпись APK не совпадает» — что делать?</strong> Начиная с <code>v2.3.0</code> Android и Android TV подписываются постоянным релизным ключом. Это разовый переход: сделайте резервную копию (E2EE-синхронизация или экспорт JSON), удалите старую версию, установите <code>v2.3.0</code> и восстановите копию. Дальнейшие обновления будут ставиться поверх автоматически.</li>
+      <li><strong>Где следить за релизами, оставить отзыв и поддержать проект?</strong> <a href="https://github.com/xardlin/TuneArk/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> · <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a> · Telegram-бот <code>@tunearkbot</code>. В редакциях <strong>Desktop</strong> и <strong>Android Full</strong> есть ненавязчивые ссылки для обратной связи и звезды GitHub (<code>★</code>) (в RuStore <code>TuneArk Player</code> и TV их нет).</li>
+      <li><strong>Есть ли выбор языка интерфейса?</strong> Да (в разработке для следующего релиза): мгновенное переключение <strong>Auto / Русский / English</strong> в настройках на Android, RuStore Player, Android TV и Desktop (единый движок с заделом под расширение до 10+ языков). На Android главная, импорт, плейлисты, плеер/PEQ, студия стиля и хаб настроек уже переведены на английский.</li>
+      </ul>
     </main>
     <footer>Единый источник истины: <a href="FEATURES_RU.md">docs/FEATURES_RU.md</a> · без аналитики, CDN и cookie.</footer>
   </div>
-  <script>
-    (function () {
-      const root = document.getElementById("doc");
-      function safeUrl(raw) {
-        const u = (raw || "").trim();
-        if (u.startsWith("https://") || u.startsWith("http://") || u.startsWith("#") || /^[a-zA-Z0-9._/-]+$/.test(u)) return u;
-        return "#";
-      }
-      function slug(text) {
-        return text.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
-      }
-      function appendInline(el, text) {
-        const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*[^*]+\*)/g;
-        let last = 0, m;
-        while ((m = re.exec(text)) !== null) {
-          if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
-          const tok = m[0];
-          if (tok.startsWith("**")) {
-            const s = document.createElement("strong"); s.textContent = tok.slice(2, -2); el.appendChild(s);
-          } else if (tok.startsWith("`")) {
-            const c = document.createElement("code"); c.textContent = tok.slice(1, -1); el.appendChild(c);
-          } else if (tok.startsWith("[")) {
-            const br = tok.indexOf("](");
-            const a = document.createElement("a");
-            a.textContent = tok.slice(1, br);
-            a.href = safeUrl(tok.slice(br + 2, -1));
-            el.appendChild(a);
-          } else {
-            const em = document.createElement("em"); em.textContent = tok.slice(1, -1); el.appendChild(em);
-          }
-          last = re.lastIndex;
-        }
-        if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
-      }
-      function render(md) {
-        root.textContent = "";
-        const lines = md.replace(/\r\n/g, "\n").split("\n");
-        let list = null, table = null, tbody = null, shotRow = null;
-        function flush() { list = null; table = null; tbody = null; }
-        for (const raw of lines) {
-          const line = raw.trim();
-          if (!line || line === "---" || line === "</p>" || line.startsWith("<p align=")) {
-            if (line === "</p>") shotRow = null;
-            flush(); continue;
-          }
-          if (line.startsWith("<img ")) {
-            const src = (line.match(/src="([^"]+)"/) || [])[1];
-            const alt = (line.match(/alt="([^"]*)"/) || [])[1] || "";
-            if (src) {
-              const img = document.createElement("img");
-              img.src = safeUrl(src); img.alt = alt; img.loading = "lazy";
-              if (src.includes("desktop-")) { img.className = "shot-wide"; root.appendChild(img); }
-              else {
-                if (!shotRow) { shotRow = document.createElement("div"); shotRow.className = "shots"; root.appendChild(shotRow); }
-                shotRow.appendChild(img);
-              }
-            }
-            continue;
-          }
-          if (line.startsWith("<p ")) continue;
-          if (line.startsWith("|")) {
-            if (/^\|[\s:|-]+\|$/.test(line)) continue;
-            const cells = line.slice(1, -1).split("|").map(s => s.trim());
-            if (!table) {
-              const wrap = document.createElement("div"); wrap.className = "table-wrap";
-              table = document.createElement("table");
-              const thead = document.createElement("thead"); const tr = document.createElement("tr");
-              cells.forEach(c => { const th = document.createElement("th"); appendInline(th, c); tr.appendChild(th); });
-              thead.appendChild(tr); table.appendChild(thead);
-              tbody = document.createElement("tbody"); table.appendChild(tbody);
-              wrap.appendChild(table); root.appendChild(wrap);
-            } else {
-              const tr = document.createElement("tr");
-              cells.forEach(c => { const td = document.createElement("td"); appendInline(td, c); tr.appendChild(td); });
-              tbody.appendChild(tr);
-            }
-            continue;
-          }
-          table = null; tbody = null;
-          if (line.startsWith("# ") || line.startsWith("## ")) {
-            flush();
-            const isH2 = line.startsWith("## ");
-            const h = document.createElement(isH2 ? "h2" : "h1");
-            const txt = line.replace(/^#+\s+/, "");
-            h.id = slug(txt); appendInline(h, txt); root.appendChild(h); continue;
-          }
-          if (line.startsWith("> ")) {
-            flush(); const bq = document.createElement("blockquote"); appendInline(bq, line.slice(2)); root.appendChild(bq); continue;
-          }
-          if (line.startsWith("- ") || /^\d+\.\s+/.test(line)) {
-            const ordered = /^\d+\.\s+/.test(line);
-            const tag = ordered ? "OL" : "UL";
-            if (!list || list.tagName !== tag) { list = document.createElement(tag.toLowerCase()); root.appendChild(list); }
-            const li = document.createElement("li");
-            appendInline(li, ordered ? line.replace(/^\d+\.\s+/, "") : line.slice(2));
-            list.appendChild(li); continue;
-          }
-          flush();
-          const p = document.createElement("p"); appendInline(p, line); root.appendChild(p);
-        }
-      }
-      fetch("FEATURES_RU.md").then(r => {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const contentType = (r.headers.get("content-type") || "").toLowerCase();
-        if (contentType.includes("text/html")) {
-          throw new Error("Unexpected HTML content-type: " + contentType);
-        }
-        return r.text();
-      }).then(text => {
-        const trimmed = text.replace(/^\uFEFF/, "").trimStart().toLowerCase();
-        if (trimmed.startsWith("<!doctype") || trimmed.startsWith("<html")) {
-          throw new Error("Unexpected HTML body for FEATURES_RU.md");
-        }
-        render(text);
-      }).catch(() => {
-        root.textContent = "";
-        const h1 = document.createElement("h1");
-        h1.textContent = "Справочник временно недоступен";
-        const p = document.createElement("p");
-        p.textContent = "Не удалось загрузить файл FEATURES_RU.md (сервер вернул ошибку или HTML-страницу вместо Markdown). Воспользуйтесь прямыми ссылками:";
-        const ul = document.createElement("ul");
-        const items = [
-          { label: "Открыть FEATURES_RU.md на этом сайте", href: "FEATURES_RU.md", ext: false },
-          { label: "Открыть FEATURES_RU.md на GitHub", href: "https://github.com/xardlin/TuneArk/blob/main/docs/FEATURES_RU.md", ext: true },
-          { label: "Главная страница (RU)", href: "index.html", ext: false },
-          { label: "English landing page (EN)", href: "index.html?lang=en", ext: false }
-        ];
-        items.forEach(item => {
-          const li = document.createElement("li");
-          const a = document.createElement("a");
-          a.href = item.href;
-          a.textContent = item.label;
-          if (item.ext) {
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
-          }
-          li.appendChild(a);
-          ul.appendChild(li);
-        });
-        root.appendChild(h1);
-        root.appendChild(p);
-        root.appendChild(ul);
-      });
-    })();
-  </script>
   <script src="assets/lightbox.js?v=20261230c" defer></script>
 </body>
 </html>
