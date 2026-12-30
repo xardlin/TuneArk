@@ -79,13 +79,23 @@
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
 
     /* visual-enriched */
-    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
-    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
-    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
-    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
-    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    .shot-hero { margin:20px 0 6px; padding:10px; border:1px solid var(--border); border-radius:16px; background:rgba(10,15,28,.65); }
+    .shot-hero img { width:100%; height:auto; border-radius:10px; display:block; }
+    .shot-hero figcaption { margin-top:8px; font-size:13px; color:var(--muted); text-align:center; line-height:1.4; }
+    .phone-split { display:grid; grid-template-columns:minmax(0,1fr) 230px; gap:24px; align-items:center; margin-top:26px; padding-top:16px; border-top:1px solid var(--border); }
+    .phone-split-body > h2:first-child { margin-top:0; padding-top:0; border-top:none; }
+    .phone-frame { margin:0; padding:8px; border:1px solid var(--border); border-radius:20px; background:rgba(10,15,28,.7); }
+    .phone-frame img { width:100%; height:auto; border-radius:14px; display:block; }
+    .phone-frame figcaption { margin-top:8px; font-size:12px; color:var(--muted); text-align:center; line-height:1.35; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual.steps-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
     ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
     ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
+    @media (max-width:680px) {
+      ol.steps-visual, ol.steps-visual.steps-3 { grid-template-columns:1fr; }
+      .phone-split { grid-template-columns:1fr; }
+      .phone-frame { max-width:280px; margin:0 auto; }
+    }
   </style>
 </head>
 <body>
@@ -102,17 +112,17 @@
       <h1>Как включить свою музыку на Яндекс Станции и стереопаре</h1>
       <p>TuneArk позволяет передавать локальные файлы, треки с домашних серверов (Navidrome, Jellyfin), интернет-радио и подкасты на Яндекс Станции напрямую по Wi-Fi через протокол Glagol — с Android и Windows/macOS/Linux.</p>
       <div class="note">Неподдерживаемая мульти-группа: две несвязанные между собой колонки не объединяются по Wi-Fi во избежание рассинхрона. Для стерео используйте штатную стереопару в приложении «Дом с Алисой».</div>
-            <div class="shot-grid">
-        <figure class="shot"><img src="../assets/guides/yandex-station-glagol-cast.webp" alt="Окно выбора Яндекс Станции и трансляции по Glagol в TuneArk" loading="lazy"><figcaption>Окно «Трансляция и вывод звука»: Станция Яндекс (Glagol) и DLNA / Cast / ТВ</figcaption></figure>
-        <figure class="shot"><img src="../assets/screenshots/phone-player.png" alt="Плеер TuneArk на Android" loading="lazy"><figcaption>Управление воспроизведением и очередью прямо со смартфона</figcaption></figure>
-      </div>
+      <figure class="shot-hero"><img src="../assets/guides/yandex-station-glagol-cast.webp" alt="Окно выбора Яндекс Станции и трансляции по Glagol в TuneArk" loading="lazy"><figcaption>Окно «Трансляция и вывод звука»: Станция Яндекс (Glagol) и DLNA / Cast / ТВ</figcaption></figure>
       <h2>Подключение за 3 шага</h2>
-      <ol class="steps-visual">
+      <ol class="steps-visual steps-3">
         <li><strong>Подключитесь к одной сети Wi-Fi.</strong> Телефон или компьютер и Яндекс Станция должны находиться в одной локальной сети.</li>
         <li><strong>Авторизуйтесь в настройках колонки.</strong> В TuneArk откройте раздел «Сеть и Cast» и войдите в аккаунт Яндекса для обнаружения колонок и получения локальных токенов Glagol.</li>
         <li><strong>Выберите колонку или стереопару.</strong> Нажмите на кнопку вывода звука и выберите нужную Станцию. При выборе ведомой колонки стереопары TuneArk сам направит поток на ведущую.</li>
       </ol>
-      <h2>Частые вопросы</h2>
+      
+      <div class="phone-split">
+        <div class="phone-split-body">
+          <h2>Частые вопросы</h2>
       <details open>
         <summary>Можно ли включить свою музыку с ПК на Яндекс Станции без подписки?</summary>
         <p>Да, TuneArk передаёт ваши локальные файлы (а также потоки Subsonic, радио и подкасты) напрямую по локальной сети Wi-Fi через протокол Glagol.</p>
@@ -121,6 +131,9 @@
         <summary>Работает ли стереопара из двух Яндекс Станций?</summary>
         <p>Да, если две одинаковые Станции объединены в стереопару в приложении «Дом с Алисой». TuneArk автоматически распознаёт ведущую и ведомую колонки и перенаправляет поток на ведущую.</p>
       </details>
+        </div>
+        <figure class="phone-frame"><img src="../assets/screenshots/phone-player.png" alt="Плеер TuneArk на Android" loading="lazy"><figcaption>Управление воспроизведением и очередью прямо со смартфона</figcaption></figure>
+      </div>
       <div class="links">
         <a href="android-tv-music-player.html">Android TV →</a>
         <a href="flac-player-android.html">FLAC и PEQ →</a>

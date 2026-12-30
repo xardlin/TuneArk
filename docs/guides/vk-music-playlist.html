@@ -91,13 +91,23 @@
     footer { margin-top:24px; color:var(--muted); font-size:13px; text-align:center; }
 
     /* visual-enriched */
-    .shot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:20px 0; }
-    .shot { margin:0; padding:10px; border:1px solid var(--border); border-radius:14px; background:rgba(10,15,28,.65); display:flex; flex-direction:column; gap:8px; }
-    .shot img { width:100%; max-height:420px; object-fit:contain; border-radius:10px; background:#050810; display:block; }
-    .shot figcaption { font-size:12.5px; color:var(--muted); text-align:center; line-height:1.4; }
-    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:14px 0 6px; }
+    .shot-hero { margin:20px 0 6px; padding:10px; border:1px solid var(--border); border-radius:16px; background:rgba(10,15,28,.65); }
+    .shot-hero img { width:100%; height:auto; border-radius:10px; display:block; }
+    .shot-hero figcaption { margin-top:8px; font-size:13px; color:var(--muted); text-align:center; line-height:1.4; }
+    .phone-split { display:grid; grid-template-columns:minmax(0,1fr) 230px; gap:24px; align-items:center; margin-top:26px; padding-top:16px; border-top:1px solid var(--border); }
+    .phone-split-body > h2:first-child { margin-top:0; padding-top:0; border-top:none; }
+    .phone-frame { margin:0; padding:8px; border:1px solid var(--border); border-radius:20px; background:rgba(10,15,28,.7); }
+    .phone-frame img { width:100%; height:auto; border-radius:14px; display:block; }
+    .phone-frame figcaption { margin-top:8px; font-size:12px; color:var(--muted); text-align:center; line-height:1.35; }
+    ol.steps-visual { list-style:none; counter-reset:step; padding:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0 6px; }
+    ol.steps-visual.steps-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
     ol.steps-visual li { counter-increment:step; margin:0; padding:14px 14px 14px 48px; position:relative; border:1px solid var(--border); border-radius:12px; background:rgba(10,15,28,.55); font-size:14px; }
     ol.steps-visual li::before { content:counter(step); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#06101f; font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
+    @media (max-width:680px) {
+      ol.steps-visual, ol.steps-visual.steps-3 { grid-template-columns:1fr; }
+      .phone-split { grid-template-columns:1fr; }
+      .phone-frame { max-width:280px; margin:0 auto; }
+    }
   </style>
 </head>
 <body>
@@ -114,10 +124,7 @@
       <h1>Как перенести и сохранить плейлист из ВК Музыки</h1>
       <p>Плейлист — это список музыкальных композиций и их порядок. В этом руководстве разберём, как сохранить структуру плейлиста ВК Музыки, перенести список треков в TuneArk и чем резервное копирование отличается от скачивания аудиофайлов.</p>
       <div class="note">TuneArk — независимое приложение, не являющееся официальным продуктом ВКонтакте или VK Музыки. Названия сервисов используются исключительно в информационных целях.</div>
-            <div class="shot-grid">
-        <figure class="shot"><img src="../assets/guides/vk-music-playlist-import-tuneark.webp" alt="Раздел импорта плейлистов Я.Музыка, ВКонтакте, Звук и Spotify в TuneArk" loading="lazy"><figcaption>Единый экран импорта: Я.Музыка, ВКонтакте, Звук, Spotify и свой сервер</figcaption></figure>
-        <figure class="shot"><img src="../assets/screenshots/desktop-library.png" alt="Медиатека TuneArk на компьютере" loading="lazy"><figcaption>Синхронизация структуры плейлистов и поиск по всей коллекции</figcaption></figure>
-      </div>
+      <figure class="shot-hero"><img src="../assets/guides/vk-music-playlist-import-tuneark.webp" alt="Раздел импорта плейлистов Я.Музыка, ВКонтакте, Звук и Spotify в TuneArk" loading="lazy"><figcaption>Единый экран импорта: Я.Музыка, ВКонтакте, Звук, Spotify и свой сервер</figcaption></figure>
       <h2>Пошаговый перенос и резервная копия</h2>
       <ol class="steps-visual">
         <li><strong>Откройте вкладку «Импорт».</strong> В TuneArk выберите раздел импорта плейлистов на Android или ПК.</li>
@@ -135,6 +142,7 @@
           <tr><td>Скачивание аудиофайлов</td><td>Отдельные медиафайлы на диске устройства</td></tr>
         </tbody>
       </table>
+      <figure class="shot-hero"><img src="../assets/screenshots/desktop-library.png" alt="Медиатека TuneArk на компьютере" loading="lazy"><figcaption>Синхронизация структуры плейлистов и поиск по всей коллекции</figcaption></figure>
       <h2>Частые вопросы</h2>
       <details open>
         <summary>Можно ли скачать музыку из ВК через TuneArk?</summary>
