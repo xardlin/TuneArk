@@ -328,7 +328,7 @@
         <summary data-i18n="faq2Q">Windows: Portable или Setup? Что делать с SmartScreen?</summary>
         <div class="acc-body" data-i18n-html="faq2A">
           <p><strong>Setup.exe</strong> устанавливает программу штатно и хранит данные в <code>%APPDATA%\TuneArk</code>. <strong>Portable.zip</strong> содержит маркер <code>portable.flag</code> и держит библиотеку и кеш рядом с приложением в <code>./data/</code> — удобно для флешки.</p>
-          <p>Сборка не имеет дорогого EV-сертификата Microsoft, поэтому Windows SmartScreen может показать предупреждение. Сверьте хеш по <code>SHA256SUMS.txt</code> и нажмите «Подробнее → Выполнить в любом случае».</p>
+          <p>Сборка пока не имеет дорогого EV-сертификата Microsoft, поэтому Windows SmartScreen может показать предупреждение о неизвестном издателе. Сверьте SHA-256 с <a href="https://github.com/xardlin/TuneArk/releases/download/v2.5.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer"><code>SHA256SUMS.txt</code></a> в PowerShell: <code>Get-FileHash .\TuneArk-v2.5.0-Windows-x64-Setup.exe -Algorithm SHA256</code>, затем нажмите «Подробнее → Выполнить в любом случае».</p>
         </div>
       </details>
 
@@ -463,7 +463,7 @@
         faq1Q: "30-second quick start",
         faq1A: "<p>On first launch, TuneArk shows a single minimal screen: pick a <strong>local folder</strong>, tap <strong>playlist import</strong>, connect a <strong>home server</strong> (Navidrome / Jellyfin), or skip.</p><p>Advanced tools (scrobbling, themes, VPN/proxy, cloud sync) stay tucked inside settings tabs so the first screen never feels bloated. UI supports <strong>10 languages</strong> (RU, EN, ES, PT-BR, DE, FR, TR, ZH-Hans, JA, KO).</p>",
         faq2Q: "Windows: Portable vs Setup? SmartScreen tip",
-        faq2A: "<p><strong>Setup.exe</strong> installs normally and stores data in <code>%APPDATA%\\TuneArk</code>. <strong>Portable.zip</strong> ships with <code>portable.flag</code> and keeps your library and cache beside the app in <code>./data/</code>.</p><p>Because unsigned builds lack an EV certificate, Windows SmartScreen may show a prompt. Verify the file hash in <code>SHA256SUMS.txt</code>, then choose \"More info → Run anyway\".</p>",
+        faq2A: "<p><strong>Setup.exe</strong> installs normally and stores data in <code>%APPDATA%\\TuneArk</code>. <strong>Portable.zip</strong> ships with <code>portable.flag</code> and keeps your library and cache beside the app in <code>./data/</code>.</p><p>Because unsigned builds lack an EV certificate, Windows SmartScreen may show an unknown-publisher prompt. Verify SHA-256 against <a href=\"https://github.com/xardlin/TuneArk/releases/download/v2.5.0/SHA256SUMS.txt\" target=\"_blank\" rel=\"noopener noreferrer\"><code>SHA256SUMS.txt</code></a> in PowerShell: <code>Get-FileHash .\\TuneArk-v2.5.0-Windows-x64-Setup.exe -Algorithm SHA256</code>, then choose \"More info → Run anyway\".</p>",
         faq3Q: "Upgrading from &le; v2.2.18 to v2.5.0 (signature mismatch)",
         faq3A: "<p>Starting with <strong>v2.3.0</strong>, Android and Android TV use a permanent release signing key. Upgrading over older beta builds (&le; v2.2.18) requires a one-time move:</p><p>1) Back up (E2EE sync or JSON export) → 2) uninstall the old version → 3) install v2.5.0 → 4) restore. Future updates install smoothly in place.</p>",
         faq4Q: "Navidrome, Jellyfin, Last.fm & ListenBrainz",
