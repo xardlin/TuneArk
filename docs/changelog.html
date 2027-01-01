@@ -115,9 +115,32 @@
       <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
     </aside>
 
+    <article class="release" id="v2.6.2">
+      <div class="rel-head">
+        <h2>v2.6.2 <span class="badge">Latest</span></h2>
+        <time datetime="2027-01-01">2027-01-01</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li><strong>«Другие версии любимого»:</strong> добавлена кнопка «Перемешать» рядом с «Обновить» на Android и Desktop, исправлены пропуски треков (фильтрация неиграбельных заглушек, очистка суффиксов при поиске, резервный поиск YouTube и дедупликация кандидатов на Desktop).</li>
+          <li><strong>Надёжность Android и E2EE:</strong> устранён фоновый ANR `SaveWaveMediaService` на планшетах и Android 9, добавлена опциональная (выключена по умолчанию) синхронизация ключей сервисов через Telegram E2EE.</li>
+          <li><strong>Режим плеера и модули (локально для устройства):</strong> три пресета («Полный», «Локальный плеер», «Строго офлайн») и 5 переключателей возможностей без синхронизации в облако; фоновые воркеры (`DailyMixRefreshWorker`, `CloudSyncWorker`, `PlaylistAutoSyncWorker`) корректно останавливаются без удаления данных.</li>
+          <li><strong>TuneArk Player (~4.17 МБ, RuStore):</strong> виртуальные CUE-треки, фоновый скан ReplayGain (`MediaCodec` + BS.1770), умные плейлисты, офлайн-редактор метаданных в базе TuneArk, локальная статистика и переключатели Audio Offload / Bluetooth auto-resume.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li><strong>Alternate Versions Mix:</strong> added Shuffle button next to Refresh on Android &amp; Desktop, fixed skipping (filters unstreamable stubs, strips synthetic suffixes for search, YouTube fallback, Desktop candidate deduplication).</li>
+          <li><strong>Android reliability &amp; E2EE:</strong> fixed background `SaveWaveMediaService` ANR on tablets and Android 9, added strict opt-in (default off) Telegram E2EE sync for service credentials.</li>
+          <li><strong>Device-local player modes &amp; modules:</strong> three presets (Full, Clean local, Strict offline) and 5 module toggles stored locally per device (never synced); pauses background workers without deleting keys, backups, or data.</li>
+          <li><strong>TuneArk Player (~4.17 MB, RuStore):</strong> virtual CUE sheets, on-device ReplayGain scanner (`MediaCodec` + BS.1770), smart playlists, offline metadata overrides, local listening stats, and Audio Offload / BT auto-resume toggles.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="release" id="v2.6.1">
       <div class="rel-head">
-        <h2>v2.6.1 <span class="badge">Latest</span></h2>
+        <h2>v2.6.1</h2>
         <time datetime="2027-01-01">2027-01-01</time>
       </div>
       <div lang="ru">
