@@ -1,0 +1,14 @@
+name: Идея (Feature request)
+description: Предложить улучшение для TuneArk
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решит
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как должно работать
