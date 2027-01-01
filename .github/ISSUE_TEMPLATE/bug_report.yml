@@ -1,0 +1,40 @@
+name: Ошибка (Bug report)
+description: Сообщить о сбое в TuneArk (Android / Desktop)
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Android (телефон / планшет)
+        - Android TV
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия TuneArk
+      placeholder: "v2.6.1"
+    validations:
+      required: true
+  - type: input
+    id: device_model
+    attributes:
+      label: Устройство / модель Yandex Station (опционально)
+      placeholder: "Например: OnePlus 15, macOS M4 Air, Станция Мини 2 (прошивка...)"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Что вы делали и что случилось
+      placeholder: "1. Открыл «Добавить музыку»...\n2. Ожидал..., а получил..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Пакет диагностики или лог (без токенов и паролей)
+      description: Не прикладывайте ключи доступа и ссылки подписок.
