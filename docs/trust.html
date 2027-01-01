@@ -7,9 +7,9 @@
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/tuneark-avatar.png">
   <link rel="canonical" href="https://tuneark.app/trust">
-  <meta name="description" content="SHA-256 контрольные суммы TuneArk v2.5.1 (и архив Linux v2.5.0), статус VirusTotal, замер сетевых соединений и памяти Windows Desktop, честная модель угроз E2EE.">
+  <meta name="description" content="SHA-256 контрольные суммы TuneArk v2.6.0, статус VirusTotal, замер сетевых соединений и памяти Windows Desktop, честная модель угроз E2EE.">
   <meta property="og:url" content="https://tuneark.app/trust">
-  <meta property="og:title" content="TuneArk — Центр доверия (v2.5.1)">
+  <meta property="og:title" content="TuneArk — Центр доверия (v2.6.0)">
   <meta property="og:description" content="Контрольные суммы SHA-256, наблюдаемые сетевые подключения и описание E2EE-криптографии без маркетинговых обещаний.">
   <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
   <style>
@@ -123,27 +123,27 @@
   <main>
     <div lang="ru">
       <h1>Центр доверия и проверка сборок</h1>
-      <p class="lead">Актуально для <strong>TuneArk v2.5.1</strong> (30 декабря 2026 г.). Исходный код полного приложения сейчас ведётся приватно — здесь собраны проверяемые факты, хеши файлов, реальный замер сетевых подключений, честный разбор памяти Desktop и модель угроз E2EE.</p>
+      <p class="lead">Актуально для <strong>TuneArk v2.6.0</strong> (1 января 2027 г.). Исходный код полного приложения сейчас ведётся приватно — здесь собраны проверяемые факты, хеши файлов, реальный замер сетевых подключений, честный разбор памяти Desktop и модель угроз E2EE.</p>
       <div class="notice"><strong>Публичный репозиторий = витрина и бинарники.</strong> Репозиторий <code>xardlin/TuneArk</code> содержит документацию, скриншоты и релизные сборки (не весь исходный код). Отдельные компоненты Trust Core экспортируются под лицензией GPLv3.</div>
     </div>
     <div lang="en">
       <h1>Trust Center &amp; Binary Verification</h1>
-      <p class="lead">Current for <strong>TuneArk v2.5.1</strong> (Dec 30, 2026). Full application source is currently private — this page publishes verifiable SHA-256 hashes (VirusTotal scans pending), a scoped runtime network check, an honest Desktop RAM breakdown, and an E2EE threat model.</p>
+      <p class="lead">Current for <strong>TuneArk v2.6.0</strong> (Jan 1, 2027). Full application source is currently private — this page publishes verifiable SHA-256 hashes (VirusTotal scans pending), a scoped runtime network check, an honest Desktop RAM breakdown, and an E2EE threat model.</p>
       <div class="notice"><strong>Public repo = showcase &amp; binaries.</strong> <code>xardlin/TuneArk</code> hosts documentation, screenshots, and release artifacts (not complete app source). Selected Trust Core components are exported under GPLv3.</div>
     </div>
 
     <section class="card">
       <div lang="ru">
-        <h2>1. Контрольные суммы SHA-256 и VirusTotal (v2.5.1)</h2>
-        <p>Шесть артефактов релиза <code>v2.5.1</code> ниже проверены по <code>SHA256SUMS.txt</code> и API GitHub Releases. Пакет Linux <code>.deb</code> приведён из архива <code>v2.5.0</code> — для <code>v2.5.1</code> он не выпускался. Размеры указаны в <code>MiB</code> (1 MiB = 1 048 576 байт); проверка VirusTotal — дополнительный ориентир, а не гарантия безопасности.</p>
+        <h2>1. Контрольные суммы SHA-256 и VirusTotal (v2.6.0)</h2>
+        <p>Контрольные суммы и размеры 7 артефактов <code>v2.6.0</code> заполняются из финального <code>SHA256SUMS.txt</code> после публикации сборки. Предыдущие проверенные хеши (<code>v2.5.1</code>) доступны в истории GitHub Releases. Проверка VirusTotal — дополнительный ориентир, а не гарантия безопасности.</p>
       </div>
       <div lang="en">
-        <h2>1. SHA-256 Checksums &amp; VirusTotal (v2.5.1)</h2>
-        <p>The six <code>v2.5.1</code> artifacts below were verified against <code>SHA256SUMS.txt</code> and the GitHub Releases API. The Linux <code>.deb</code> is an archived <code>v2.5.0</code> artifact; no <code>.deb</code> was published for <code>v2.5.1</code>. Sizes are in <code>MiB</code> (1 MiB = 1,048,576 bytes); VirusTotal scans are pending and serve only as an additional signal.</p>
+        <h2>1. SHA-256 Checksums &amp; VirusTotal (v2.6.0)</h2>
+        <p>Checksums and sizes for the 7 <code>v2.6.0</code> artifacts are populated from the final <code>SHA256SUMS.txt</code> once the build is published. Historical verified hashes (<code>v2.5.1</code>) remain available in GitHub Releases. VirusTotal scans serve only as an additional signal.</p>
       </div>
       <div tabindex="0" role="region" aria-labelledby="vt-caption" class="table-wrapper">
         <table style="--c2:'Платформа / ID';--c3:'Размер';--c4:'SHA-256';--c5:'VirusTotal';">
-          <caption id="vt-caption">TuneArk v2.5.1 — 6 файлов релиза + архивный Linux .deb из v2.5.0 (GitHub Releases)</caption>
+          <caption id="vt-caption">TuneArk v2.6.0 — 7 файлов релиза (GitHub Releases)</caption>
           <thead>
             <tr>
               <th scope="col">Файл</th>
@@ -154,65 +154,65 @@
             </tr>
           </thead>
           <tbody>
-            <!-- v2.5.1 hashes verified from https://github.com/xardlin/TuneArk/releases/download/v2.5.1/SHA256SUMS.txt -->
+            <!-- Exact SHA-256 values and sizes from v2.6.0 SHA256SUMS.txt -->
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.1-Android.apk</code></th>
+              <th scope="row"><code>TuneArk-v2.6.0-Android.apk</code></th>
               <td>Android 8+ (<code>app.tuneark</code>)</td>
-              <td>44.53 MiB</td>
-              <td><code>5ba2e586ce607b022849fe807b9be1fe08220fbb7f68bac07ae58346026986ae</code></td>
+              <td>44.6 МБ</td>
+              <td><code>5575019b168a35d6d538f71e5c82bc0cae5598d80f4c79799c04ef70fe7b6f03</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-Player-RuStore-Lite-v2.5.1.apk</code></th>
+              <th scope="row"><code>TuneArk-Player-RuStore-Lite-v2.6.0.apk</code></th>
               <td>TuneArk Player (<code>ru.tuneark.player</code>, отдельный ключ upload)</td>
-              <td>4.39 MiB</td>
-              <td><code>e5d2f8faaec810833839624489cabb5741b002994af5f28252d953ac5c2e7d53</code></td>
+              <td>4.1 МБ</td>
+              <td><code>625bb2e8026fb464bb81564f488202c4084df021bff134b1e4d33a5605ba7413</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.1-AndroidTV.apk</code></th>
+              <th scope="row"><code>TuneArk-v2.6.0-AndroidTV.apk</code></th>
               <td>Android TV (<code>app.tuneark.tv</code>)</td>
-              <td>28.57 MiB</td>
-              <td><code>af1b6b07c7f400ba4436a7af7982cf3cfb8da3f23ffc3d75aa19e43b3d46d149</code></td>
+              <td>28.3 МБ</td>
+              <td><code>4e6565a8aae9c7dcf1ce2fa5ba02ef466f7f2f02fb566ba99e845e0af7b0d1a7</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.1-Windows-x64-Setup.exe</code></th>
+              <th scope="row"><code>TuneArk-v2.6.0-Windows-x64-Setup.exe</code></th>
               <td>Windows 10/11 Setup (unsigned)</td>
-              <td>86.33 MiB</td>
-              <td><code>ca2a39e432c202733eaddfacc1cbfc16e525285d5a155fdcbe3ab48967575ec0</code></td>
+              <td>86.5 МБ</td>
+              <td><code>f075b354b1c92e5aa93c1c59eeeac0f9f42e085204630005f73bdaf62052d372</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.1-Windows-x64-Portable.zip</code></th>
+              <th scope="row"><code>TuneArk-v2.6.0-Windows-x64-Portable.zip</code></th>
               <td>Windows 10/11 Portable (unsigned)</td>
-              <td>108.39 MiB</td>
-              <td><code>8dcf34fbfb5f0a7ce113ea012dbc8f996fb54ece17d78aab3509c0a6d0f3b390</code></td>
+              <td>108.5 МБ</td>
+              <td><code>ffed942e2bc9d9ffa4816958c49c6267c8162dd40b956535e305f01951ba184e</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.1-macOS-AppleSilicon-arm64.dmg</code></th>
+              <th scope="row"><code>TuneArk-v2.6.0-macOS-AppleSilicon-arm64.dmg</code></th>
               <td>macOS Apple Silicon (<code>app.tuneark.desktop</code>)</td>
-              <td>101.09 MiB</td>
-              <td><code>6ddf49db1144c202f58089c80d436b81181ef7b0f651e8eee8a807cdfb88f6dc</code></td>
+              <td>101.3 МБ</td>
+              <td><code>a8fb730602a5daae5eeeed017f422cb3f5c317e614279da048dc810e47416ed9</code></td>
               <td>PENDING</td>
             </tr>
             <tr>
-              <th scope="row"><code>TuneArk-v2.5.0-Linux-Ubuntu-Debian-amd64.deb</code></th>
-              <td>Linux Ubuntu / Debian x64 (archive v2.5.0; not built for v2.5.1)</td>
-              <td>54.02 MiB</td>
-              <td><code>06bac21079c0dafc5cd03d02340ac20bfece23f90ebe990f23fab3b2c04dcd5c</code></td>
+              <th scope="row"><code>TuneArk-v2.6.0-Linux-Ubuntu-Debian-amd64.deb</code></th>
+              <td>Linux Ubuntu / Debian x64</td>
+              <td>55.5 МБ</td>
+              <td><code>a63449354e327b9ba8fff21d3376ebb44a5b1e496d08c89dae93b7f68127276d</code></td>
               <td>PENDING</td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="notice">
-        <div lang="ru"><strong>Windows SmartScreen:</strong> у сборок Windows пока нет платного OV/EV-сертификата подписи, поэтому SmartScreen может показать предупреждение о неизвестном издателе. Сначала сверьте SHA-256 файла с таблицей выше или <code>SHA256SUMS.txt</code>; мы <strong>не</strong> рекомендуем отключать антивирус. Сборки, доставляемые через RuStore, могут переподписываться сертификатом магазина. Подписанный манифест <code>v2.5.1</code>: <code>release-manifest.json</code> (<code>d515e52b…cef40e0</code>) + ECDSA P-256 подпись <code>release-manifest.json.sig</code> (<code>454b5b39…b4de6c</code>).</div>
-        <div lang="en"><strong>Windows SmartScreen:</strong> Windows binaries are currently unsigned (no OV/EV cert), so SmartScreen may display an unknown-publisher warning. Always verify the SHA-256 hash above or in <code>SHA256SUMS.txt</code> first; we do <strong>not</strong> advise disabling antivirus. Store-delivered RuStore builds may carry store re-signing certificates. Signed <code>v2.5.1</code> manifest: <code>release-manifest.json</code> (<code>d515e52b…cef40e0</code>) + ECDSA P-256 <code>release-manifest.json.sig</code> (<code>454b5b39…b4de6c</code>).</div>
+        <div lang="ru"><strong>Windows SmartScreen:</strong> у сборок Windows пока нет платного OV/EV-сертификата подписи, поэтому SmartScreen может показать предупреждение о неизвестном издателе. Сначала сверьте SHA-256 файла с таблицей выше или <code>SHA256SUMS.txt</code>; мы <strong>не</strong> рекомендуем отключать антивирус. Сборки, доставляемые через RuStore, могут переподписываться сертификатом магазина. Подписанный манифест <code>v2.6.0</code>: <code>release-manifest.json</code> + ECDSA P-256 подпись <code>release-manifest.json.sig</code> (публикуются вместе с релизом).</div>
+        <div lang="en"><strong>Windows SmartScreen:</strong> Windows binaries are currently unsigned (no OV/EV cert), so SmartScreen may display an unknown-publisher warning. Always verify the SHA-256 hash above or in <code>SHA256SUMS.txt</code> first; we do <strong>not</strong> advise disabling antivirus. Store-delivered RuStore builds may carry store re-signing certificates. Signed <code>v2.6.0</code> manifest: <code>release-manifest.json</code> + ECDSA P-256 <code>release-manifest.json.sig</code> (published alongside the release).</div>
       </div>
       <pre><code># Windows (PowerShell)
-Get-FileHash .\TuneArk-v2.5.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\TuneArk-v2.6.0-Windows-x64-Setup.exe -Algorithm SHA256
 
 # Linux / macOS
 sha256sum -c SHA256SUMS.txt</code></pre>
@@ -279,7 +279,7 @@ sha256sum -c SHA256SUMS.txt</code></pre>
 
   <footer>
     <div>© 2026 TuneArk · <a href="index.html">Главная</a> · <a href="privacy.html">Политика конфиденциальности</a> · <a href="changelog.html">Changelog</a></div>
-    <div><a href="https://github.com/xardlin/TuneArk/releases/tag/v2.5.1" target="_blank" rel="noopener noreferrer">GitHub Releases v2.5.1</a> · <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">Issues</a></div>
+    <div><a href="https://github.com/xardlin/TuneArk/releases/tag/v2.6.0" target="_blank" rel="noopener noreferrer">GitHub Releases v2.6.0</a> · <a href="https://github.com/xardlin/TuneArk/issues" target="_blank" rel="noopener noreferrer">Issues</a></div>
   </footer>
   <script>
     (function () {

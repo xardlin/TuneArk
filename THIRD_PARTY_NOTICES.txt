@@ -96,13 +96,16 @@ combined work is distributed under GPL-3.0-only terms.
 
 * Jetpack Compose Multiplatform / Compose BOM & Material 3:
   - org.jetbrains.compose (1.7.1: desktop.currentOs, material3,
-                           materialIconsExtended, desktop.uiTestJUnit4 [test])
+                           material-icons-core, desktop.uiTestJUnit4 [test])
   - androidx.compose:compose-bom:2024.11.00 (ui, ui-graphics,
-    ui-tooling-preview, ui-tooling [debug], material3, material-icons-extended)
-  - Modules: :app, :desktop
+    ui-tooling-preview, ui-tooling [debug], material3, material-icons-core)
+  - Extracted Material Icons vector paths (TuneArkIcons.kt, TuneArkTvIcons.kt,
+    TuneArkRustoreIcons.kt, TuneArkDesktopIcons.kt; Apache License 2.0)
+  - Modules: :app, :tv, :rustore, :desktop
   - License: Apache License 2.0
   - Source:  https://github.com/JetBrains/compose-multiplatform
              https://developer.android.com/jetpack/compose
+             https://github.com/google/material-design-icons
 
 * AndroidX Libraries (:app):
   - androidx.core:core-ktx:1.15.0
@@ -119,11 +122,12 @@ combined work is distributed under GPL-3.0-only terms.
   - Source:  https://developer.android.com/jetpack/androidx
 
 * AndroidX Media3 (:app):
-  - androidx.media3:media3-exoplayer:1.4.1
-  - androidx.media3:media3-exoplayer-hls:1.4.1
-  - androidx.media3:media3-datasource-okhttp:1.4.1
-  - androidx.media3:media3-session:1.4.1
-  - androidx.media3:media3-common:1.4.1
+  - androidx.media3:media3-exoplayer:1.11.2
+  - androidx.media3:media3-exoplayer-hls:1.11.2
+  - androidx.media3:media3-datasource-okhttp:1.11.2
+  - androidx.media3:media3-session:1.11.2
+  - androidx.media3:media3-common:1.11.2
+  - androidx.media3:media3-inspector:1.11.2
   - License: Apache License 2.0
   - Source:  https://github.com/androidx/media
 

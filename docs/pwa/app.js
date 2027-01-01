@@ -832,10 +832,24 @@
     if ($("sub-pass")) $("sub-pass").value = "";
     if ($("sub-url")) $("sub-url").value = "";
     if ($("sub-user")) $("sub-user").value = "";
+    const isStaleSubsonic = (t) => Boolean(t && t.source === "subsonic" && !t.offline);
+    const oldQueue = Array.isArray(state.queue) ? state.queue : [];
+    const oldIdx = state.queueIdx;
+    const nextQueue = [];
+    let nextIdx = -1;
+    for (let i = 0; i < oldQueue.length; i++) {
+      const tr = oldQueue[i];
+      if (!isStaleSubsonic(tr)) {
+        if (i === oldIdx) nextIdx = nextQueue.length;
+        nextQueue.push(tr);
+      }
+    }
+    state.queue = nextQueue;
+    state.queueIdx = nextQueue.length === 0 ? -1 : nextIdx;
     if (typeof TuneArkDb.deleteItemsBatch === "function" || typeof TuneArkDb.deleteItem === "function") {
-      const staleTrackIds = state.tracks.filter((t) => t.source === "subsonic" && !t.offline).map((t) => t.id);
+      const staleTrackIds = state.tracks.filter(isStaleSubsonic).map((t) => t.id);
       const stalePlIds = state.playlists.filter((p) => p.source === "subsonic").map((p) => p.id);
-      state.tracks = state.tracks.filter((t) => !(t.source === "subsonic" && !t.offline));
+      state.tracks = state.tracks.filter((t) => !isStaleSubsonic(t));
       state.playlists = state.playlists.filter((p) => p.source !== "subsonic");
       if (typeof TuneArkDb.deleteItemsBatch === "function") {
         Promise.allSettled([
@@ -856,6 +870,7 @@
     } else if (hasDom) {
       if ($("mp-cover")) $("mp-cover").src = DEFAULT_ART;
       if ($("fp-cover")) $("fp-cover").src = DEFAULT_ART;
+      if ($("fp-save-offline")) $("fp-save-offline").classList.add("hidden");
     }
     if (hasDom && $("home-recent") && $("lib-tracks") && $("lib-playlists") && $("lib-search") && $("lib-title")) {
       renderTrackRows(

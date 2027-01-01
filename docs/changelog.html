@@ -115,9 +115,36 @@
       <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
     </aside>
 
+    <article class="release" id="v2.6.0">
+      <div class="rel-head">
+        <h2>v2.6.0 <span class="badge">Latest</span></h2>
+        <time datetime="2027-01-01">2027-01-01</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li><strong>Скорость и батарея (Android, TV и Desktop):</strong> холодный старт Android ускорен до 65% (Mi 11 Ultra 827 → 285 мс, Redmi Note 5 2086 → 889 мс, Lenovo 959 → 694 мс). Добавлены аппаратный Audio Offload и прямой обход обработки при выключенном DSP, профили запуска ART (Android, TV, TuneArk Player), сон фоновых таймеров при простое, событийный цикл <code>libmpv</code> и снижение фоновой нагрузки на CPU на Desktop примерно на 85% (с 26,2% до 3,8% в покое).</li>
+          <li><strong>Надёжность и 22 исправления по отзывам:</strong> нативная интеграция системного плеера macOS (Пункт управления / Now Playing) и медиа-клавиш F7–F9 / AirPods (оверлей у выреза экрана отложен); нажатие на плитку плейлиста на «Главной» открывает плейлист вместо мгновенного запуска; закреплённые ID версий треков сохраняются при синхронизации, а «Волна дня» стала разнообразнее.</li>
+          <li><strong>Трансляция, YouTube и обложки:</strong> Яндекс Станция запоминает позицию воспроизведения, поддерживает паузу при отключении, маршрутизацию громкости через телефон и предзагрузку; докачка YouTube с <code>Range</code>-чанками, форматы 2K/4K и история загрузок; резервные обложки Subsonic/Jellyfin и ограниченная фоновая предзагрузка обложек.</li>
+          <li><strong>Стабильность Desktop и обратная связь:</strong> исправлены зависания и вылеты на macOS, убраны устаревшие красные статусы ошибок, аудит качества вынесен в отдельное окно; в баг-репорты теперь можно прикреплять <code>.zip</code> / <code>.log</code>.</li>
+          <li><strong>TuneArk Player (<code>ru.tuneark.player</code>):</strong> редактор очереди, вкладки «Альбомы / Жанры / Годы», чёрный список папок и фильтр минимальной длительности, а также продолжение длинных треков (от 10 минут) с сохранённой позиции.</li>
+          <li><strong>Полный набор сборок:</strong> в релиз включены сборки для Android, TuneArk Player, Android TV, Windows (Setup и Portable), macOS (<code>.dmg</code>) и Linux (<code>.deb</code>).</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li><strong>Speed &amp; battery (Android, TV &amp; Desktop):</strong> Android cold start is up to 65% faster (Mi 11 Ultra 827 → 285 ms, Redmi Note 5 2086 → 889 ms, Lenovo 959 → 694 ms). Added capability-gated Audio Offload with zero-copy bypass when DSP is off, ART Baseline Profiles (Android, TV, TuneArk Player), idle background ticker sleep, event-driven <code>libmpv</code>, and ~85% lower Desktop steady CPU usage (26.2% → 3.8%).</li>
+          <li><strong>Reliability &amp; 22 user-reported fixes:</strong> native macOS Control Center Now Playing and F7–F9 / AirPods media keys (notch overlay deferred); tapping a Home playlist tile opens the playlist instead of autoplaying; pinned track version IDs survive sync and Daily Wave is more diverse.</li>
+          <li><strong>Casting, YouTube &amp; artwork:</strong> Yandex Station resumes position, adds an optional pause-on-disconnect toggle, routes phone volume cleanly, and prefetches upcoming tracks; chunked YouTube <code>Range</code> resume, 2K/4K formats, and download history; Subsonic/Jellyfin cover fallback with bounded background cover precaching.</li>
+          <li><strong>Desktop stability &amp; bug reports:</strong> fixed macOS freezes/crashes, cleared stale red error tags, moved Quality Audit into a standalone window, and added <code>.zip</code> / <code>.log</code> attachment support for bug reports.</li>
+          <li><strong>TuneArk Player (<code>ru.tuneark.player</code>):</strong> Queue Editor, Albums / Genres / Years library tabs, Folder Blacklist and Min Duration filter, and long-track (&ge;10m) playback resume.</li>
+          <li><strong>Release asset parity:</strong> ships matching builds for Android, TuneArk Player, Android TV, Windows (Setup &amp; Portable), macOS (<code>.dmg</code>), and Linux (<code>.deb</code>).</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="release" id="v2.5.1">
       <div class="rel-head">
-        <h2>v2.5.1 <span class="badge">Latest</span></h2>
+        <h2>v2.5.1</h2>
         <time datetime="2026-12-30">2026-12-30</time>
       </div>
       <div lang="ru">

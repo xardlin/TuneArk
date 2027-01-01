@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://tuneark.app/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://tuneark.app/en/</loc>
@@ -80,6 +80,7 @@
   </url>
   <url>
     <loc>https://tuneark.app/guides/yandex-station-cast</loc>
+    <lastmod>2026-12-31</lastmod>
   </url>
   <url>
     <loc>https://tuneark.app/guides/android-tv-music-player</loc>
