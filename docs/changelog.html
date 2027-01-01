@@ -115,9 +115,30 @@
       <div lang="en"><strong>One-time migration from &le; v2.2.18 (Android / TV):</strong> starting with <code>v2.3.0</code>, Android and TV use a permanent release signing key. Back up (E2EE / JSON), uninstall the old build, install the new release, and restore.</div>
     </aside>
 
+    <article class="release" id="v2.6.1">
+      <div class="rel-head">
+        <h2>v2.6.1 <span class="badge">Latest</span></h2>
+        <time datetime="2027-01-01">2027-01-01</time>
+      </div>
+      <div lang="ru">
+        <ul>
+          <li><strong>Исправлен пропуск треков на Windows и macOS:</strong> устранён критический сбой переключения треков в «Любимых» и очереди при работе встроенного аудиодвижка (ложный сброс готовности при замене трека), улучшено воспроизведение потоков SoundCloud и резервный поиск потоков при HTTP 403, фоновая предзагрузка больше не помечает здоровые треки как недоступные.</li>
+          <li><strong>Единая запись трека между устройствами:</strong> если на одном устройстве нет входа в исходный сервис, выбранная резервная запись закрепляется за версией трека и передаётся через зашифрованную E2EE-синхронизацию — все устройства воспроизводят одну и ту же версию записи. При явной замене на оригинал старая привязка очищается.</li>
+          <li><strong>Мини-плеер в строке меню macOS:</strong> всплывающее окно в стиле TuneArk (тёмное стекло, подсветка в тон обложке, обложка трека, шкала перемотки и системные кнопки управления) с актуальными данными при первом открытии и единой иконкой в строке меню.</li>
+        </ul>
+      </div>
+      <div lang="en">
+        <ul>
+          <li><strong>Fixed track skipping on Windows &amp; macOS:</strong> resolved a critical Desktop playback bug that falsely marked healthy tracks in Favorites and queues as failed during track replacement, fixed SoundCloud stream playback and fallback resolution on HTTP 403, and stopped background prefetch from poisoning the foreground failure cache.</li>
+          <li><strong>Consistent track recordings across devices:</strong> when a device is not signed into the original streaming service, the resolved fallback recording is pinned to the track version and synced via E2EE so every device plays the same recording. Explicitly replacing with the original clears stale fallbacks.</li>
+          <li><strong>macOS menu bar mini-player:</strong> redesigned popover in TuneArk dark Liquid Glass style with album artwork, ambient glow, scrubbable progress bar, correct metadata on first open, and a single menu bar icon.</li>
+        </ul>
+      </div>
+    </article>
+
     <article class="release" id="v2.6.0">
       <div class="rel-head">
-        <h2>v2.6.0 <span class="badge">Latest</span></h2>
+        <h2>v2.6.0</h2>
         <time datetime="2027-01-01">2027-01-01</time>
       </div>
       <div lang="ru">
