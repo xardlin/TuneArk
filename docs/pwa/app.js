@@ -502,9 +502,19 @@
     if (!tr || !state.auth || !tr.subId) return;
     showToast(`Сохраняем «${tr.title}»…`, 4000);
     try {
-      const resp = await fetch(buildSubUrl(state.auth, "stream", { id: tr.subId }));
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const blob = await resp.blob();
+      const ac = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => ac.abort(), 60000) : null;
+      let blob;
+      try {
+        const resp = await fetch(
+          buildSubUrl(state.auth, "stream", { id: tr.subId }),
+          ac ? { signal: ac.signal } : undefined
+        );
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        blob = await resp.blob();
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       const updated = Object.assign({}, tr, { offline: true });
       await putBlobAndTrackAtomically(tr.id, blob, updated);
       for (let i = 0; i < state.queue.length; i++) {
@@ -520,9 +530,13 @@
       if (hasDom && $("offline-meter")) await reloadLibrary();
       showToast(`Сохранено офлайн: ${tr.title}`);
     } catch (e) {
-      showToast(e && e.name === "QuotaExceededError"
-        ? "Недостаточно памяти в браузере iPhone"
-        : `Не удалось сохранить: ${(e && e.message) || e}`);
+      if (e && e.name === "QuotaExceededError") {
+        showToast("Недостаточно памяти в браузере iPhone");
+      } else if (e && e.name === "AbortError") {
+        showToast("Превышено время ожидания загрузки");
+      } else {
+        showToast(`Не удалось сохранить: ${(e && e.message) || e}`);
+      }
     }
   }
 

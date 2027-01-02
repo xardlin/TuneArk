@@ -17,26 +17,43 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="TuneArk — Free Offline &amp; Hi-Fi Music Player (No Ads, No Trackers)">
   <meta property="og:description" content="Android, Android TV, Windows, macOS, Linux &amp; iPhone PWA. FLAC, 10-band PEQ/AutoEQ, .lrc lyrics, Navidrome, Jellyfin, LAN Wi-Fi Sync.">
-  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <meta property="og:image" content="https://tuneark.app/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://tuneark.app/assets/og-card.png">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "SoftwareApplication",
+        "@id": "https://tuneark.app/#app",
         "name": "TuneArk",
         "url": "https://tuneark.app/en/",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Android TV, Windows, macOS, Linux, iOS (PWA)",
         "softwareVersion": "2.6.2",
         "inLanguage": "en",
-        "description": "Free cross-platform offline and self-hosted music player with FLAC/Hi-Res, 10-band PEQ/AutoEQ, synced .lrc lyrics, Navidrome/OpenSubsonic, Jellyfin, WebDAV E2EE, LAN Wi-Fi Sync, Google Cast and DLNA.",
+        "description": "Free cross-platform offline and self-hosted music player with FLAC/Hi-Res, 10-band PEQ/AutoEQ, synced .lrc lyrics with opt-in translation, Navidrome/OpenSubsonic, Jellyfin, WebDAV E2EE, LAN Wi-Fi Sync, Google Cast and DLNA.",
         "downloadUrl": "https://github.com/xardlin/TuneArk/releases/latest",
+        "featureList": [
+          "Offline music library: FLAC, MP3, M4A, Opus, WAV, .m3u8, .cue (incl. virtual CUE tracks in TuneArk Player)",
+          "Self-hosted servers: Navidrome / OpenSubsonic, Jellyfin, Music Assistant and WebDAV E2EE",
+          "10-band ISO parametric EQ (PEQ), AutoEQ presets, EqualizerAPO .txt import, ReplayGain and crossfade",
+          "Synced .lrc lyrics (LRCLIB v2) and opt-in translation (on-device ML Kit / BYOK / import)",
+          "Daily Wave, Alternate Versions 2.0 (10 styles + Shuffle), Audio Healer and smart playlists",
+          "Per-device player mode presets (Full / Clean local / Strict offline) and module toggles",
+          "Encrypted LAN Wi-Fi Sync (ECDH + AES-256-GCM), Google Cast, DLNA and Yandex Station (Glagol)",
+          "Windows (Setup/Portable, Compact Mode Ctrl+Shift+M), macOS (Now Playing & menu-bar mini-player), Linux (MPRIS2), Android TV and iPhone PWA",
+          "Last.fm and ListenBrainz scrobbling on Desktop with offline retry queue",
+          "10 UI languages, 13 themes, zero ads, zero subscriptions, zero trackers"
+        ],
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
       },
       {
         "@type": "Organization",
+        "@id": "https://tuneark.app/#org",
         "name": "TuneArk",
         "url": "https://tuneark.app/",
         "logo": "https://tuneark.app/assets/tuneark-avatar.png",
@@ -61,6 +78,7 @@
       <div class="nav-wrap">
         <nav class="nav" aria-label="Primary navigation">
           <a href="#features">Features</a>
+          <a href="/en/features">Matrix</a>
           <a href="/en/compare/">Compare</a>
           <a href="/en/tools/m3u-converter/">M3U Tool</a>
           <a href="/en/web-player/">Web PWA</a>
@@ -98,7 +116,7 @@
     </div>
 
     <section class="shots" aria-label="TuneArk screenshots">
-      <img src="/assets/screenshots/phone-home.png" alt="TuneArk Android Home screen" width="917" height="1910" loading="eager">
+      <img src="/assets/screenshots/phone-home.png" alt="TuneArk Android Home screen" width="917" height="1910" fetchpriority="high" loading="eager">
       <img src="/assets/screenshots/phone-player.png" alt="TuneArk Now Playing with lyrics and covers" width="917" height="1910" loading="eager">
       <img src="/assets/screenshots/phone-library.png" alt="TuneArk playlists and local library" width="917" height="1910" loading="lazy">
       <img src="/assets/screenshots/phone-settings.png" alt="TuneArk settings and audio quality" width="917" height="1910" loading="lazy">
@@ -107,10 +125,12 @@
     <section id="features" class="card-main" style="background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:24px;margin-top:20px;">
       <h2 style="margin-top:0;border-top:0;padding-top:0;">Key Capabilities</h2>
       <div class="grid">
-        <div class="card"><h3>Hi-Fi &amp; Parametric EQ</h3><p>FLAC, ALAC, WAV, MP3, M4A and Opus with gapless playback, smart crossfade, ReplayGain 2.0, 10-band ISO PEQ, AutoEQ headphone presets and EqualizerAPO (.txt) import.</p></div>
-        <div class="card"><h3>Self-Hosted &amp; LAN Sync</h3><p>Native OpenSubsonic / Navidrome, Jellyfin, Music Assistant and WebDAV support, plus cable-free 2-way LAN Wi-Fi Sync encrypted with ECDH + AES-256-GCM and a 6-digit PIN.</p></div>
-        <div class="card"><h3>Lyrics, Themes &amp; Casting</h3><p>Offline &amp; embedded <code>.lrc</code> lyrics, 13 built-in themes (AMOLED, Vinyl, Nothing, Editorial, Car Mode), Desktop Compact Player (<code>Ctrl+Shift+M</code>, 8 skins), Google Cast, DLNA and Yandex Station (Glagol).</p></div>
-        <div class="card"><h3>Library Care &amp; Backup</h3><p>Export/import <code>.m3u8</code> and <code>.cue</code> playlists, zero-knowledge E2EE cloud sync with Recovery Key, Last.fm &amp; ListenBrainz scrobbling, and 10 UI languages.</p></div>
+        <div class="card"><h3>Offline Library &amp; Modes</h3><p>FLAC, ALAC, WAV, MP3, M4A, Opus, <code>.m3u8</code> and <code>.cue</code> (incl. virtual CUE tracks in TuneArk Player ~4.2 MB), smart playlists, offline tags, local stats, and per-device Full / Clean local / Strict offline presets.</p></div>
+        <div class="card"><h3>Self-Hosted &amp; Imports</h3><p>Native OpenSubsonic / Navidrome, Jellyfin, Music Assistant, WebDAV E2EE and Bandcamp support, plus playlist imports from Spotify, Apple Music, Deezer, SoundCloud, PromoDJ, VK and Yandex Music.</p></div>
+        <div class="card"><h3>Hi-Fi Audio &amp; PEQ/AutoEQ</h3><p><code>Media3 ExoPlayer</code> (Audio Offload, up to 65% faster cold start) and event-driven native <code>libmpv</code> (measured idle CPU 26.2% → 3.8%). 10-band ISO PEQ, AutoEQ, EqualizerAPO <code>.txt</code>, ReplayGain, crossfade &amp; Audio Healer.</p></div>
+        <div class="card"><h3>Lyrics, Discovery &amp; Scrobbling</h3><p>Synced <code>.lrc</code> lyrics (LRCLIB v2) with opt-in translation (on-device ML Kit / BYOK / import), Shazam, Daily Wave, Alternate Versions 2.0 (10 styles + Shuffle), and Last.fm / ListenBrainz scrobbling on Desktop.</p></div>
+        <div class="card"><h3>Every Device &amp; Casting</h3><p>Android, Android TV, Windows (Setup/Portable, Compact Mode <code>Ctrl+Shift+M</code>, 8 skins), macOS (Now Playing &amp; menu-bar mini-player), Linux (MPRIS2), iPhone PWA, LAN Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>), Cast, DLNA &amp; Glagol.</p></div>
+        <div class="card"><h3>Privacy, Themes &amp; 10 Languages</h3><p>Zero ads, zero subscriptions, zero trackers. 13 built-in themes, Style Studio, widgets, optional zero-knowledge E2EE sync with Recovery Key, <code>SHA-256</code> verification and 10 UI languages (<a href="/en/features">full matrix →</a>).</p></div>
       </div>
 
       <h2>Honest Comparisons</h2>
@@ -129,7 +149,7 @@
 
   <footer class="site-footer">
     <div>© 2026 TuneArk · Free, ad-free &amp; tracker-free · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a></div>
-    <div><a href="/en/compare/">Compare</a> · <a href="/en/tools/m3u-converter/">M3U Converter</a> · <a href="/en/tools/tag-inspector/">Tag Inspector</a> · <a href="/en/web-player/">Web PWA</a> · <a href="/trust.html">Trust</a> · <a href="/privacy.html">Privacy</a> · <a href="/changelog.html">Changelog</a> · <a href="https://github.com/xardlin/TuneArk/releases" rel="noopener noreferrer">Releases</a> · <a href="/">Русская версия</a></div>
+    <div><a href="/en/features">Features</a> · <a href="/en/compare/">Compare</a> · <a href="/en/tools/m3u-converter/">M3U Converter</a> · <a href="/en/tools/tag-inspector/">Tag Inspector</a> · <a href="/en/web-player/">Web PWA</a> · <a href="/trust.html">Trust</a> · <a href="/privacy.html">Privacy</a> · <a href="/changelog.html">Changelog</a> · <a href="https://github.com/xardlin/TuneArk/releases" rel="noopener noreferrer">Releases</a> · <a href="/">Русская версия</a></div>
   </footer>
   <script>
     (function () {

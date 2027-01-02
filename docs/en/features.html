@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TuneArk v2.6.2 — Full Feature Matrix &amp; FAQ</title>
+  <meta name="description" content="Complete feature matrix and FAQ for TuneArk v2.6.2 across Android, TuneArk Player (RuStore Lite), Android TV, Windows, macOS, Linux, and iPhone (PWA).">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="apple-touch-icon" href="/assets/tuneark-avatar.png">
+  <link rel="canonical" href="https://tuneark.app/en/features">
+  <link rel="alternate" hreflang="ru" href="https://tuneark.app/features">
+  <link rel="alternate" hreflang="en" href="https://tuneark.app/en/features">
+  <link rel="alternate" hreflang="x-default" href="https://tuneark.app/features">
+  <link rel="stylesheet" href="/assets/seo.css">
+  <meta property="og:url" content="https://tuneark.app/en/features">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="TuneArk v2.6.2 — Full Feature Matrix &amp; FAQ">
+  <meta property="og:description" content="Offline Hi-Fi library, Navidrome/Jellyfin/WebDAV, 10-band PEQ/AutoEQ, synced .lrc lyrics &amp; opt-in translation, Daily Wave, LAN Wi-Fi Sync, Cast &amp; DLNA.">
+  <meta property="og:image" content="https://tuneark.app/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://tuneark.app/assets/og-card.png">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/en/">
+        <img src="/assets/favicon.png" alt="" width="26" height="26">
+        <span>TuneArk</span>
+      </a>
+      <div class="nav-wrap">
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="/en/">Home</a>
+          <a href="/en/compare/">Compare</a>
+          <a href="/en/tools/">Tools</a>
+          <a href="/en/web-player/">Web PWA</a>
+          <a href="/trust.html">Trust</a>
+          <a href="/changelog.html">Changelog</a>
+        </nav>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a href="/features">RU</a>
+          <a href="/en/features" aria-current="page">EN</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" id="top">
+    <section class="hero">
+      <span class="eyebrow">Feature Reference · v2.6.2 · Zero Ads, Zero Subscriptions, Zero Trackers</span>
+      <h1>TuneArk — Full Feature Matrix &amp; FAQ</h1>
+      <p class="lead">Every shipped capability in <strong>TuneArk v2.6.2</strong> across Android Full, TuneArk Player (RuStore Lite, ~4.2 MB), Android TV, Windows, macOS, Linux, and iPhone (PWA).</p>
+    </section>
+
+    <section class="card" style="overflow-x:auto;">
+      <h2 style="margin-top:0;">Platform Matrix</h2>
+      <table>
+        <thead>
+          <tr><th>Feature</th><th>Android Full</th><th>Player Lite</th><th>Android TV</th><th>Desktop (Win / macOS / Linux)</th><th>iPhone (PWA)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Offline playback (FLAC, MP3, M4A, Opus, WAV, CUE, M3U8)</td><td>Yes</td><td>Yes (+ virtual CUE)</td><td>Yes</td><td>Yes (<code>libmpv</code>)</td><td>Yes</td></tr>
+          <tr><td>Local folders &amp; selective folder import</td><td>Yes (SAF)</td><td>Yes (SAF + blacklist)</td><td>Yes</td><td>Yes (+ Drag &amp; Drop)</td><td>Yes</td></tr>
+          <tr><td>Player mode presets (Full / Clean local / Strict offline)</td><td>Yes</td><td>Offline-first</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Navidrome / OpenSubsonic &amp; Jellyfin</td><td>Yes</td><td>Yes</td><td>Yes (OpenSubsonic)</td><td>Yes</td><td>OpenSubsonic</td></tr>
+          <tr><td>Music Assistant &amp; WebDAV E2EE</td><td>Yes</td><td>—</td><td>Cloud queue</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Playlist import &amp; online links (Spotify, Apple Music, Deezer, SC, VK, YM, Bandcamp)</td><td>Yes</td><td>—</td><td>Via cloud queue</td><td>Yes</td><td>—</td></tr>
+          <tr><td>10-band ISO PEQ, AutoEQ &amp; EqualizerAPO (<code>.txt</code>)</td><td>Yes</td><td>Yes</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>ReplayGain, crossfade, gapless, silence skip, A–B loop</td><td>Yes</td><td>Yes (+ on-device RG scan)</td><td>Basic</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Audio Healer (broken/missing track replacement &amp; dedupe)</td><td>Yes</td><td>—</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Synced <code>.lrc</code> lyrics &amp; opt-in translation (Original / Translation / Both)</td><td>Yes (ML Kit + BYOK)</td><td>Yes (local + BYOK)</td><td>Lyrics tab</td><td>Yes (BYOK + AI studio)</td><td>—</td></tr>
+          <tr><td>Daily Wave &amp; Alternate Versions 2.0 (10 styles + Shuffle)</td><td>Yes</td><td>—</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Last.fm &amp; ListenBrainz scrobbling (offline retry queue)</td><td>—</td><td>—</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Smart playlists, offline tag editor &amp; local listening stats</td><td>Yes</td><td>Yes</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>13 themes, Style Studio &amp; Desktop Compact Mode (<code>Ctrl+Shift+M</code>)</td><td>Yes</td><td>Compact set</td><td>TV theme</td><td>Yes (8 skins, 3 layouts)</td><td>—</td></tr>
+          <tr><td>Shazam recognition, home widgets &amp; Quick Settings tiles</td><td>Yes</td><td>Player widget</td><td>—</td><td>Tags / Bot Inbox</td><td>—</td></tr>
+          <tr><td>Encrypted LAN Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>, 6-digit PIN)</td><td>Yes</td><td>Yes (2-way)</td><td>Yes</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Google Cast, DLNA &amp; Yandex Station (Glagol)</td><td>Yes</td><td>—</td><td>Receiver / Control</td><td>Yes (with covers)</td><td>—</td></tr>
+          <tr><td>Radio Browser &amp; RSS podcasts</td><td>Yes</td><td>—</td><td>—</td><td>Yes</td><td>—</td></tr>
+          <tr><td>Optional zero-knowledge E2EE cloud sync &amp; Recovery Key</td><td>Yes</td><td>Local JSON/M3U8</td><td>Yes</td><td>Yes</td><td>—</td></tr>
+          <tr><td>10 UI languages (RU, EN, ES, PT-BR, DE, FR, TR, ZH-Hans, JA, KO)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>RU / EN</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="grid" style="margin-top:20px;">
+      <article class="card">
+        <h3>Audio Engine &amp; Sound Shaping</h3>
+        <p>Android uses <code>Media3 ExoPlayer</code> with hardware Audio Offload and direct bypass when DSP is off (up to 65% faster cold start in v2.6.x with ART baseline profiles). Desktop runs event-driven native <code>libmpv</code> (measured idle CPU down from 26.2% to 3.8%). Full 10-band ISO PEQ, AutoEQ headphone presets, EqualizerAPO <code>.txt</code> import, ReplayGain 2.0, smart crossfade, pitch/speed, and sleep timer are built in.</p>
+      </article>
+      <article class="card">
+        <h3>Edition Differences</h3>
+        <p><strong>Android Full (<code>app.tuneark</code>):</strong> complete multi-source library, importers, Audio Healer, Shazam, E2EE sync, Cast/DLNA, and per-device module switches.<br>
+        <strong>TuneArk Player (<code>ru.tuneark.player</code>, ~4.2 MB):</strong> clean offline &amp; Hi-Fi store edition with virtual CUE tracks, on-device ReplayGain scan, smart playlists, offline metadata editing, local stats, Audio Offload/BT auto-resume toggles, PEQ/AutoEQ, Navidrome/Jellyfin, and 2-way LAN Sync.</p>
+      </article>
+      <article class="card">
+        <h3>Desktop &amp; macOS Experience</h3>
+        <p>Windows ships as both Setup (<code>%APPDATA%\TuneArk</code>) and Portable (<code>portable.flag</code> → <code>./data/</code>). macOS (Apple Silicon) integrates natively with Control Center Now Playing, hardware media keys (F7–F9 / AirPods), and a dark-glass menu-bar mini-player. Linux provides MPRIS2 D-Bus controls, system tray, and Drag &amp; Drop.</p>
+      </article>
+      <article class="card">
+        <h3>Privacy, Security &amp; Local Control</h3>
+        <p>No mandatory account, cloud, tunnel, or Telegram bot. Tokens stay encrypted locally on your device. Optional E2EE sync uses <code>PBKDF2-SHA256 210k + AES-256-GCM</code> with Recovery Key (not yet independently audited). Every release publishes <code>SHA256SUMS.txt</code> and VirusTotal references at <a href="/trust.html">tuneark.app/trust</a>.</p>
+      </article>
+    </section>
+
+    <section class="card" style="margin-top:20px;">
+      <h2 style="margin-top:0;">FAQ</h2>
+      <p><strong>Does TuneArk require an account, cloud, or tunnel?</strong><br>No. TuneArk works completely offline out of the box. E2EE cloud sync, custom SOCKS5/HTTP proxy, and the Telegram bot are strictly optional.</p>
+      <p><strong>Are Windows builds code-signed?</strong><br>Not yet (no EV certificate). Always verify the SHA-256 hash against <code>SHA256SUMS.txt</code> before dismissing Windows SmartScreen.</p>
+      <p><strong>How do I upgrade from Android &le; v2.2.18?</strong><br>Starting in v2.3.0, Android and Android TV use a permanent signing key (<code>app.tuneark</code> / <code>app.tuneark.tv</code>). Back up via E2EE or JSON, uninstall the old build, install v2.6.2, and restore your backup.</p>
+      <p><strong>Is TuneArk open source?</strong><br>Full app source is currently private while Trust Core stabilizes (selected Trust Core components are exported under GPLv3). This site and public GitHub repository host docs, showcase assets, and releases.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 TuneArk · Free, ad-free &amp; tracker-free · <a href="https://github.com/xardlin/TuneArk/blob/main/SECURITY.md" rel="noopener noreferrer">SECURITY.md</a></div>
+    <div><a href="/en/">Home</a> · <a href="/en/compare/">Compare</a> · <a href="/en/tools/">Tools</a> · <a href="/en/web-player/">Web PWA</a> · <a href="/trust.html">Trust</a> · <a href="/privacy.html">Privacy</a> · <a href="/changelog.html">Changelog</a> · <a href="/features">Русская версия</a></div>
+  </footer>
+</body>
+</html>

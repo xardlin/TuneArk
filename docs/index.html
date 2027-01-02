@@ -15,34 +15,52 @@
   <link rel="alternate" hreflang="x-default" href="https://tuneark.app/">
   <meta property="og:url" content="https://tuneark.app/">
   <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
   <meta property="og:title" content="TuneArk — единая офлайн-медиатека без рекламы">
-  <meta property="og:description" content="Android, Android TV, Windows, macOS, Linux и iPhone (PWA). FLAC, LRC, 10-полосный PEQ, Navidrome, Jellyfin, Last.fm & ListenBrainz.">
-  <meta property="og:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <meta property="og:description" content="Android, Android TV, Windows, macOS, Linux и iPhone (PWA). FLAC, LRC, 10-полосный PEQ/AutoEQ, Navidrome, Jellyfin, WebDAV E2EE, Last.fm &amp; ListenBrainz.">
+  <meta property="og:image" content="https://tuneark.app/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TuneArk — единая офлайн-медиатека без рекламы">
-  <meta name="twitter:description" content="Android, Android TV, Windows, macOS, Linux и iPhone (PWA). FLAC, LRC, 10-полосный PEQ, Navidrome, Jellyfin, Last.fm & ListenBrainz.">
-  <meta name="twitter:image" content="https://tuneark.app/assets/tuneark-avatar.png">
+  <meta name="twitter:description" content="Android, Android TV, Windows, macOS, Linux и iPhone (PWA). FLAC, LRC, 10-полосный PEQ/AutoEQ, Navidrome, Jellyfin, WebDAV E2EE, Last.fm &amp; ListenBrainz.">
+  <meta name="twitter:image" content="https://tuneark.app/assets/og-card.png">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "SoftwareApplication",
+        "@id": "https://tuneark.app/#app",
         "name": "TuneArk",
         "url": "https://tuneark.app/",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android, Android TV, Windows, macOS, Linux, iOS (PWA)",
         "softwareVersion": "2.6.2",
         "inLanguage": "ru",
-        "description": "Бесплатный офлайн-плеер и медиатека без рекламы и подписок: локальные файлы, домашние серверы (Navidrome, Jellyfin, Music Assistant), Bandcamp, VK, Яндекс Музыка, SoundCloud, Spotify, Deezer, Apple Music и онлайн-ссылки.",
+        "description": "Бесплатный офлайн-плеер и медиатека без рекламы и подписок: локальные файлы, домашние серверы (Navidrome, Jellyfin, Music Assistant, WebDAV), 10-полосный PEQ/AutoEQ, тексты .lrc с переводом, LAN Wi-Fi Sync и E2EE-синхронизация.",
+        "downloadUrl": "https://github.com/xardlin/TuneArk/releases/latest",
+        "featureList": [
+          "Офлайн-медиатека: FLAC, MP3, M4A, Opus, WAV, .m3u8, .cue (включая виртуальные CUE-треки в TuneArk Player)",
+          "Домашние серверы: Navidrome / OpenSubsonic, Jellyfin, Music Assistant и WebDAV E2EE",
+          "10-полосный параметрический эквалайзер (PEQ), AutoEQ, импорт EqualizerAPO .txt, ReplayGain и кроссфейд",
+          "Синхронные тексты .lrc (LRCLIB v2) и опциональный перевод (ML Kit / BYOK / импорт)",
+          "Волна дня, Другие версии любимого 2.0, Audio Healer и умные плейлисты",
+          "Локальные пресеты режимов (Полный / Локальный плеер / Строго офлайн) и переключатели модулей",
+          "LAN Wi-Fi Sync (ECDH + AES-256-GCM), Google Cast, DLNA и Яндекс Станция (Glagol)",
+          "Windows (Setup/Portable, компактный режим Ctrl+Shift+M), macOS (Now Playing и мини-плеер в строке меню), Linux (MPRIS2), Android TV и iPhone PWA",
+          "Скробблинг Last.fm и ListenBrainz на Desktop с очередью доотправки",
+          "10 языков интерфейса, 13 тем оформления, 0 рекламы, 0 подписок, 0 трекеров"
+        ],
         "offers": {
           "@type": "Offer",
           "price": "0",
-          "priceCurrency": "RUB"
+          "priceCurrency": "USD"
         }
       },
       {
         "@type": "Organization",
+        "@id": "https://tuneark.app/#org",
         "name": "TuneArk",
         "url": "https://tuneark.app/",
         "logo": "https://tuneark.app/assets/tuneark-avatar.png",
@@ -52,6 +70,36 @@
           "https://vk.ru/tuneark_player",
           "https://www.youtube.com/channel/UCoNo1DfqOXOear_kqe8Vv0g",
           "https://tuneark.en.uptodown.com/android"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "inLanguage": "ru",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Нужны ли аккаунт, облако, резервный канал или Telegram?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Нет. TuneArk полностью работает локально и офлайн без регистрации, облака, резервного канала и Telegram. Бот, E2EE-облако и пользовательский прокси — строго опциональные дополнения."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Windows: Portable или Setup? Что делать с SmartScreen?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Setup.exe устанавливает программу штатно в %APPDATA%\\TuneArk, а Portable.zip с portable.flag хранит библиотеку рядом в ./data/. Поскольку EV-сертификата Microsoft пока нет, сверьте SHA-256 по SHA256SUMS.txt и нажмите Подробнее → Выполнить в любом случае."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Как работает обновление с v2.2.18 и ниже на v2.6.2?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "С v2.3.0 Android и Android TV подписаны постоянным релизным ключом. Сделайте бэкап (E2EE или JSON), удалите старую сборку, установите v2.6.2 и восстановите данные."
+            }
+          }
         ]
       }
     ]
@@ -227,6 +275,7 @@
       <div class="nav-wrap">
         <nav class="nav" aria-label="Основная навигация" data-i18n-aria="navAria">
           <a href="#features" data-i18n="navFeatures">Возможности</a>
+          <a href="features.html">Функции</a>
           <a href="guides/" data-i18n="navGuides">Гайды</a>
           <a href="tools/">Инструменты</a>
           <a href="compare/">Сравнения</a>
@@ -316,16 +365,28 @@
 
     <section id="features" class="grid" aria-label="Ключевые возможности" data-i18n-aria="featuresAria">
       <article class="card">
-        <h3 data-i18n="feat1Title">Мульти-источники без лишнего</h3>
-        <p data-i18n="feat1Body">Как и лучшие бесплатные офлайн-плееры (в духе Murglar), TuneArk объединяет локальные папки, Navidrome, Jellyfin, Music Assistant, Bandcamp, импорт плейлистов и онлайн-ссылки в одной чистой медиатеке.</p>
+        <h3>Офлайн-медиатека и плейлисты</h3>
+        <p>FLAC, MP3, M4A, Opus, WAV, <code>.m3u8</code> и <code>.cue</code> (включая виртуальные CUE-треки в TuneArk Player ~4.2 МБ), умные плейлисты, импорт папок (SAF), офлайн-теги, локальная статистика и пресеты режимов «Полный / Локальный плеер / Строго офлайн».</p>
       </article>
       <article class="card">
-        <h3 data-i18n="feat2Title">Честный офлайн и звук</h3>
-        <p data-i18n="feat2Body">Файлы FLAC, MP3, M4A, Opus с тегами, обложками и синхронными .lrc-текстами. Audio Healer заменяет битые или пропавшие треки. 10-полосный PEQ, AutoEQ, кроссфейд и libmpv на ПК.</p>
+        <h3>Домашние серверы и импорт</h3>
+        <p>Navidrome / OpenSubsonic, Jellyfin, Music Assistant (с автопоиском в LAN), WebDAV E2EE и Bandcamp, а также импорт плейлистов из VK, Яндекс Музыки, Spotify, Apple Music, Deezer, SoundCloud и PromoDJ в одну медиатеку.</p>
       </article>
       <article class="card">
-        <h3 data-i18n="feat3Title">Скробблинг и все устройства</h3>
-        <p data-i18n="feat3Body">Last.fm и ListenBrainz на ПК, двусторонний LAN Wi-Fi Sync, Google Cast, DLNA и Яндекс Станция (Glagol). Полноценный TuneArk Player для RuStore (10-пол. PEQ, AutoEQ, Jellyfin, Navidrome) и нативный Android TV.</p>
+        <h3>Hi-Fi звук, PEQ и Audio Healer</h3>
+        <p><code>Media3 ExoPlayer</code> (Audio Offload, старт до 65% быстрее) и событийный <code>libmpv</code> (CPU в покое 26,2% → 3,8%). 10-полосный ISO PEQ, AutoEQ, импорт EqualizerAPO <code>.txt</code>, ReplayGain, кроссфейд, пропуск тишины и Audio Healer.</p>
+      </article>
+      <article class="card">
+        <h3>Тексты песен и «Волна дня»</h3>
+        <p>Синхронные <code>.lrc</code> (LRCLIB v2) и опциональный перевод (Оригинал / Перевод / Оба: ML Kit, BYOK или импорт), Shazam, локальная «Волна дня», «Другие версии любимого» 2.0 (10 стилей + «Перемешать») и Last.fm / ListenBrainz на ПК.</p>
+      </article>
+      <article class="card">
+        <h3>Все устройства и трансляция</h3>
+        <p>Android, Android TV, Windows (Setup/Portable, компактный режим <code>Ctrl+Shift+M</code>, 8 скинов), macOS (Now Playing и мини-плеер в строке меню), Linux (MPRIS2), iPhone PWA, LAN Wi-Fi Sync (<code>ECDH + AES-256-GCM</code>), Google Cast, DLNA и Яндекс Станция (Glagol).</p>
+      </article>
+      <article class="card">
+        <h3>Приватность, темы и 10 языков</h3>
+        <p>0 рекламы, 0 подписок, 0 трекеров. 13 тем оформления и Студия стиля, виджеты, опциональное E2EE-облако с Recovery Key, контрольные суммы <code>SHA-256</code> и 10 языков интерфейса (<a href="features.html">полная матрица →</a>).</p>
       </article>
     </section>
 
@@ -362,7 +423,7 @@
         <summary data-i18n="faq1Q">Быстрый старт за 30 секунд</summary>
         <div class="acc-body" data-i18n-html="faq1A">
           <p>При первом запуске TuneArk показывает один лаконичный экран: выберите <strong>локальную папку</strong>, нажмите <strong>импорт плейлиста</strong>, подключите <strong>домашний сервер</strong> (Navidrome / Jellyfin) или просто нажмите «Пропустить».</p>
-          <p>Все расширенные параметры (скробблинг, темы, VPN/прокси, облако) намеренно убраны во вкладки настроек, чтобы не перегружать старт. Интерфейс доступен на <strong>10 языках</strong> (RU, EN, ES, PT-BR, DE, FR, TR, ZH-Hans, JA, KO).</p>
+          <p>Все расширенные параметры (скробблинг, темы, обход/прокси, облако) намеренно убраны во вкладки настроек, чтобы не перегружать старт. Интерфейс доступен на <strong>10 языках</strong> (RU, EN, ES, PT-BR, DE, FR, TR, ZH-Hans, JA, KO).</p>
         </div>
       </details>
 
@@ -391,9 +452,9 @@
       </details>
 
       <details class="acc">
-        <summary data-i18n="faq5Q">Нужны ли VPN, аккаунт, облако или Telegram?</summary>
+        <summary data-i18n="faq5Q">Нужны ли аккаунт, облако, резервный канал или Telegram?</summary>
         <div class="acc-body" data-i18n-html="faq5A">
-          <p><strong>Нет.</strong> TuneArk полностью работает локально и офлайн без регистрации, облака, VPN и Telegram. Бот, E2EE-облако и пользовательский прокси/VPN — строго опциональные дополнения.</p>
+          <p><strong>Нет.</strong> TuneArk полностью работает локально и офлайн без регистрации, облака, резервного канала и Telegram. Бот, E2EE-облако и пользовательский прокси — строго опциональные дополнения.</p>
           <p>Telegram-бот имеет лимит Bot API 20 МБ на файл и работает для локальных задач, когда запущено приложение; права доступа к некоторым трекам в сторонних сервисах могут быть ограничены правообладателем.</p>
         </div>
       </details>
